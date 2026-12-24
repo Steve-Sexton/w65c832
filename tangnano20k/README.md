@@ -44,14 +44,33 @@ Designs are loaded into SRAM only. A power cycle brings back what was in flash.
 | LED 0 | PORT0 bit 0 (0x8008) |
 | LEDs 1 to 4 | PORT1 bits 0 to 3 (0x800a) |
 | LED 5 | SD card selected |
+| Color LED (WS2812, pin 79) | Not used. See below |
 | USB serial port | 115200 baud, 8N1 |
-| Pins 27, 28 | IRQ and NMI, low = request |
+| Pins 27, 28 | IRQ and NMI, low = request. See below |
 | Pin 53 | Program select. Low at reset = start from the SD card (0xC000), not from ROM (0x4000) |
 
 The pins for the SPI ports, the speaker and the I/O ports are in `tang20k.cst`.
 
-The interrupt vectors are at the top of bank 0, and this design reads them from
-the SD card. Without a card, BRK, COP, IRQ and NMI wait for ever.
+### Interrupts
+
+| Pin | Signal | Request |
+|---|---|---|
+| 27 | IRQ | While the pin is low and the I flag is 0 |
+| 28 | NMI | When the pin goes from high to low |
+
+- Both pins have a pull-up, so an open pin makes no request.
+- The design synchronizes both pins to the clock.
+- The interrupt vectors are at the top of bank 0, and this design reads them from
+  the SD card. **Without a card, BRK, COP, IRQ and NMI wait for ever.**
+- The vector table and the rules are in [../README.md](../README.md#vectors).
+
+### Color LED
+
+The core has no driver for the color LED (WS2812). Its pin, 79, is also the clock
+of SPI port 1 (`spi_clk_1`). The LED can show random colors while SPI port 1 is in
+use.
+
+### Other limits
 
 The speaker table is made for a 12 MHz clock. This board has 27 MHz, so the notes
 are too high here.
