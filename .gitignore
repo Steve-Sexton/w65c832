@@ -7,3 +7,6 @@ w65c832.asc
 w65c832.bin
 w65c832.json
 
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
