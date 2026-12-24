@@ -4,24 +4,36 @@ This folder builds the core in `../src` for the Sipeed Tang Nano 20K
 (GW2AR-LV18QN88C8/I7) with open source tools, and tests it: in simulation, by
 formal proof, and on the board.
 
-All test details are in [../docs/testing.md](../docs/testing.md).
-
 ## What you need
 
-- OSS CAD Suite (yosys, nextpnr-himbaechel, gowin_pack, iverilog, verilator).
-  The scripts look in `C:\oss-cad-suite`, or in `OSS_CAD_SUITE` (some test
-  runners use `OSS_CAD`).
-- openFPGALoader. The script looks in the OSS CAD Suite, on the PATH, then in
-  `C:\msys64\ucrt64\bin`. On Windows, interface 0 of the board needs the
-  WinUSB driver.
-- naken_asm on the PATH, or its path in `NAKEN_ASM`. `tb/run_cpu_tests.py` does
-  not look on the PATH: set `NAKEN_ASM` for it, unless naken_asm is in its
-  default folder (see the script).
-- Python 3. The board tools also need pyserial.
+- [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) in
+  `C:\oss-cad-suite`, or its path in `OSS_CAD_SUITE`.
+- openFPGALoader. It is in the OSS CAD Suite. On Windows, interface 0 of the
+  board needs the WinUSB driver ([Zadig](https://zadig.akeo.ie) can install it).
+- [naken_asm](https://github.com/mikeakohn/naken_asm) on the PATH, or its path
+  in `NAKEN_ASM`.
+- Python 3. The board tools also need pyserial
+  (`python -m pip install pyserial`).
+
+The tests need more tools and variables. See
+[../docs/testing.md](../docs/testing.md#setup).
+
+## Quick start
+
+From a fresh clone to a green LED:
+
+1. Install the tools above.
+2. Connect the board to the PC with USB-C.
+3. Run these commands from this folder (`tangnano20k`):
+
+       python build.py system
+       python tools/selftest_board.py
+
+4. Look at the color LED: blue, then green. The tool must not print `FAIL`.
+
+If the tool does not find the serial port, add `--port COM9` (your port).
 
 ## Build and load
-
-Run these from this folder.
 
     python build.py                 # all four designs
     python tools/board.py load build/system.fs
@@ -86,13 +98,13 @@ color all the time, so a change shows at once.
 
 - In `iotest`, the colors change fast while the program checks the LED. The last
   color is the result.
-- The `iotest` program checks only its own results (SPI data and the LED). The PC
-  checks the rest. So the LED can be green while `iotest_board.py` reports a failure.
+- The LED is very bright. The programs and tools use 0x10 of 0xFF.
 - **For `selftest_board.py` and `iotest_board.py`, the result of the PC tool
-  decides.** The LED shows only the part that the program on the CPU checks. The
-  self test turns the LED green after its 5 tests. `selftest_board.py` then still
-  checks the tick lines, the received bytes and the echoed bytes. The LED stays
-  green if these checks fail.
+  decides.** The LED can be green while the tool reports a failure. It shows only
+  what the program on the CPU checks:
+  - Self test: its 5 tests. The PC checks the tick lines, the received bytes and
+    the echoed bytes.
+  - `iotest`: the SPI data and the color LED. The PC checks the rest.
 
 The LED can show a wrong color in these cases. Read the output of the tool.
 
@@ -105,7 +117,36 @@ The LED can show a wrong color in these cases. Read the output of the tool.
 
 If you pull the USB cable and it is the only supply, the board has no power and
 the LED goes off.
-- The LED is very bright. The programs and tools use 0x10 of 0xFF.
+
+### Example: set the color
+
+```
+;; Sets the color LED to purple. Then it waits for ever.
+
+.65832
+
+LED_RED   equ 0x8014
+LED_GREEN equ 0x8015
+LED_BLUE  equ 0x8016
+
+.org 0x4000
+start:                 ; after reset: 6502 emulation mode, A is 8 bits
+  lda.b #0x10          ; the LED is very bright: 0x10 of 0xff is enough
+  sta LED_RED
+  sta LED_BLUE
+  lda.b #0
+  sta LED_GREEN
+wait:
+  jmp wait
+```
+
+To run it:
+
+1. Put this text in `asm/selftest.asm`, in place of the self test. `build.py`
+   puts that file into the ROM of `system`.
+2. Run `python build.py system`.
+3. Run `python tools/board.py load build/system.fs`.
+4. To get the self test back, run `git restore asm/selftest.asm` and build again.
 
 ### Other limits
 

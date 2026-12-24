@@ -306,4 +306,5 @@
 <text x="422" y="879" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">GND</text>
 <text x="462" y="879" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ground pin</text>
 <text x="20" y="914" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">All I/O pins are 3.3 V. Do not connect a 5 V signal to them. Some board parts pull or drive their pin: see the notes in fpga-pins.md.</text>
+<text x="20" y="938" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">Pin 76: the debugger chip can drive it. On board version 3923, the pin is an output of that chip.</text>
 </svg>

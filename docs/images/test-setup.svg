@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1170" viewBox="0 0 1200 1170" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#0f172a" role="img">
   <title>Test setup of the W65C832 core</title>
-  <desc>The CPU core is in the middle. Three ways test it. Simulation and formal proof are above it. The Tang Nano 20K board is below it. Each way shows its runner script, the module that takes the place of the memory bus, the tools and the test sources. A PC loads a test design into the FPGA with JTAG and talks to it on a USB serial port.</desc>
+  <desc>The CPU core is in the middle. Three ways test it. Simulation and formal proof are above it. The Tang Nano 20K board is below it. Each way shows its runner script, the module that takes the place of the memory bus, the tools and the test sources. The simulation also tests the color LED driver and the color LED logic of the PC tools. A PC loads a test design into the FPGA with JTAG and talks to it on a USB serial port. All four board designs show the state on the color LED: blue is running, green is passed, red is failed.</desc>
 
   <rect x="1" y="1" width="1198" height="1168" rx="10" fill="#ffffff" stroke="#475569" stroke-width="2"/>
   <text x="600" y="34" font-size="22" font-weight="bold" text-anchor="middle">How the W65C832 core is tested</text>
@@ -41,8 +41,9 @@
     <text x="107" y="282">65816</text>
     <text x="107" y="356">gilyon/snes-tests</text>
     <text x="107" y="374">(SNES ROM)</text>
-    <text x="107" y="448">SingleStepTests</text>
-    <text x="107" y="466">asm/*.asm</text>
+    <text x="107" y="438">SingleStepTests</text>
+    <text x="107" y="458">asm/*.asm</text>
+    <text x="107" y="478">tb/test_led.py</text>
   </g>
   <!-- simulation: runners -->
   <g fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5">
@@ -61,7 +62,7 @@
     <text x="290" y="376">Verilator</text>
     <text x="290" y="438" font-weight="bold">tb/run_board_tb.py</text>
     <text x="290" y="460">Icarus Verilog</text>
-    <text x="290" y="478">(board designs)</text>
+    <text x="290" y="478">board designs, color LED</text>
   </g>
   <!-- simulation: bus stand-ins -->
   <g fill="#fef3c7" stroke="#b45309" stroke-width="1.5">
@@ -192,6 +193,9 @@
     <text x="500" y="958" font-weight="bold">USB: serial port</text>
     <text x="500" y="978">commands and results</text>
     <text x="500" y="1010">115200 or 1 000 000 baud</text>
+    <text x="500" y="1046" font-weight="bold">Color LED, all designs</text>
+    <text x="500" y="1066">blue = the tests run</text>
+    <text x="500" y="1084">green = passed, red = failed</text>
   </g>
 
   <!-- board: FPGA -->

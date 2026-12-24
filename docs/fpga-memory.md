@@ -88,15 +88,12 @@ More details: [architecture](architecture.md#memory-map).
 
 ## Rule: no 1 bit wide block RAM
 
-- A plain 64K x 8 memory becomes 32 blocks of 16K x 1.
-- On this board, some writes to such blocks also changed a second byte. That was
-  the byte at the address of the access before. It happened when the two
-  addresses differed only in bit 0 or 1.
-- 8 bit wide blocks do not do this.
+- On this board, some writes to 1 bit wide blocks also changed a second byte.
+  8 bit wide blocks do not do this.
 - So `cputest` splits its 64 KB into 32 memories of 2 KB, each one byte wide.
 - `python tools/board.py ram` checks every address.
 
-Source: [tangnano20k/README.md](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks).
+Details: [tangnano20k/README.md](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks).
 
 ## What the free memory allows
 

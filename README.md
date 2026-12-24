@@ -12,8 +12,8 @@ Overview
 * The W65C832 was not made as a chip. The source for its behavior is the
   preliminary data sheet from WDC.
 * The core has an 8 bit data bus and 24 bit addresses.
-* This fork adds instruction fixes, IRQ and NMI pins, a Tang Nano 20K build
-  and tests.
+* This fork adds instruction fixes, IRQ and NMI pins, a color LED, a Tang Nano
+  20K build and tests.
 * Test code is assembled with the naken_asm assembler.
 
 ![CPU layout: decoders, flags, registers, ALU, state machine and bus port](docs/images/cpu-layout.svg)
@@ -52,12 +52,14 @@ iceFUNprog, naken_asm and Python 3.
 
 ### Tang Nano 20K
 
-Needs OSS CAD Suite, naken_asm, Python 3, pyserial and openFPGALoader. See
-[tangnano20k/README.md](tangnano20k/README.md).
+Needs OSS CAD Suite, naken_asm, Python 3, pyserial and openFPGALoader. First
+time: [from a fresh clone to a green LED](tangnano20k/README.md#quick-start).
 
     cd tangnano20k
     python build.py system
     python tools/board.py load build/system.fs
+
+The color LED is blue while the self test runs, then green.
 
 The root `Makefile` also has a `tang_nano` target. It connects the two board
 buttons directly to reset and halt. These buttons are high when pressed, but
@@ -356,9 +358,9 @@ cc = 10
 |010|accumulator
 |011|absolute
 |100|(dp)    (adc, and, cmp, eor, lda, ora, sbc, sta)
-|101|zero page, X
+|101|zero page, X (stx, ldx: zero page, Y)
 |110|
-|111|absolute, X
+|111|absolute, X (ldx: absolute, Y)
 
 Other Instructions
 
@@ -430,12 +432,12 @@ Other 65C816 Instructions
     tcs 0x1b - 000 110 11  Transfer A to SP
     tsc 0x3b - 001 110 11  Transfer SP to A
     tcd 0x5b - 010 110 11  Transfer A to Direct Register
-    tdc 0x7b - 011 110 11  Transfer Direct Regsiter To A
+    tdc 0x7b - 011 110 11  Transfer Direct Register to A
     txy 0x9b - 100 110 11  Transfer X to Y
     tyx 0xbb - 101 110 11  Transfer Y to X
     stp 0xdb - 110 110 11  Stop the Clock
     xce 0xfb - 111 110 11  Exchange Carry and Emulation Bits
-    xfe 0xfb - 111 110 11  Exchange Carry and Emulation Bits
+    xfe 0xfb - 111 110 11  Exchange C with E8 and V with E16
 
 65C832 Notes
 ------------
@@ -444,7 +446,7 @@ The mvn/mvp instructions originally had the syntax:
 
     mvn {src bits [23:16]}, {dst bits [23:16]}
 
-When the instruction finishes, {dst bits [23:16]} moves into dbr.
+The instruction puts {dst bits [23:16]} into dbr.
 
 The object code is in WDC order: opcode, dst bank, src bank (so
 "mvn 0x01, 0x02" is 54 02 01). Code assembled by a naken_asm that emits the
@@ -454,28 +456,20 @@ source bank first has to be rebuilt with one that emits the WDC order.
     mvp causes X/Y to decrement on every byte copied.
     Index X is src.
     Index Y is dst.
-     
-    The mvn instruction increments X/Y on every byte copy.
-    The mvp instruction decrements X/Y on every byte copy.
+    A is the number of bytes minus 1.
 
-In 16 bit mode X, Y, and A are 16 bit. The dbr is used to
-access banks over 16 bit (24 bit address). After the operation
-completes, the dbr is updated to be the destination bank.
+With 8 or 16 bit X/Y, the operands give the banks and X and Y give the
+addresses in them.
 
 With 8 bit X/Y, X and Y wrap from 0xff to 0x00 (and back for mvp)
-inside page 0 of their banks.
+inside page 0 of their banks. Their upper bits are 0.
 
-In 8 bit M mode the full 16 bit A register is used as the count.
-The upper 8 bits of X and Y are cleared before the operation starts.
-The dbr register is still used to select a bank and is modified
-after the operation completes.
+With 32 bit X/Y, the mvn and mvp instructions don't have operands. X (src)
+and Y (dst) point to 24 bit addresses, and all 32 bits of X and Y step. The
+dbr register is not used and does not change.
 
-In 32 bit mode the mvn and mvp instructions don't have operands and
-Index X (src) and Index Y (dst) are simply used to point to addresses
-without modification of a dbr register. The dbr register is not updated.
-All 32 bits of X and Y step. The full A register is used for the count
-when A is 32 bit; with an 8 or 16 bit A the count is the 16 bit C (A[15:0])
-and A[31:16] is kept.
+The count is the 16 bit C (A[15:0]), also when A is 8 bit. A[31:16] is kept.
+Only with 32 bit A and 32 bit X/Y, all 32 bits of A are the count.
 
 Examples:
 
@@ -483,7 +477,7 @@ Examples:
     mvp              (32 bit X/Y mode)
 
 If the CPU is in 32 bit X/Y mode and operands are given to the instruction,
-the CPU will interperet the operands as instructions and probably crash.
+the CPU will interpret the operands as instructions and probably crash.
 
 Vectors
 -------
@@ -543,7 +537,7 @@ Peripheral Registers
 
 The peripherals area contains the following:
 
-* 0x8000: input from push button
+* 0x8000: input from push button: bit 0 is 1 while it is pressed
 * 0x8001: SPI_TX0
 * 0x8003: SPI_CTRL0: write bit 1: SPI start, read bit 0: busy
 * 0x8004: SPI_RX0
@@ -561,6 +555,9 @@ The peripherals area contains the following:
 * 0x8012: SPI_DIVISOR1: 0 to 7
 * 0x8013: SD card load count (number of times a page was loaded)
 
+SPI clock: raw_clk / 2 with divisor 0, raw_clk / 2^(n + 2) with divisor n = 1
+to 7.
+
 Color LED registers, 8 bits each, read and write:
 
 | Address | Register |
@@ -569,10 +566,11 @@ Color LED registers, 8 bits each, read and write:
 | 0x8015 | Green |
 | 0x8016 | Blue |
 
-* These registers exist only in builds with the define `RGB_LED`. The Tang Nano
-  20K builds have it. The iceFUN build does not.
+* These registers exist only in builds with the define `RGB_LED`.
+  `tangnano20k/build.py` sets it. The root `Makefile` does not.
 * Power-up and reset set them to 0 (LED off).
 * The LED on the Tang Nano 20K is very bright. A value of 0x10 is enough.
+* [Example program](tangnano20k/README.md#example-set-the-color)
 
 The UART speed is set at build time: raw_clk divided by UART_CLKS_PER_BIT.
 The default (1250) gives 9600 baud at 12 MHz (iceFUN). The Tang Nano 20K build

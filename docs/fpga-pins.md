@@ -9,9 +9,22 @@ The system design uses 24 of the FPGA pins. 10 are free.
 The file `tangnano20k.cst` in the root folder is for an old build target.
 This page does not describe it.
 
-> **Board version:** this page is for versions 3920, 3921, 3922 and 3923.
-> Version 3850 has a different header. There, pin 71 is not on the header, and
-> pins 71 to 74 go to the debugger chip.
+## Your board version
+
+This page is for versions 3920, 3921, 3922 and **3923**. The header is the same.
+The connection to the debugger chip (BL616) is different:
+
+| Pin | Version 3923 | Versions 3920 to 3922 |
+|---|---|---|
+| 75 | Input of the chip. No resistor | Input of the chip (its boot pin). 10 kΩ to ground |
+| 76 | **Output of the chip** | Input and output of the chip |
+| 86 | Input and output of the chip | Input and output of the chip |
+
+**Do not use pin 76 as an output of your design.** On all these versions, the
+chip can drive it too.
+
+Version 3850 has a different header. There, pin 71 is not on the header, and
+pins 71 to 74 go to the debugger chip.
 
 ## Free pins
 
@@ -37,7 +50,7 @@ If you do not use that part, you can usually use the pin. Read the note.
 | 26 | left | LCD connector (VSYNC), HDMI hot plug detect | 5.1 kΩ to ground |
 | 52 | right | HDMI DDC data | 2.2 kΩ pull-up. The FPGA also names this pin SCLK (configuration) |
 | 51 | right | Audio amplifier enable | |
-| 76 | right | Debugger chip (BL616) | **This chip can drive the pin.** On version 3923 the pin is an output of the chip. The same chip does USB serial and programming |
+| 76 | right | Debugger chip (BL616) | **This chip can drive the pin**, on all versions (see [Your board version](#your-board-version)). The same chip does USB serial and programming |
 
 ## Picture
 

@@ -14,7 +14,11 @@ This text goes with two graphics. All facts come from the code in `src/`.
 ### Reset
 
 1. The core sets E16, E8, M, X and I to 1. It sets SP to 0x01FF.
-2. It waits about 12000 CPU steps. In this time it holds the SD card reader in reset (this also sets the load count at 0x8013 to 0) and stops the tone. The other peripheral registers and the RAM keep their values.
+2. It waits about 12000 CPU steps. In this time:
+   - It holds the SD card reader in reset. This also sets the load count at 0x8013 to 0.
+   - It stops the tone.
+   - It sets the color LED registers to 0 (LED off).
+   - The other peripheral registers and the RAM keep their values.
 3. It starts at 0x4000 (ROM). If `button_program_select` is low, it starts at 0xC000 (SD card).
 
 The core does not read a reset vector.
@@ -36,6 +40,8 @@ Not every instruction uses every step. Some have their own states:
 - `PUSH_*` and `POP_*` for the stack.
 - `JMP_ABS_*` and `JUMP_LONG` for jumps.
 - `MOVE_BLOCK_*` for MVN and MVP.
+- `SET_FLAGS_*` for REP and SEP, `RTI_*` for RTI, `STZ` for STZ.
+- `TEST_BITS` for TSB and TRB, `CALC_PER` and `CALC_PEI_*` for PER, PEA and PEI.
 - `DECIMAL` for decimal ADC and SBC. It runs once for each BCD digit.
 - `HALTED` for STP and for the halt input. Only reset starts the CPU again.
 - `ERROR` for a decode that has no path. Only reset leaves it.
@@ -96,8 +102,7 @@ The first load also starts the card. Without a card, the CPU waits and does not 
 
 See the [register table](../README.md#peripheral-registers).
 
-With the define `RGB_LED`, the peripherals also have the color LED registers
-0x8014 (red), 0x8015 (green) and 0x8016 (blue). They leave the core as `rgb[23:0]`.
+With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the core as `rgb[23:0]`.
 
 ## Modules
 

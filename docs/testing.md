@@ -16,6 +16,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 |---|---|---|
 | CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
 | Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `spi.v`, `sd_card.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
+| PC tools: `tools/board.py`, `singlestep_board.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
 | Board top level: `rtl/tang20k_top.v`, `rtl/iotest_top.v`, `rtl/ws2812.v` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
 | CPU test designs: `rtl/cputest_*.v`, `rtl/sst_memory_bus.v`, `rtl/serial.v` | `tb/run_board_tb.py` | `board.py`, `singlestep_board.py` |
 | `asm/iotest.asm`, `irqtest.asm`, `ramtest.asm` | `tb/run_board_tb.py` | The board test that uses the file |
@@ -109,11 +110,11 @@ suites ran side by side, so the times are approximate.
 | Suite | Result | Time |
 |---|---|---|
 | `formal/run.py` | PASS, 3851 tasks | 12 to 19 min |
-| `formal/bus/run.py` | PASS, 97 properties, 110 planted defects | 4 to 6 min |
+| `formal/bus/run.py` | PASS, 97 properties, 110 planted defects | 4 to 7 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
-| `tb/run_board_tb.py` | All benches passed | 2 to 4 min |
+| `tb/run_board_tb.py` | All benches passed | 2 to 5 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,074,856 pass, 5,544 rule, 0 fail | 0.5 to 1.5 min |
-| `tb/snescpu/run.py` | 1,610 tests: 1,585 pass, 12 rule, 13 disputed, 0 fail | About 20 s |
+| `tb/snescpu/run.py` | 1,610 tests: 1,585 pass, 12 rule, 13 disputed, 0 fail | 12 to 24 s |
 | Board tests | All passed, color LED check included (see below) | About 4.5 min |
 
 ## Formal proof
@@ -265,17 +266,11 @@ image, or no interrupt lines).
 
 ## Color LED during the board tests
 
-| Color | Meaning |
-|---|---|
-| Blue | The tests run |
-| Green | Passed |
-| Red | Failed, or an error. The self test blinks red |
+Blue = the tests run. Green = passed. Red = failed, or an error.
 
-For `selftest_board.py` and `iotest_board.py`, the result of the PC tool decides.
-The LED shows only the part that the program on the CPU checks.
-
-See [the board guide](../tangnano20k/README.md#color-led) for each tool, and for
-the cases where the LED can show a wrong color.
+For `selftest_board.py` and `iotest_board.py`, the result of the PC tool decides,
+not the LED. See [the board guide](../tangnano20k/README.md#color-led) for each
+tool, and for the cases where the LED can show a wrong color.
 
 ## Board tests
 
@@ -300,17 +295,19 @@ python tools/iotest_board.py
 
 `selftest_board.py` and `iotest_board.py` load their own design.
 `selftest_board.py --buttons` does not: run `selftest_board.py` first.
+`selftest_board.py --sd` also shows the first 16 bytes that the CPU reads from an
+SD card at 0x00C000. It does not check them. Without a card, press S1 after it.
 
 If the script does not find the serial port, give it with `--port`. For
 `board.py`, put it before the command: `board.py --port COM9 irq`.
 
-These results are with the color LED bitstreams. The button test is older: a
-person must press the buttons.
+These results are with the color LED bitstreams. A person pressed the buttons and
+looked at the color LED: off, blue, then green after S1.
 
 | Test | Checks | Result on 2026-12-24 |
 |---|---|---|
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
-| `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass, before the color LED changes |
+| `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass |
 | `board.py klaus` | Klaus functional, 65C02 extended, decimal, interrupt | Pass |
 | `board.py irq` | An interrupt at every clock, in 4 CPU modes | 0 errors |
 | `board.py ram` | A write changes only its own byte, all 64 KB | 0 errors in 1,806,336 writes |

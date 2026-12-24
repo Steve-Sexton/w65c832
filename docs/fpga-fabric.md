@@ -191,7 +191,7 @@ A free count does not prove that new logic fits. Routing and timing can fail bef
 
 ## Get the numbers again
 
-Run these in Git Bash, from the `tangnano20k` folder. You need the OSS CAD Suite and `naken_asm` (see [build.py](../tangnano20k/build.py)).
+Run these in Git Bash, from the `tangnano20k` folder. You need the OSS CAD Suite and `naken_asm` (see [What you need](../tangnano20k/README.md#what-you-need)).
 
 **1. Build all designs**
 
