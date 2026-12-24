@@ -50,6 +50,7 @@ MUTATIONS = [
      ['0b.e', '22.e', '2b.e', '62.e', '6b.e', 'ab.e', 'd4.e', 'f4.e', 'fc.e']),
     ('(dp,X) pointer crosses the page with DL not 0', "(addressing_mode == MODE_INDIRECT_X || dr[7:0] == 0)", "(dr[7:0] == 0)",
      ['01.e', '21.e', '41.e', '61.e', '81.e', 'a1.e', 'c1.e', 'e1.e']),
+    ('INC writes the low byte first', 'is_store ? wb_count : size_imm - wb_count - 3\'d1', 'wb_count', ['ee.n', '0c.n', '06.n']),
     ('STP is a NOP', 'state <= STATE_HALTED; // was', 'state <= STATE_FETCH_OP_0; // was', ['db.n']),
     ('XBA keeps the N flag', 'flags[FLAG_N] <= reg_a[15];\n                          state', 'flags[FLAG_N] <= flags[FLAG_N];\n                          state', ['eb.e']),
     ('FB also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', ['fb.n', 'fb.e']),

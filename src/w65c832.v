@@ -664,6 +664,11 @@ end
 wire is_store = (aaa == 3'b100 && instruction != 8'h89) ||
                 instruction == 8'h64 || instruction == 8'h74;
 
+// The byte that STATE_WRITEBACK_MEM_0 writes. A store starts with the low byte.
+// Read-modify-write (ASL, LSR, ROL, ROR, INC, DEC, TSB, TRB) starts with the
+// highest byte: W65C832 datasheet Table 6-5, rows 2b, 4b, 10b and 12b.
+wire [2:0] wb_byte = is_store ? wb_count : size_imm - wb_count - 3'd1;
+
 // This block is the main CPU instruction execute state machine.
 always @(posedge raw_clk) if (cpu_enable) begin
   if (!button_reset || !button_halt) begin
@@ -1757,9 +1762,9 @@ always @(posedge raw_clk) if (cpu_enable) begin
         begin
           mem_bus_enable <= 1;
           mem_write_enable <= 1;
-          mem_address <= ea_byte(ea, wb_count, ea_wrap); // was ea + wb_count
+          mem_address <= ea_byte(ea, wb_byte, ea_wrap);
 
-          case (wb_count)
+          case (wb_byte)
             0: mem_write <= result[7:0];
             1: mem_write <= result[15:8];
             2: mem_write <= result[23:16];

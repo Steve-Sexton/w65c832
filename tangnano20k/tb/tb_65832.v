@@ -15,7 +15,7 @@
 // Memory: every address of the 24-bit bus reads a fixed pseudo-random byte
 // (bg) unless written, so an access to a wrong address reads different data
 // and is caught by the result check; writes are logged and checked exactly
-// (no missing and no extra writes).
+// (no missing and no extra writes, and the right order).
 //
 // Width configurations (E16 = 0, the W65C832 native modes of datasheet
 // Table 1-1):
@@ -817,6 +817,15 @@ task wrw(input [31:0] v, input integer w);
   end
 endtask
 
+// Read-modify-write: the highest byte first (R12, datasheet Table 6-5, rows 2b,
+// 4b, 10b and 12b).
+task wrw_down(input [31:0] v, input integer w);
+  integer k;
+  begin
+    for (k = w - 1; k >= 0; k = k - 1) model_write(addk(ea, w16, k), v[8*k +: 8]);
+  end
+endtask
+
 task setnz(input [31:0] v, input integer w);
   begin
     mp[1] = (v & wmask(w)) == 0;
@@ -1012,11 +1021,11 @@ task model_exec;
       MN_TSB, MN_TRB: begin
           rdw(v, mwa);
           mp[1] = ((ma & v) & wmask(mwa)) == 0;
-          wrw(mn == MN_TSB ? (v | ma) : (v & ~ma), mwa);
+          wrw_down(mn == MN_TSB ? (v | ma) : (v & ~ma), mwa);
         end
       MN_ASL, MN_ROL, MN_LSR, MN_ROR, MN_INC, MN_DEC: begin
           if (am == AM_ACC) begin shift(mn, ma, mwa, r); seta(r); end
-          else begin rdw(v, mwa); shift(mn, v, mwa, r); wrw(r, mwa); end
+          else begin rdw(v, mwa); shift(mn, v, mwa, r); wrw_down(r, mwa); end
         end
       // ---- index group, width mwx (R5) ----
       MN_LDX: begin rdw(v, mwx); setx(v); setnz(v, mwx); end
@@ -1246,8 +1255,8 @@ endtask
 // Compare
 // ======================================================================
 localparam F_A = 0, F_X = 1, F_Y = 2, F_S = 3, F_D = 4, F_DBR = 5, F_PBR = 6, F_PC = 7,
-           F_P = 8, F_E8 = 9, F_E16 = 10, F_MEM = 11, F_OUT = 12;
-reg [12:0] fmask;
+           F_P = 8, F_E8 = 9, F_E16 = 10, F_MEM = 11, F_OUT = 12, F_ORD = 13;
+reg [13:0] fmask;
 integer mem_bad, mem_extra;
 integer mem_bad_i [0:3];
 integer mem_extra_i [0:3];
@@ -1264,7 +1273,7 @@ function in_model_writes(input [23:0] a);
 endfunction
 
 task compare_all;
-  integer i;
+  integer i, k;
   begin
     fmask = 0; mem_bad = 0; mem_extra = 0;
     if (go != mo) fmask[F_OUT] = 1;
@@ -1292,6 +1301,14 @@ task compare_all;
           mem_extra = mem_extra + 1;
         end
       if (mem_bad || mem_extra) fmask[F_MEM] = 1;
+      // The order of the writes (each one is in the log on two raw_clk edges).
+      k = 0;
+      for (i = 0; i < dw_n; i = i + 1)
+        if (i == 0 || dw_a[i] != dw_a[i-1] || dw_d[i] != dw_d[i-1]) begin
+          if (k < mw_n && dw_a[i] != mw_a[k]) fmask[F_ORD] = 1;
+          k = k + 1;
+        end
+      if (k != mw_n) fmask[F_ORD] = 1;
     end
   end
 endtask
@@ -1348,6 +1365,7 @@ task report(input [8*96-1:0] label, input [8*8-1:0] known, input integer edge_t)
     if (fmask[F_PC])  $display("      PC:  expected %04x, got %04x", mpc, gpc);
     if (fmask[F_P])   $display("      P:   expected %02x, got %02x (NVMXDIZC)", mp, gp);
     if (fmask[F_E8])  $display("      E8:  expected %0d, got %0d", me8, ge8);
+    if (fmask[F_ORD]) $display("      writes: right bytes, wrong order (CPU: [%06x] first, expected [%06x] first)", dw_a[0], mw_a[0]);
     if (fmask[F_E16]) $display("      E16: expected %0d, got %0d", me16, ge16);
     for (i = 0; i < mem_bad && i < 4; i = i + 1)
       $display("      mem: expected [%06x] = %02x, got %02x", mw_a[mem_bad_i[i]], mw_exp[mem_bad_i[i]],
@@ -1438,7 +1456,7 @@ integer b_tot  [0:1023];
 integer b_fail [0:1023];
 integer b_known[0:1023];
 integer b_edgef[0:1023];
-reg [12:0] b_mask [0:1023];
+reg [13:0] b_mask [0:1023];
 integer printed = 0;
 reg [8*8-1:0] known_tag;
 integer edge_t;
@@ -1556,7 +1574,7 @@ task random_suite;
   end
 endtask
 
-function [8*40-1:0] maskname(input [12:0] m);
+function [8*40-1:0] maskname(input [13:0] m);
   reg [8*40-1:0] s;
   begin
     s = "";
@@ -1565,6 +1583,7 @@ function [8*40-1:0] maskname(input [12:0] m);
     if (m[F_PBR]) s = { s, " PBR" }; if (m[F_PC]) s = { s, " PC" }; if (m[F_P]) s = { s, " P" };
     if (m[F_E8]) s = { s, " E8" }; if (m[F_E16]) s = { s, " E16" }; if (m[F_MEM]) s = { s, " mem" };
     if (m[F_OUT]) s = { s, " outcome" };
+    if (m[F_ORD]) s = { s, " order" };
     maskname = s;
   end
 endfunction

@@ -226,6 +226,19 @@ function bl_order_ok(input [15:0] a, input integer w);
   end
 endfunction
 
+// The writes of the w bytes at a go from the highest address to the lowest.
+function bl_writes_down(input [15:0] a, input integer w);
+  integer q, last;
+  begin
+    bl_writes_down = 1; last = a + w;
+    for (q = 0; q < bl_n; q = q + 1)
+      if (bl_we[q] && bl_addr[q] >= a && bl_addr[q] < a + w) begin
+        if (bl_addr[q] != last - 1) bl_writes_down = 0;
+        last = bl_addr[q];
+      end
+  end
+endfunction
+
 localparam [31:0] T46_PA = 32'ha4a3a2a1, T46_PX = 32'hb4b3b2b1, T46_PY = 32'hc4c3c2c1;
 integer t46_cfg, t46_i, t46_w, t46_wm, t46_wx, t46_n;
 reg [15:0] t46_t;
@@ -2370,11 +2383,11 @@ initial begin
       endcase
       t46_expect = t46_expect & t46_mask;
       t46_ok = at_end(0) && bl_reads_in(t46_t, t46_w) == t46_w && bl_writes_in(t46_t, t46_w) == t46_w &&
-               bl_order_ok(t46_t, t46_w) && peek(t46_t + t46_w) == 8'hee;
+               bl_order_ok(t46_t, t46_w) && bl_writes_down(t46_t, t46_w) && peek(t46_t + t46_w) == 8'hee;
       for (k = 0; k < t46_w; k = k + 1) if (peek(t46_t + k) != t46_expect[8*k +: 8]) t46_ok = 0;
-      $sformat(t46_name, "T46 RMW $%02x %0s w%0d: reads then writes its target", t46_op, t46_cfg_name(t46_cfg), t46_w);
-      $sformat(t46_det, "target %04x: %0d reads, %0d writes, order %0d, bytes %02x %02x %02x %02x next %02x (want %08x)",
-               t46_t, bl_reads_in(t46_t, t46_w), bl_writes_in(t46_t, t46_w), bl_order_ok(t46_t, t46_w),
+      $sformat(t46_name, "T46 RMW $%02x %0s w%0d: reads, then writes the high byte first", t46_op, t46_cfg_name(t46_cfg), t46_w);
+      $sformat(t46_det, "target %04x: %0d reads, %0d writes, order %0d down %0d, bytes %02x %02x %02x %02x next %02x (want %08x)",
+               t46_t, bl_reads_in(t46_t, t46_w), bl_writes_in(t46_t, t46_w), bl_order_ok(t46_t, t46_w), bl_writes_down(t46_t, t46_w),
                peek(t46_t), peek(t46_t + 1), peek(t46_t + 2), peek(t46_t + 3), peek(t46_t + t46_w), t46_expect);
       check(t46_ok, t46_name, t46_det);
     end

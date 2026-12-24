@@ -9,7 +9,8 @@
 //
 // Compare: PC S P A X Y DBR D PBR E, E16, all 32 bits of A/X/Y (bits 31:16
 // start as 0 and must stay 0), every address of the final RAM list, no write
-// outside that list, and no enabled read outside the initial RAM list.
+// outside that list, no enabled read outside the initial RAM list, and the list
+// of valid writes (VDA = 1) in the cycles: address, value and order.
 #include "Vsst_top.h"
 #include "verilated.h"
 #include <cstdint>
@@ -29,6 +30,7 @@ struct Slot { uint32_t gen, addr; uint8_t val, init, written; };
 static const uint32_t HBITS = 15, HSIZE = 1u << HBITS;
 static Slot table_[HSIZE];
 static uint32_t gen_ = 0, used_ = 0;
+static std::vector<std::pair<uint32_t, uint8_t>> order_;  // all writes, as they come
 static std::vector<uint32_t> writes_;   // addresses written by the core
 static std::vector<uint32_t> stray_;    // enabled reads outside the initial RAM list
 static uint32_t bus_ops_;
@@ -45,7 +47,7 @@ static Slot& slot(uint32_t a) {
   }
   return s;
 }
-static void mem_clear() { gen_++; used_ = 0; writes_.clear(); stray_.clear(); bus_ops_ = 0; }
+static void mem_clear() { gen_++; used_ = 0; order_.clear(); writes_.clear(); stray_.clear(); bus_ops_ = 0; }
 
 extern "C" int sst_read(int address) {
   Slot& s = slot((uint32_t)address & 0xffffff);
@@ -57,6 +59,9 @@ extern "C" void sst_write(int address, int data) {
   Slot& s = slot((uint32_t)address & 0xffffff);
   bus_ops_++;
   s.val = (uint8_t)data;
+  // The model sees each write of the CPU on 2 raw clocks.
+  std::pair<uint32_t, uint8_t> w(s.addr, s.val);
+  if (order_.empty() || order_.back() != w) order_.push_back(w);
   if (!s.written) { s.written = 1; writes_.push_back(s.addr); }
 }
 
@@ -64,6 +69,7 @@ extern "C" void sst_write(int address, int data) {
 struct State {
   uint32_t pc, s, p, a, x, y, dbr, d, pbr, e;
   std::vector<std::pair<uint32_t, uint8_t>> ram;
+  std::vector<std::pair<uint32_t, uint8_t>> bus;    // final only: the valid writes
 };
 struct Parser {
   const char* p; const char* end; std::string err;
@@ -108,28 +114,43 @@ struct Parser {
     if (!ch('}')) return false;
     return seen == 2047 ? true : fail("missing key");
   }
-  // One test object. The cycle list has no nested objects or braces.
+  bool num_or_null(uint32_t& v) {
+    ws(); v = 0;
+    if (end - p >= 4 && !memcmp(p, "null", 4)) { p += 4; return true; }
+    return num(v);
+  }
+  // [[address, value, pins], ..]. Pins: d = VDA, w at place 3 = write.
+  bool cycles(State& s) {
+    s.bus.clear();
+    if (!ch('[')) return false;
+    if (!peek(']')) do {
+      uint32_t a, v; std::string pins;
+      if (!ch('[') || !num_or_null(a) || !ch(',') || !num_or_null(v) || !ch(',') || !str(pins) || !ch(']')) return false;
+      if (pins.size() != 8) return fail("pins");
+      if (pins[0] == 'd' && pins[3] == 'w') s.bus.emplace_back(a, (uint8_t)v);
+    } while (peek(',') && ch(','));
+    return ch(']');
+  }
+  // One test object.
   bool test(std::string& name, State& i, State& f) {
     std::string k;
     if (!ch('{') || !str(k) || k != "name" || !ch(':') || !str(name) || !ch(',')) return fail("name");
     if (!str(k) || k != "initial" || !ch(':') || !state(i) || !ch(',')) return fail("initial");
     if (!str(k) || k != "final" || !ch(':') || !state(f) || !ch(',')) return fail("final");
-    if (!str(k) || k != "cycles") return fail("cycles");
-    p = (const char*)memchr(p, '}', end - p);
-    if (!p) { p = end; return fail("end of test"); }
-    p++; return true;
+    if (!str(k) || k != "cycles" || !ch(':') || !cycles(f)) return fail("cycles");
+    return ch('}');
   }
 };
 
 // ---------------------------------------------------------------- run
 enum { F_HANG = 1, F_PC = 2, F_PBR = 4, F_S = 8, F_P = 16, F_A = 32, F_X = 64, F_Y = 128,
        F_DBR = 256, F_D = 512, F_E = 1024, F_E16 = 2048, F_HI = 4096, F_RAM = 8192,
-       F_XWR = 16384, F_XRD = 32768 };
+       F_XWR = 16384, F_XRD = 32768, F_ORDER = 65536 };
 static const char* mask_names[] = {"HANG","PC","PBR","S","P","A","X","Y","DBR","D","E","E16",
-                                   "HI16","RAM","EXTRA_WRITE","STRAY_READ"};
+                                   "HI16","RAM","EXTRA_WRITE","STRAY_READ","WRITE_ORDER"};
 static std::string mask_str(uint32_t m, uint32_t pdiff) {
   std::string s;
-  for (int i = 0; i < 16; i++) if (m >> i & 1) {
+  for (int i = 0; i < 17; i++) if (m >> i & 1) {
     if (!s.empty()) s += ' ';
     s += mask_names[i];
     if (i == 4) { s += ':'; for (int b = 7; b >= 0; b--) if (pdiff >> b & 1) s += "NVMXDIZC"[7 - b]; }
@@ -222,6 +243,7 @@ static Result exec(Vsst_top* top, const State& in, const State& fi) {
   if ((fl >> 8 & 1) != fi.e) m |= F_E;
   if (!(fl >> 9 & 1)) m |= F_E16;
   if ((top->o_a | top->o_x | top->o_y) >> 16) m |= F_HI;
+  if (order_ != fi.bus) m |= F_ORDER;
   // Mark the final list with init = 2, then look for writes outside it.
   for (auto& w : fi.ram) { Slot& s = slot(w.first); if (s.val != w.second || (!s.init && !s.written)) m |= F_RAM; s.init = 2; }
   for (uint32_t a : writes_) { Slot& s = slot(a); r.writes.emplace_back(a, s.val); if (s.init != 2) m |= F_XWR; }

@@ -134,7 +134,7 @@ reg        taken, link;
 reg        wide;                   // S counts in 16 bits, in emulation too
 reg [2:0]  npush, npull;
 reg [31:0] pushv, pullv;
-integer i;
+integer i, k;
 
 function [15:0] pushaddr(input [15:0] sp, input [2:0] k);
   pushaddr = emu && !wide ? { 8'h01, sp[7:0] - { 5'd0, k } } : sp - { 13'd0, k };
@@ -431,12 +431,17 @@ always @* begin
 
   if ((npush != 0 || npull != 0) && emu) o_s[15:8] = 8'h01;
 
-  // ---- writes to the operand, low byte first ----
+  // ---- writes to the operand ----
+  // A store writes the low byte first. Read-modify-write writes the highest byte
+  // first (data sheet Table 6-5, rows 2b, 4b, 10b and 12b: "Bytes 3-1", then
+  // "Byte 0"). The table has one line for bytes 3-1: it does not say more about
+  // their order, so 3, 2, 1 is this project's reading of it.
   if (kind == 0 && writes) begin
     for (i = 0; i < 4; i = i + 1)
       if (i < w) begin
-        wa[24 * i +: 24] = bank0 ? { 8'd0, ea[15:0] + i[15:0] } : ea + i[23:0];
-        wd[8 * i +: 8] = r >> (8 * i);
+        k = reads ? w - 1 - i : i;
+        wa[24 * i +: 24] = bank0 ? { 8'd0, ea[15:0] + k[15:0] } : ea + k[23:0];
+        wd[8 * i +: 8] = r >> (8 * k);
       end
     nw = w;
   end
