@@ -153,7 +153,8 @@ to change to 65C832 mode while in W65C816 mode:
     xce
 
 The data sheet (Table 6-1) defines the xfe exchange, but gives no opcode for
-it. The use of $FB is a choice of this core.
+it. The use of $FB is a choice of this core. naken_asm does not know the name
+xfe: write xce.
 
 Addressing Modes
 ================
@@ -449,8 +450,9 @@ The mvn/mvp instructions originally had the syntax:
 The instruction puts {dst bits [23:16]} into dbr.
 
 The object code is in WDC order: opcode, dst bank, src bank (so
-"mvn 0x01, 0x02" is 54 02 01). Code assembled by a naken_asm that emits the
-source bank first has to be rebuilt with one that emits the WDC order.
+"mvn 0x01, 0x02" is 54 02 01). naken_asm emits this order from commit ab593fc
+(2026-12-18). An older naken_asm emits the source bank first: get a newer one
+and assemble the code again.
 
     mvn causes X/Y to increment on every byte copied.
     mvp causes X/Y to decrement on every byte copied.
@@ -474,10 +476,13 @@ Only with 32 bit A and 32 bit X/Y, all 32 bits of A are the count.
 Examples:
 
     mvn 0x01, 0x02   (In 8 or 16 bit X/Y mode)
-    mvp              (32 bit X/Y mode)
+    .db 0x54         (mvn in 32 bit X/Y mode)
+    .db 0x44         (mvp in 32 bit X/Y mode)
 
-If the CPU is in 32 bit X/Y mode and operands are given to the instruction,
-the CPU will interpret the operands as instructions and probably crash.
+In 32 bit X/Y mode, write the opcode with .db. naken_asm accepts mvn and mvp
+without operands, but it adds two 0 bytes. The CPU runs these bytes as
+instructions (0x00 is brk) and probably crashes. The same happens if you give
+operands in this mode.
 
 Vectors
 -------

@@ -10,8 +10,9 @@ formal proof, and on the board.
   `C:\oss-cad-suite`, or its path in `OSS_CAD_SUITE`.
 - openFPGALoader. It is in the OSS CAD Suite. On Windows, interface 0 of the
   board needs the WinUSB driver ([Zadig](https://zadig.akeo.ie) can install it).
-- [naken_asm](https://github.com/mikeakohn/naken_asm) on the PATH, or its path
-  in `NAKEN_ASM`.
+- [naken_asm](https://github.com/mikeakohn/naken_asm), commit `ab593fc`
+  (2026-12-18) or newer, on the PATH, or its path in `NAKEN_ASM`. Older versions
+  assemble `mvn` and `mvp` with the banks in the wrong order.
 - Python 3. The board tools also need pyserial
   (`python -m pip install pyserial`).
 
