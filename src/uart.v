@@ -8,6 +8,9 @@
 // Copyright 2024 by Michael Kohn
 
 module uart
+#(
+  parameter CLKS_PER_BIT = 1250
+)
 (
   input  raw_clk,
   input [7:0] tx_data,
@@ -44,8 +47,8 @@ assign rx_ready = rx_ready_flag;
 // 12,000,000 MHz / 9600 = 1250 clocks.
 // 12,000,000 MHz / 9600 =  625 clocks for double speed to make sure
 //   bits are clocked in / out in the center of each bit transmission.
-reg [10:0] tx_divisor;
-reg [9:0]  rx_divisor;
+reg [$clog2(CLKS_PER_BIT)-1:0] tx_divisor;
+reg [$clog2(CLKS_PER_BIT)-1:0] rx_divisor;
 
 // Transmit.
 always @(posedge raw_clk) begin
@@ -66,7 +69,7 @@ always @(posedge raw_clk) begin
       end
     STATE_TX_NEXT_BIT:
       begin
-        if (tx_divisor == 1249) begin
+        if (tx_divisor == CLKS_PER_BIT - 1) begin
           tx_divisor <= 0;
           if (tx_count == 10) tx_state <= STATE_IDLE;
         end else begin
@@ -97,7 +100,7 @@ always @(posedge raw_clk) begin
       end
     STATE_RX_BIT_FRONT:
       begin
-        if (rx_divisor == 624) begin
+        if (rx_divisor == CLKS_PER_BIT / 2 - 1) begin
           rx_divisor <= 0;
           rx_state <= STATE_RX_BIT_BACK;
         end else begin
@@ -106,20 +109,11 @@ always @(posedge raw_clk) begin
       end
     STATE_RX_BIT_BACK:
       begin
-        if (rx_divisor == 624) begin
+        if (rx_divisor == CLKS_PER_BIT - CLKS_PER_BIT / 2 - 1) begin
           rx_divisor <= 0;
-
-          if (rx_count == 10) begin
-            // Make sure stop bit is high or the data is invalid.
-            if (rx_buffer[9] == 1) begin
-              rx_data <= rx_buffer[8:1];
-              rx_ready_flag <= 1;
-            end
-
-            rx_state <= STATE_IDLE;
-          end else begin
-            rx_state <= STATE_RX_BIT_FRONT;
-          end
+          // rx_count is 10 here only after a low stop bit: that byte is dropped,
+          // and the next start bit can begin now.
+          rx_state <= rx_count == 10 ? STATE_IDLE : STATE_RX_BIT_FRONT;
         end else begin
           rx_divisor <= rx_divisor + 1;
         end
@@ -127,6 +121,18 @@ always @(posedge raw_clk) begin
         if (rx_divisor == 0) begin
           rx_buffer[rx_count] <= rx_pin;
           rx_count <= rx_count + 1;
+
+          if (rx_count == 0 && rx_pin == 1) begin
+            // Noise, not a start bit.
+            rx_state <= STATE_IDLE;
+          end else if (rx_count == 9 && rx_pin == 1) begin
+            // The stop bit is high, so the data is valid. Do not wait for the
+            // end of the stop bit: the next start bit can come a little early,
+            // and bytes were lost in long transfers.
+            rx_data <= rx_buffer[8:1];
+            rx_ready_flag <= 1;
+            rx_state <= STATE_IDLE;
+          end
         end
       end
   endcase

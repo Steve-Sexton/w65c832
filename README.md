@@ -429,15 +429,28 @@ BRK and COP are software interrupts. They push PC + 2 and P (and, outside
 W65C02 emulation, PBR first), set I, clear D and PBR, and jump through a
 vector in bank 0 that depends on the mode (W65C832 data sheet Table 6-2):
 
-    Mode                  COP      BRK
-    W65C02 Emulation      0xfff4   0xfffe   (P is pushed with B set)
-    W65C816 Emulation     0xffe4   0xffe6
-    W65C832 Native        0xffd4   0xffd6
+    Mode                  COP      BRK      NMI      IRQ
+    W65C02 Emulation      0xfff4   0xfffe   0xfffa   0xfffe
+    W65C816 Emulation     0xffe4   0xffe6   0xffea   0xffee
+    W65C832 Native        0xffd4   0xffd6   0xffda   0xffde
 
-RTI returns from them. The core has no IRQ, NMI or ABORT inputs, so the
-other vectors of the table are not used. With the memory map below, the
-vectors are in Bank 3 (flash), so a program that uses BRK or COP has to
-put them there.
+IRQ and NMI work the same way with the address of the next instruction. In
+W65C02 emulation B is set in the pushed P for BRK, and clear for IRQ and NMI.
+RTI returns from all of them.
+
+* irq is a level (1 = request) and is taken while I is 0. A change of I by
+  CLI, SEI, PLP, REP or SEP counts one instruction later, as on a 6502.
+* nmi is taken on its rising edge.
+* WAI waits for either. If I is 1, an IRQ only ends the wait.
+* MVN and MVP can be interrupted between two bytes and go on after RTI.
+* Reset sets I.
+
+Both inputs have to be synchronous to raw_clk. They exist when TANG_NANO is
+defined and NO_INTERRUPT_PINS is not; other builds have them tied to 0. There
+is no ABORT input.
+
+With the memory map below, the vectors are in Bank 3 (flash), so a program
+that uses interrupts has to put them there.
 
 Memory Map
 ----------
@@ -461,7 +474,7 @@ The peripherals area contain the following:
 * 0x8001: SPI_TX0
 * 0x8003: SPI_CTRL0: bit 1: SPI start, bit 0: busy
 * 0x8004: SPI_RX0
-* 0x8005: SPI_DIVSOR0: 0 to 8
+* 0x8005: SPI_DIVSOR0: 0 to 7
 * 0x8008: ioport0 output (in my test case only 1 pin is connected)
 * 0x8009: MIDI note value (60-96) to play a tone on the speaker or 0 to stop
 * 0x800a: iport1
@@ -472,7 +485,7 @@ The peripherals area contain the following:
 * 0x800f: SPI_RX1
 * 0x8010: SPI_CTRL1: bit 1: SPI start, bit 0: busy
 * 0x8011: SPI_IO1: bit 0: cs
-* 0x8012: SPI_DIVSOR1: 0 to 8
+* 0x8012: SPI_DIVSOR1: 0 to 7
 * 0x8013: SD card load count (number of times a page was loaded)
 
 The UART runs only at 9600 baud. Reading from UART RX clears rx_ready.

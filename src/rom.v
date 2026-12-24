@@ -7,9 +7,12 @@
 //
 // Copyright 2024 by Michael Kohn
 
-// This creates 1024 bytes of ROM on the FPGA itself which begins at 0x0000.
+// This creates 4096 bytes of ROM on the FPGA itself which begins at 0x4000.
 
 module rom
+#(
+  parameter ROM_FILE = "rom.txt"
+)
 (
   input [11:0] address,
   output reg [7:0] data_out,
@@ -19,11 +22,11 @@ module rom
 reg [7:0] memory [4095:0];
 
 initial begin
-  $readmemh("rom.txt", memory);
+  $readmemh(ROM_FILE, memory);
 end
 
 always @(posedge clk) begin
-  data_out <= memory[address[9:0]];
+  data_out <= memory[address];
 end
 
 endmodule

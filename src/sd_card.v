@@ -136,7 +136,7 @@ always @(posedge clk) begin
             command[2] <= 8'h00;
             command[3] <= 8'h00;
             command[4] <= 8'h00;
-            command[5] <= 8'h00;
+            command[5] <= 8'h01; // no CRC, end bit
 
             cmd_return_state <= STATE_SEND_INIT;
 
@@ -208,7 +208,7 @@ always @(posedge clk) begin
               command[2] <= address[23:16];
               command[3] <= { address[15:9], 1'b0 };
               command[4] <= 8'h00;
-              command[5] <= 8'h00;
+              command[5] <= 8'h01; // no CRC, end bit
 
               load_count <= load_count + 1;
 

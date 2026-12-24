@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Run the iotest build on the board and check it.
+
+  python iotest_board.py [--fs build/iotest.fs] [--port COM9]
+
+The SD card, the SPI loops and the speaker counter are inside the FPGA
+(rtl/iotest_top.v), so nothing has to be connected. The signals go through the pins:
+take the SD card out, and connect nothing to the pins of tang20k.cst.
+"""
+import argparse
+import re
+import sys
+import time
+
+CLOCK_OF_TABLE = 12e6       # the note table of ../src/peripherals.v is for 12 MHz
+VECTORS = (                 # bytes in A and X, then BRK COP IRQ NMI: slot = (address - 0xffd0) / 2
+    "44 03 02 07 05 "       # 65832, E8 = 1    0xffd6 d4 de da
+    "24 03 02 07 05 "       # 65832, E8 = 0
+    "22 0B 0A 0F 0D "       # 65816            0xffe6 e4 ee ea
+    "11 17 12 17 15 ")      # 6502             0xfffe f4 fe fa
+
+
+def sd_byte(a):
+    if 0x00ffd0 <= a <= 0x00ffff:
+        return 0x4e if a & 1 else (a - 0xffd0 >> 1) * 4
+    if 0x00c000 <= a <= 0x00c002:
+        return (0x4c, 0x80, 0x4e)[a & 3]
+    low, middle, high = a & 0xff, a >> 8 & 0xff, a >> 16
+    return (low * 29 + middle * 7 + 0x35 ^ (high * (low * 2 + 1) >> 4) + (low & middle)) & 0xff
+
+
+def checksum(first, count):
+    s = 0
+    for a in range(first, first + count):
+        s = ((s << 1 | s >> 31) & 0xffffffff) + sd_byte(a) & 0xffffffff
+    return s
+
+
+def sector(n):
+    return 0xc000 if n == 0 else 0xfe00 if n == 1 else 0x800000 >> n - 2 ^ 0x01c000
+
+
+def judge(text, first_note=60, sectors=17, show=print):
+    """Shows a line for each group, returns the numbers of the failed groups."""
+    lines = text.split("\r\n")
+    failed, groups = [], []
+
+    def check(name, ok, note=""):
+        groups.append(name)
+        if not ok:
+            failed.append(len(groups))
+        show("%s: %s%s" % ("PASS" if ok else "FAIL", name, note))
+
+    def values(word):
+        return [x.split()[1:] for x in lines if x.startswith(word + " ")]
+
+    check("SPI 0 and SPI 1: 256 byte values with 8 clock settings each, data loop",
+          values("spi") == [["00000000"]], "" if values("spi") == [["00000000"]] else " %s" % values("spi"))
+    notes = values("note")
+    worst, right = 0.0, len(notes) == 97 - first_note
+    for i, (number, period) in enumerate(notes):
+        n, p = int(number, 16), int(period, 16)
+        error = abs(CLOCK_OF_TABLE / max(p, 1) / (440 * 2 ** ((n - 69) / 12)) - 1)
+        worst = max(worst, error)
+        right = right and n == first_note + i and error < 0.001     # a flag in bit 23 is an error too
+    check("speaker: %d notes, both pins" % len(notes), right, ", worst pitch error %.3f %%" % (worst * 100))
+    want = [["%08X" % sector(n), "%08X" % checksum(sector(n), 512)] for n in range(sectors)]
+    got = values("sector")
+    check("SD card: %d sectors of 512 bytes, every address bit" % len(got), got == want,
+          "" if got == want else " first wrong: %s" % [x for x in zip(got, want) if x[0] != x[1]][:1])
+    check("SD card: 16 loads for 16 changes, none for the same sector", values("loads") == [["10"]],
+          "" if values("loads") == [["10"]] else " %s" % values("loads"))
+    want = [["%08X" % checksum(0x1235c1, 600)]]
+    check("block move of 600 bytes from the SD card to RAM", values("move") == want)
+    got = " ".join(sum(values("vectors"), []))
+    check("BRK, COP, IRQ and NMI vectors from the SD card, 4 CPU modes", got == VECTORS.strip(),
+          "" if got == VECTORS.strip() else " got %s" % got)
+    check("start from the SD card", values("boot") == [["SD"]])
+    # 8 pulses for each of 256 bytes (12 bit counter), and clocks between two pulses
+    clocks = ["%08X" % ((2048 * (d + 1) & 0xfff) << 12 | (4 << d if d else 2)) for d in range(8)]
+    want = [["%02X" % d, c, c] for d, c in enumerate(clocks)]
+    check("SPI 0 and SPI 1 clocks: 2048 pulses and the right period with 8 settings",
+          values("sclk") == want, "" if values("sclk") == want else " %s" % values("sclk"))
+    check("LED pins: on and off seen on all 6, and as the README says", values("leds") == [["00FFF000"]],
+          "" if values("leds") == [["00FFF000"]] else " %s" % values("leds"))
+    check("the program started once", text.count("iotest") == 1)
+    return failed
+
+
+def main():
+    import serial
+    import board
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port")
+    parser.add_argument("--fs", default="build/iotest.fs")
+    args = parser.parse_args()
+    link = serial.Serial(args.port or board.find_port(), 115200, timeout=0.1)
+    link.reset_input_buffer()
+    board.load(args.fs)
+    text, end = b"", time.time() + 30
+    while time.time() < end and not re.search(rb"leds \w+\r\n", text):
+        text += link.read(4096)
+    return judge(text.decode("latin-1"))
+
+
+if __name__ == "__main__":
+    sys.exit(1 if main() else 0)

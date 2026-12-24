@@ -198,7 +198,7 @@ always @ * begin
           3'b101:
             begin
               mode <= MODE_INDIRECT_24_Y;
-              extra_bytes <= 2;
+              extra_bytes <= 1;
             end
           3'b111:
             begin

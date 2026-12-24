@@ -11,6 +11,11 @@
 `include "reg_mode.vinc"
 
 module w65c832
+#(
+  parameter ROM_FILE = "rom.txt",
+  // raw_clk / baud rate: 1250 is 9600 baud at 12 MHz.
+  parameter UART_CLKS_PER_BIT = 1250
+)
 (
 `ifndef TANG_NANO
   output [7:0] leds,
@@ -46,8 +51,24 @@ module w65c832
   output spi_mosi_1,
   input  spi_miso_1,
   output uart_tx_0,
+`ifdef TANG_NANO
+`ifndef NO_INTERRUPT_PINS
+  // Interrupt requests, synchronous to raw_clk. irq is a level (1 = request),
+  // nmi is taken on its rising edge.
+  input  irq,
+  input  nmi,
+`endif
+`endif
   input  uart_rx_0
 );
+
+`ifndef TANG_NANO
+`define NO_INTERRUPT_PINS
+`endif
+`ifdef NO_INTERRUPT_PINS
+wire irq = 0;
+wire nmi = 0;
+`endif
 
 `ifndef TANG_NANO
 // iceFUN 8x4 LEDs used for debugging.
@@ -75,12 +96,18 @@ reg [21:0] count = 0;
 reg [5:0]  state = 0;
 reg [5:0]  next_state = 0;
 reg [5:0]  wb_state = 0;
-reg [2:0] clock_div;
+reg [2:0] clock_div = 0;
 reg [14:0] delay_loop;
 wire clk;
 
 // Lower this (down to one) to increase speed.
 assign clk = clock_div[0];
+
+// The CPU runs on raw_clk with this enable, on the raw_clk edge where clk
+// rises. With clk itself as the clock, mem_read and mem_bus_halted (which
+// change on raw_clk) raced with it: hold time errors on the Tang Nano 20K.
+wire cpu_enable;
+assign cpu_enable = clock_div[0] == 0;
 
 // Registers and stack.
 // A, X, Y.
@@ -180,6 +207,7 @@ parameter FLAG_C   = 0;
 parameter FLAG_B   = 4;
 
 reg [10:0] flags;
+reg irq_masked = 1; // I as the interrupt check sees it (see interrupt_request)
 
 wire flag_pending_interrupt;
 wire flag_e16;
@@ -485,21 +513,24 @@ endtask
 //   6502 emulation (E16 = E8 = 1):  vec_emu  (COP $FFF4, BRK $FFFE)
 //   65816 mode (E16 = 1, E8 = 0):   vec_816  (COP $FFE4, BRK $FFE6)
 //   65832 native (E16 = 0):         vec_832  (COP $FFD4, BRK $FFD6)
-// ABORT $FFD8, NMI $FFDA and IRQ $FFDE of the 65832 table are not used: the
-// core has no interrupt inputs.
-task begin_interrupt(input [15:0] vec_emu, input [15:0] vec_816, input [15:0] vec_832);
+// IRQ and NMI (hw = 1) use the same sequence with the PC of the next
+// instruction, and with B = 0 on the stack in emulation mode. ABORT $FFD8 of
+// the 65832 table is not used: the core has no abort input.
+task begin_interrupt(input hw, input [15:0] vec_emu, input [15:0] vec_816, input [15:0] vec_832);
   begin
     if (is_emulation_8) begin
-      result <= { 8'h00, pc + 16'd1, flags[7:0] | 8'h30 };
+      result <= hw ? { 8'h00, pc, (flags[7:0] & 8'hef) | 8'h20 }
+                   : { 8'h00, pc + 16'd1, flags[7:0] | 8'h30 };
       size_imm <= 3;
       ea <= { 8'h00, vec_emu };
     end else begin
-      result <= { pbr, pc + 16'd1, flags[7:0] };
+      result <= { pbr, hw ? pc : pc + 16'd1, flags[7:0] };
       size_imm <= 4;
       ea <= { 8'h00, flag_e16 ? vec_816 : vec_832 };
     end
-    pc <= pc + 1;
+    if (!hw) pc <= pc + 1;
     flags[FLAG_I] <= 1;
+    irq_masked <= 1;
     flags[FLAG_D] <= 0;
     pbr <= 0;
     state <= STATE_PUSH_0;
@@ -559,13 +590,41 @@ function [23:0] ea_byte(input [23:0] base, input [2:0] n, input wrap);
   end
 endfunction
 
+// Interrupt requests are taken between instructions, in STATE_FETCH_OP_0: NMI
+// first, IRQ only while I = 0. As on the 6502 and 65816, a change of I by CLI,
+// SEI, PLP, REP or SEP counts one instruction later (irq_masked is I from before
+// the instruction); RTI and the interrupt sequence change it at once. The edge
+// detector runs on every raw_clk, so a
+// pulse of one clock is not lost. Reset drops a waiting NMI.
+reg nmi_last = 0;
+reg nmi_pending = 0;
+wire interrupt_request = nmi_pending || (irq && !irq_masked);
+
+always @(posedge raw_clk) begin
+  nmi_last <= nmi;
+
+  if (!button_reset || mem_bus_reset)
+    nmi_pending <= 0;
+  else if (nmi && !nmi_last)
+    nmi_pending <= 1;
+  else if (cpu_enable && button_halt && !mem_bus_halted && state == STATE_FETCH_OP_0)
+    nmi_pending <= 0;
+end
+
+// STA, STX, STY and STZ. They must not read their target (it can be an I/O
+// register that changes when it is read). 0x89 is BIT #.
+wire is_store = (aaa == 3'b100 && instruction != 8'h89) ||
+                instruction == 8'h64 || instruction == 8'h74;
+
 // This block is the main CPU instruction execute state machine.
-always @(posedge clk) begin
-  if (!button_reset)
-    state <= STATE_RESET;
-  else if (!button_halt)
-    state <= STATE_HALTED;
-  else if (mem_bus_halted == 0)
+always @(posedge raw_clk) if (cpu_enable) begin
+  if (!button_reset || !button_halt) begin
+    // End a bus cycle in progress. A write that stayed on while the button was
+    // held made the UART send its byte again and again.
+    mem_bus_enable <= 0;
+    mem_write_enable <= 0;
+    state <= !button_reset ? STATE_RESET : STATE_HALTED;
+  end else if (mem_bus_halted == 0)
     case (state)
       STATE_RESET:
         begin
@@ -577,7 +636,8 @@ always @(posedge clk) begin
           flags[FLAG_M]   <= 1;
           flags[FLAG_X]   <= 1;
           flags[FLAG_D]   <= 0;
-          flags[FLAG_I]   <= 0;
+          flags[FLAG_I]   <= 1; // reset masks IRQ, as on the 65816
+          irq_masked <= 1;
           flags[FLAG_C]   <= 0;
           flags[FLAG_Z]   <= 0;
           mem_address <= 0;
@@ -647,14 +707,24 @@ always @(posedge clk) begin
           wb_state <= STATE_WRITEBACK_A;
           long_branch <= 0;
           branch_offset <= 0;
-          mem_address <= { pbr, pc };
-          mem_bus_enable <= 1;
-          state <= STATE_FETCH_OP_1;
+          if (interrupt_request) begin
+            // In place of the opcode. BRK (0x00) sends STATE_PUSH_2 to the vector.
+            instruction <= 8'h00;
+            if (nmi_pending)
+              begin_interrupt(1, 16'hfffa, 16'hffea, 16'hffda);
+            else
+              begin_interrupt(1, 16'hfffe, 16'hffee, 16'hffde);
+          end else begin
+            mem_address <= { pbr, pc };
+            mem_bus_enable <= 1;
+            state <= STATE_FETCH_OP_1;
+          end
         end
       STATE_FETCH_OP_1:
         begin
           mem_bus_enable <= 0;
           instruction <= mem_read;
+          irq_masked <= flag_i;
           state <= STATE_DECODE;
           pc <= pc + 1;
         end
@@ -668,7 +738,7 @@ always @(posedge clk) begin
               end else if (bbb == 3'b000 && aaa != OP_LDY && aaa != OP_CPY && aaa != OP_CPX) begin
                 case (aaa)
                   // BRK is a software interrupt (was STATE_HALTED forever).
-                  OP_BRK: begin_interrupt(16'hfffe, 16'hffe6, 16'hffd6);
+                  OP_BRK: begin_interrupt(0, 16'hfffe, 16'hffe6, 16'hffd6);
                   OP_JSR:
                     begin
                       ea <= { pbr, pc };
@@ -858,7 +928,7 @@ always @(posedge clk) begin
                   // ldx #5     a2  101 000 10
                   case (aaa)
                     // COP is a software interrupt (was STATE_ERROR).
-                    OP_COP: begin_interrupt(16'hfff4, 16'hffe4, 16'hffd4);
+                    OP_COP: begin_interrupt(0, 16'hfff4, 16'hffe4, 16'hffd4);
                     OP_JSL:
                       begin
                         ea <= { pbr, pc };
@@ -989,7 +1059,9 @@ always @(posedge clk) begin
                         begin state <= STATE_PUSH_0; result <= dbr; end
                       OP_PLB: state <= STATE_POP_0;
                       OP_WAI:
-                        if (flag_pending_interrupt == 1) state <= STATE_FETCH_OP_0;
+                        // An IRQ also ends WAI while I = 1; the program then
+                        // goes on after WAI without the interrupt.
+                        if (irq || nmi_pending) state <= STATE_FETCH_OP_0;
                       OP_XBA:
                         begin
                           reg_a[7:0]  <= reg_a[15:8];
@@ -1288,10 +1360,14 @@ always @(posedge clk) begin
         end
       STATE_FETCH_IMMEDIATE_0:
         begin
-          mem_address <= ea_byte(ea, immediate_count, ea_wrap); // was ea + immediate_count
-          mem_bus_enable <= 1;
-          immediate_count <= immediate_count + 1;
-          state <= STATE_FETCH_IMMEDIATE_1;
+          if (is_store) begin
+            state <= next_state;
+          end else begin
+            mem_address <= ea_byte(ea, immediate_count, ea_wrap); // was ea + immediate_count
+            mem_bus_enable <= 1;
+            immediate_count <= immediate_count + 1;
+            state <= STATE_FETCH_IMMEDIATE_1;
+          end
         end
       STATE_FETCH_IMMEDIATE_1:
         begin
@@ -1896,7 +1972,11 @@ always @(posedge clk) begin
 
           case (immediate_count)
             // only P[7:0]; this used to zero-extend into E16/E8 (left emulation mode).
-            1: flags[7:0] <= is_emulation_8 ? (mem_read | 8'h30) : mem_read;
+            1:
+              begin
+                flags[7:0] <= is_emulation_8 ? (mem_read | 8'h30) : mem_read;
+                irq_masked <= mem_read[FLAG_I];
+              end
             2: pc[7:0]  <= mem_read;
             3: pc[15:8] <= mem_read;
             4: pbr[7:0] <= mem_read;
@@ -2022,13 +2102,20 @@ always @(posedge clk) begin
             reg_a <= reg_a - 1;
             if (reg_a == 0)
               state <= STATE_FETCH_OP_0;
-            else
+            else if (interrupt_request) begin
+              // Back to the opcode: RTI then goes on with the rest of the move.
+              pc <= pc - 1;
+              state <= STATE_FETCH_OP_0;
+            end else
               state <= STATE_MOVE_BLOCK_2;
           end else begin
             reg_a[15:0] <= reg_a[15:0] - 1;
             if (reg_a[15:0] == 0)
               state <= STATE_FETCH_OP_0;
-            else
+            else if (interrupt_request) begin
+              pc <= pc - (size_x == SIZE_32 ? 1 : 3);
+              state <= STATE_FETCH_OP_0;
+            end else
               state <= STATE_MOVE_BLOCK_2;
           end
         end
@@ -2156,7 +2243,10 @@ always @(posedge clk) begin
     endcase
 end
 
-memory_bus memory_bus_0(
+memory_bus #(
+  .ROM_FILE          (ROM_FILE),
+  .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)
+) memory_bus_0(
   .address        (mem_address),
   .data_in        (mem_write),
   .data_out       (mem_read),

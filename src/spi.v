@@ -35,14 +35,18 @@ assign data_rx = rx_buffer;
 //assign busy = state != STATE_IDLE;
 //assign busy = state != STATE_IDLE || start == 1;
 
-wire clk;
-assign clk = divisor == 0 ? raw_clk : div_count[divisor];
+// One step each time div_count[divisor] would rise, or on every raw_clk when
+// divisor is 0. (A divided clock made in logic fails hold time on a GW2A.)
+wire [7:0] div_mask;
+wire step;
+assign div_mask = 8'hff >> (7 - divisor);
+assign step = divisor == 0 || (div_count & div_mask) == (div_mask >> 1);
 
 always @(posedge raw_clk) begin
   div_count <= div_count + 1;
 end
 
-always @(posedge clk) begin
+always @(posedge raw_clk) if (step) begin
   case (state)
     STATE_IDLE:
       begin

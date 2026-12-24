@@ -32,6 +32,7 @@ default:
 tang_nano:
 	yosys -q \
 	  -D TANG_NANO \
+	  -D NO_INTERRUPT_PINS \
 	  -p "read_verilog $(SOURCE); synth_gowin -json $(PROGRAM).json -family gw2a"
 	nextpnr-himbaechel -r \
 	  --json $(PROGRAM).json \

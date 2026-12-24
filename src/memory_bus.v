@@ -14,6 +14,11 @@
 // clocked in and out of of the SPI chips.
 
 module memory_bus
+#(
+  parameter ROM_FILE = "rom.txt",
+  // raw_clk / baud rate: 1250 is 9600 baud at 12 MHz.
+  parameter UART_CLKS_PER_BIT = 1250
+)
 (
   input [23:0] address,
   input  [7:0] data_in,
@@ -119,13 +124,13 @@ ram ram_0(
   .clk          (raw_clk)
 );
 
-rom rom_0(
+rom #(.ROM_FILE (ROM_FILE)) rom_0(
   .address   (address[11:0]),
   .data_out  (rom_data_out),
   .clk   (raw_clk)
 );
 
-peripherals peripherals_0(
+peripherals #(.UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)) peripherals_0(
   .enable       (peripherals_enable),
   .address      (address[5:0]),
   .data_in      (data_in),

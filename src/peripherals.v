@@ -8,6 +8,9 @@
 // Copyright 2024-2025 by Michael Kohn
 
 module peripherals
+#(
+  parameter UART_CLKS_PER_BIT = 1250
+)
 (
   input enable,
   input  [5:0] address,
@@ -77,7 +80,12 @@ reg  tx_strobe = 0;
 reg  [7:0] tx_data;
 wire [7:0] rx_data;
 wire rx_ready;
-reg  rx_ready_clear = 0;
+// Reading 0x800c clears rx_ready on the raw_clk that puts the byte in data_out:
+// the first of the two in a read. A byte that comes at that edge or later stays.
+wire rx_read = enable && !write_enable && address == 6'hc;
+reg  rx_read_last = 0;
+wire rx_ready_clear = rx_read && !rx_read_last;
+always @(posedge raw_clk) rx_read_last <= rx_read;
 
 always @(button_0) begin
   buttons = { 7'b0, ~button_0 };
@@ -91,7 +99,9 @@ always @(posedge raw_clk) begin
   end else begin
     speaker_value_curr <= speaker_value_curr + 1'b1;
 
-    if (speaker_value_curr == speaker_value_high) begin
+    // speaker_value_high is a full period, and the pin changes twice in it.
+    // The counter can be past the limit already after a change to a higher note.
+    if (speaker_value_curr >= speaker_value_high[15:1]) begin
       speaker_value_curr <= 0;
       speaker_toggle <= ~speaker_toggle;
 
@@ -165,8 +175,6 @@ always @(posedge raw_clk) begin
     if (spi_start_1 && spi_busy_1) spi_start_1 <= 0;
     if (tx_strobe && tx_busy) tx_strobe <= 0;
 
-    if (rx_ready_clear == 1) rx_ready_clear <= 0;
-
     if (enable) begin
       case (address[5:0])
         6'h0: data_out <= buttons;
@@ -176,7 +184,7 @@ always @(posedge raw_clk) begin
         6'h5: data_out <= spi_divisor_0;
         6'h8: data_out <= ioport_a;
         6'ha: data_out <= ioport_b;
-        6'hc: begin data_out <= rx_data; rx_ready_clear <= 1; end
+        6'hc: data_out <= rx_data;
         6'hd: data_out <= { rx_ready, tx_busy };
         6'he: data_out <= spi_tx_buffer_1[7:0];
         6'hf: data_out <= spi_rx_buffer_1[7:0];
@@ -215,7 +223,7 @@ spi spi_1
   .miso     (spi_miso_1)
 );
 
-uart uart_0
+uart #(.CLKS_PER_BIT (UART_CLKS_PER_BIT)) uart_0
 (
   .raw_clk        (raw_clk),
   .tx_data        (tx_data),

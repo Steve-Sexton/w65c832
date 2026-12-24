@@ -1,0 +1,20 @@
+# The 65816 opcode map, 16 opcodes per line, mnemonic:mode. Input of spec65832.v.
+# d dx dy = direct page; dix diy di = (d,x) (d),y (d); dl dly = [d] [d],y; s siy = sr,s (sr,s),y
+# a ax ay = absolute; al alx = long; ai ail aix = (a) [a] (a,x); im ix i8 = immediate of A, X or 1 byte
+# acc = accumulator; r8 r16 = relative; none = no operand
+BRK:i8  ORA:dix COP:i8  ORA:s   TSB:d   ORA:d  ASL:d  ORA:dl  PHP:none ORA:im ASL:acc  PHD:none TSB:a   ORA:a  ASL:a  ORA:al
+BPL:r8  ORA:diy ORA:di  ORA:siy TRB:d   ORA:dx ASL:dx ORA:dly CLC:none ORA:ay INC:acc  TCS:none TRB:a   ORA:ax ASL:ax ORA:alx
+JSR:a   AND:dix JSL:al  AND:s   BIT:d   AND:d  ROL:d  AND:dl  PLP:none AND:im ROL:acc  PLD:none BIT:a   AND:a  ROL:a  AND:al
+BMI:r8  AND:diy AND:di  AND:siy BIT:dx  AND:dx ROL:dx AND:dly SEC:none AND:ay DEC:acc  TSC:none BIT:ax  AND:ax ROL:ax AND:alx
+RTI:none EOR:dix WDM:i8 EOR:s   MVP:mv  EOR:d  LSR:d  EOR:dl  PHA:none EOR:im LSR:acc  PHK:none JMP:a   EOR:a  LSR:a  EOR:al
+BVC:r8  EOR:diy EOR:di  EOR:siy MVN:mv  EOR:dx LSR:dx EOR:dly CLI:none EOR:ay PHY:none TCD:none JML:al  EOR:ax LSR:ax EOR:alx
+RTS:none ADC:dix PER:r16 ADC:s  STZ:d   ADC:d  ROR:d  ADC:dl  PLA:none ADC:im ROR:acc  RTL:none JMP:ai  ADC:a  ROR:a  ADC:al
+BVS:r8  ADC:diy ADC:di  ADC:siy STZ:dx  ADC:dx ROR:dx ADC:dly SEI:none ADC:ay PLY:none TDC:none JMP:aix ADC:ax ROR:ax ADC:alx
+BRA:r8  STA:dix BRL:r16 STA:s   STY:d   STA:d  STX:d  STA:dl  DEY:none BIT:im TXA:none PHB:none STY:a   STA:a  STX:a  STA:al
+BCC:r8  STA:diy STA:di  STA:siy STY:dx  STA:dx STX:dy STA:dly TYA:none STA:ay TXS:none TXY:none STZ:a   STA:ax STZ:ax STA:alx
+LDY:ix  LDA:dix LDX:ix  LDA:s   LDY:d   LDA:d  LDX:d  LDA:dl  TAY:none LDA:im TAX:none PLB:none LDY:a   LDA:a  LDX:a  LDA:al
+BCS:r8  LDA:diy LDA:di  LDA:siy LDY:dx  LDA:dx LDX:dy LDA:dly CLV:none LDA:ay TSX:none TYX:none LDY:ax  LDA:ax LDX:ay LDA:alx
+CPY:ix  CMP:dix REP:i8  CMP:s   CPY:d   CMP:d  DEC:d  CMP:dl  INY:none CMP:im DEX:none WAI:none CPY:a   CMP:a  DEC:a  CMP:al
+BNE:r8  CMP:diy CMP:di  CMP:siy PEI:d   CMP:dx DEC:dx CMP:dly CLD:none CMP:ay PHX:none STP:none JML:ail CMP:ax DEC:ax CMP:alx
+CPX:ix  SBC:dix SEP:i8  SBC:s   CPX:d   SBC:d  INC:d  SBC:dl  INX:none SBC:im NOP:none XBA:none CPX:a   SBC:a  INC:a  SBC:al
+BEQ:r8  SBC:diy SBC:di  SBC:siy PEA:i16 SBC:dx INC:dx SBC:dly SED:none SBC:ay PLX:none XCE:none JSR:aix SBC:ax INC:ax SBC:alx

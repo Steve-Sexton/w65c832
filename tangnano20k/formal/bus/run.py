@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Formal proof of the modules around the CPU. The text SCOPE says what is proven.
+
+  python -B run.py                 everything
+  python -B run.py --only uart     only designs with this text in the name
+  python -B run.py --no-defects    without the planted defects
+
+Three parts:
+  1 proof        yosys-smtbmc with yices, at the full size of the source.
+                 Induction over one clock, from any state: no limit in time.
+  2 simulation   the same properties with random input. No property and no input
+                 rule may fail, and each COVER must be hit: the proof is not empty.
+  3 defects      each defect must break its property in simulation from power-up,
+                 and the proof must fail too. Each property has at least one.
+
+After a pass, build/ is deleted. Exit code 0 = all as expected.
+"""
+import argparse, collections, concurrent.futures as cf, hashlib, os, pathlib, re, shutil, subprocess, sys, threading, time
+
+from defects import DEFECTS
+
+HERE = pathlib.Path(__file__).resolve().parent
+SRC = HERE.parent.parent.parent / 'src'
+BUILD = HERE / 'build'
+OSS = pathlib.Path(os.environ.get('OSS_CAD_SUITE', r'C:\oss-cad-suite'))
+ENV = dict(os.environ, PATH=os.pathsep.join([str(OSS / 'bin'), str(OSS / 'lib'), os.environ['PATH']]))
+TIMEOUT = 900
+
+# src: module -> property file that goes into the copy (None: as it is).
+# more: other files. cpb: UART_CLKS_PER_BIT for the proofs. clocks: length of the simulation.
+Design = collections.namedtuple('Design', 'src more defines cpb sim_cpb clocks', defaults=([], [], [None], None, 200000))
+D = {
+    'ram': Design({'ram': 'fv_ram'}),
+    'rom': Design({'rom': 'fv_rom'}),
+    'spi': Design({'spi': 'fv_spi'}, clocks=600000),
+    'uart': Design({'uart': 'fv_uart'}, cpb=[1250, 234, 256, 15], sim_cpb=15, clocks=400000),
+    'memory_bus': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], clocks=20000),
+    'bus_ram': Design({'memory_bus': 'fv_bus_ram', 'ram': 'fv_ram'}, ['bus_rules.v', 'models.v'], ['SIM_BUS', 'REAL_RAM']),
+    'sd_card': Design({'sd_card': 'fv_sd_card'}, ['bus_rules.v'], ['SIM_BUS'], clocks=600000),
+    'peripherals': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'], ['SIM_BUS'],
+                          cpb=[1250, 234], sim_cpb=15, clocks=800000),
+    'w65c832': Design({'w65c832': 'fv_w65c832', 'addressing_mode': None, 'reg_mode': None},
+                      ['bus_rules.v', '../fv_memory_bus.v'], ['FV_CPU', 'FV_STALL', 'TANG_NANO'], clocks=400000),
+}
+MODULE = {'bus_ram': 'memory_bus'}                  # top module, if it is not the name
+
+
+def tool(name, args, cwd, ok=(0,)):
+    p = subprocess.run([name] + [str(a) for a in args], executable=str(OSS / 'bin' / (name + '.exe')), cwd=cwd, env=ENV,
+                       capture_output=True, text=True, timeout=TIMEOUT)
+    if p.returncode not in ok:
+        raise RuntimeError(f'{name} failed in {cwd}\n{p.stdout[-3000:]}{p.stderr[-3000:]}')
+    return p.stdout
+
+
+def see(text):
+    """//SEE lines -> a wire a_b for each signal a.b inside a submodule. In the
+    solver, a register named here loses its start value, so name a wire."""
+    out = []
+    for line in re.findall(r'^//SEE (.*)$', text, re.M):
+        w = line.split()
+        for n, s in zip(w[::2], w[1::2]):
+            r = f'[{int(n) - 1}:0]'
+            out.append(f'wire {r} {s.replace(".", "_")};\n`ifdef FV_SIM\nassign {s.replace(".", "_")} = {s};\n`else\n'
+                       f'(* hierconn *) wire {r} \\{s} ;\nassign {s.replace(".", "_")} = \\{s} ;\n`endif\n')
+    return ''.join(out) + text
+
+
+def notes():
+    """MIDI note n has 440 * 2 ** ((n - 69) / 12) Hz: the period in clocks at 12 MHz."""
+    rows = ''.join(f'    {n}: f_period = {round(12e6 / (440 * 2 ** ((n - 69) / 12)))};\n' for n in range(60, 97))
+    return f'function [16:0] f_period(input [7:0] note);\n  case (note)\n{rows}    default: f_period = 0;\n  endcase\nendfunction\n'
+
+
+def prepare(name, work, defect=None):
+    """Copies of the sources, with the properties inside and at most one defect."""
+    d = D[name]
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    files = ['fv.vh']
+    shutil.copy(HERE / 'fv.vh', work)
+    if any(f == 'w65c832' for f in d.src):
+        for f in SRC.glob('*.vinc'):
+            shutil.copy(f, work)
+    hit = defect is None
+    for mod, prop in d.src.items():
+        text = (SRC / (mod + '.v')).read_text()
+        if defect and defect[0] == mod + '.v':
+            assert text.count(defect[1]) == 1, (name, defect, text.count(defect[1]))
+            text, hit = text.replace(defect[1], defect[2]), True
+        if prop:
+            i = text.rindex('endmodule')
+            text = text[:i] + see((HERE / (prop + '.vh')).read_text()) + text[i:]
+        (work / (mod + '.v')).write_text(text)
+        files.append(mod + '.v')
+    assert hit, defect
+    for f in d.more:
+        text = re.sub(r'\(\* anyseq \*\) wire (?:\[(\d+):0\])? *(\w+);',
+                      lambda m: f'`ANYSEQ({int(m[1] or 0) + 1}, {m[2]}, raw_clk)', (HERE / f).read_text())
+        f = 'model_' + pathlib.Path(f).name
+        (work / f).write_text(text)
+        files.append(f)
+    if name == 'peripherals':
+        (work / 'notes.vh').write_text(notes())
+    if name == 'rom' or 'rom.v' in files:
+        data = [(i * 167 + (i >> 5) * 29 + 91) & 255 for i in range(4096)]
+        (work / 'rom.txt').write_text(''.join(f'{b:02x}\n' for b in data))
+        (work / 'rom_expected.txt').write_text(''.join(f'{b:02x}' for b in reversed(data)))
+    return files
+
+
+def prove(name, files, work, cpb):
+    """Base case from power-up and induction from any state. -> result, names of the assertions, first failure"""
+    top = MODULE.get(name, name)
+    defs = ' '.join('-D' + x for x in D[name].defines)
+    param = f'chparam -set {"CLKS_PER_BIT" if name == "uart" else "UART_CLKS_PER_BIT"} {cpb} {top}; ' if cpb else ''
+    if name == 'memory_bus':
+        param = f'chparam -set ROM_FILE "fv_rom.hex" -set UART_CLKS_PER_BIT 77 {top}; '
+    smt2 = f'{name}_{cpb}.smt2'
+    (work / f'{name}_{cpb}.ys').write_text(
+        f'read_verilog -sv -formal {defs} {" ".join(files)}\n{param}\nhierarchy -check -top {top}\nproc -norom\nflatten\n'
+        'opt -keepdc -fast\nmemory_nordff\nmemory_collect\nopt -keepdc -full\nasync2sync\ndffunmap\nchformal -lower\n'
+        f'opt_clean\ncheck -assert\nwrite_smt2 -wires {smt2}\n')
+    tool('yosys', ['-q', '-s', f'{name}_{cpb}.ys'], work)
+    names = re.findall(r'^; yosys-smt2-assert \d+ (\S+)', (work / smt2).read_text(), re.M)
+    for part in (['-t', '2'], ['-t', '1', '-i']):
+        out = tool('yosys-smtbmc', ['-s', 'yices', '--noinfo'] + part + [smt2], work, (0, 1))
+        st = re.findall(r'Status: (\w+)', out)
+        if st != ['PASSED']:
+            return 'FAIL', names, ('from power-up: ' if len(part) == 2 else 'induction: ') + ', '.join(re.findall(r'Assert failed in \S+ (.*)', out))
+    return 'PASS', names, ''
+
+
+def for_iverilog(work):
+    """The CPU sources with the edits that iverilog needs (as in tb/run_cpu_tests.py)."""
+    p = work / 'addressing_mode.vinc'
+    p.write_text(re.sub(r'^parameter MODE_NONE\s*=\s*0;\n', '', p.read_text(), count=1, flags=re.M))
+    for f in ('w65c832.v', 'addressing_mode.v', 'reg_mode.v'):
+        text = (work / f).read_text()
+        lines = ''.join(re.findall(r'^`include .*\n', text, re.M))
+        text = re.sub(r'^`include .*\n', '', text, flags=re.M)
+        end = re.search(r'^\);\n', text, re.M).end()
+        text = text[:end] + lines + text[end:]
+        if f == 'w65c832.v':
+            a, clock = text.index('// Flags.\n'), text.index('// Clock.\n')
+            b = text.index('wire flag_c;\n', a) + len('wire flag_c;\n')
+            text = text[:clock] + text[a:b] + text[clock:a] + text[b:]
+            text = re.sub(r'^(\s*\.ioport_0\s*\(ioport_0\),\n)\1', r'\1', text, flags=re.M)
+        (work / f).write_text(text)
+
+
+def simulate(name, files, work, want=()):
+    """-> Counter of the lines FAIL, LINK, ASSUME, HIT. Stops when all of want have failed."""
+    d = D[name]
+    if name == 'w65c832':
+        shutil.copytree(work, work / 'sim', dirs_exist_ok=True)
+        work = work / 'sim'
+        for_iverilog(work)
+    defs = ['FV_SIM', 'SIM_' + name] + d.defines + [f'CPB={d.sim_cpb}'] * bool(d.sim_cpb)
+    tool('iverilog', ['-g2012', '-I.', '-s', 'sim', '-o', 'sim.vvp'] + ['-D' + x for x in defs] +
+         ['fv.vh', HERE / 'sim.v'] + files[1:], work)
+    p = subprocess.Popen(['vvp', '-n', 'sim.vvp', f'+clocks={d.clocks}'], executable=str(OSS / 'bin' / 'vvp.exe'), cwd=work,
+                         env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    timer = threading.Timer(TIMEOUT, p.kill)
+    timer.start()
+    seen, left, done = collections.Counter(), set(want), False
+    for line in p.stdout:
+        line = line.strip()
+        done |= '$finish called' in line
+        if re.match(r'(FAIL|LINK|ASSUME|HIT) \w+$', line):
+            seen[line] += 1
+            left.discard(line[5:])
+            if want and not left:
+                p.kill()
+                done = True
+                break
+    p.stdout.close()
+    p.wait()
+    timer.cancel()
+    if not done:
+        raise RuntimeError(f'the simulation of {name} did not end in {work}')
+    return seen
+
+
+def covers(name, files, work):
+    return set(re.findall(r'`COVER\((\w+)', ''.join((work / f).read_text() for f in files[1:]))) | \
+        ({'rom_all_addresses'} if name == 'rom' else set())
+
+
+def check(name):
+    """Proof and simulation of one design as it is."""
+    work = BUILD / name
+    files = prepare(name, work)
+    rows, props = [], set()
+    for cpb in D[name].cpb:
+        t = time.time()
+        state, names, why = prove(name, files, work, cpb)
+        props = {n.split('.')[-1] for n in names if n.split('.')[-1].startswith('P_')}
+        rows.append((name + (f' {cpb}' if cpb else ''), len(props), len(names), state, why, time.time() - t))
+    t = time.time()
+    seen = simulate(name, files, work)
+    bad = sorted(x for x in seen if not x.startswith('HIT')) + sorted('not reached: ' + x for x in covers(name, files, work)
+                                                                      if 'HIT ' + x not in seen)
+    return rows, props, bad, time.time() - t
+
+
+def attempt(i, name, defect, want):
+    """One defect. -> what did not go as it must"""
+    work = BUILD / f'{name}_{i}'
+    try:
+        files = prepare(name, work, defect)
+        seen = simulate(name, files, work, want)
+        bad = [f'{w} did not fail in simulation' for w in want if 'FAIL ' + w not in seen]
+        if prove(name, files, work, D[name].cpb[0])[0] != 'FAIL':
+            bad.append('the proof did not fail')
+    except (RuntimeError, AssertionError, subprocess.TimeoutExpired) as e:
+        bad = [str(e)[-600:]]
+    if not bad:
+        shutil.rmtree(work, ignore_errors=True)
+    return bad
+
+
+def hashes():
+    return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(SRC.glob('*.v*'))
+            if f.stem in {m for d in D.values() for m in d.src}}
+
+
+SCOPE = """
+Proven for runs of any length, from power-up (induction over one clock):
+  memory_bus   all 2^24 addresses: the right target gets the access, no other one does, the CPU gets
+               its data, bus_halt only from 0xc000 up. All pins and parameters.
+  ram, rom     any address and data. A write changes only its own address. Also through memory_bus
+               with the timing of the CPU. All 4096 bytes of a ROM file: simulation of each address.
+  CPU side     the core obeys the bus rules (bus_rules.v) that the other proofs use as input rules.
+  spi          any byte in both directions, 8 pulses, any divisor and start time, full 8 bit
+               div_count. The divisor can change in a transfer: the data stays right.
+  uart         any byte, 8N1, bit length CLKS_PER_BIT = 1250 (default) and 234 (Tang Nano 20K), also
+               256 and 15. Each bit edge can be early or late by half a bit less 6 clocks (4.7 % baud error).
+  peripherals  each register reads and writes as in README.md, with the real spi.v and uart.v.
+               A UART byte stays ready until a read returns it, or a newer byte replaces it.
+               All 37 notes: the period is right to 3 clocks at 12 MHz, and a new note starts within
+               its half period. After reset the tone is off.
+  sd_card      512 byte buffer, real shift register and delays. The CPU gets the byte of the card at
+               its address, for any address and card content. Commands, order, 80 clocks before CS.
+Assumed:
+  - Inputs are synchronous to raw_clk. (tang20k_top.v has registers for uart_rx and the button.
+    The core has none.) The UART line is high at power-up.
+  - Power-up value 0 for the outputs without a start value: SCLK, MOSI, SPI busy, speaker.
+  - The SPI slave holds its bit while SCLK is high. The SD card shows its bit one raw_clk after the
+    falling edge of SCLK or earlier.
+  - The SD card answers. While it does not, or if it reports an error, the CPU waits for ever.
+  - The data token does not come as the first byte after the command (a card may not do that).
+Not proven: a real SD card or its analog timing, synthesis and the FPGA bitstream.
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--only', default='', help='text in the name of the design')
+    ap.add_argument('--no-defects', action='store_true')
+    ap.add_argument('--keep', action='store_true', help='keep build/ after a pass')
+    ap.add_argument('--jobs', type=int, default=6)
+    a = ap.parse_args()
+    start, t0, ok = hashes(), time.time(), True
+    shutil.rmtree(BUILD, ignore_errors=True)
+    names = [n for n in D if a.only in n]
+    assert names, 'no design has such a name'
+    props, broken, total = set(), set(), 0
+
+    with cf.ThreadPoolExecutor(a.jobs) as ex:
+        print(f'{"design":18}{"properties":>11}{"with links":>11}  {"proof":6}{"s":>6}')
+        for n, (rows, p, bad, dt) in zip(names, ex.map(check, names)):
+            for name, np, na, state, why, sec in rows:
+                print(f'{name:18}{np:11}{na:11}  {state:6}{sec:6.1f}  {why}')
+                ok &= state == 'PASS'
+            print(f'{"":18}simulation, {D[n].clocks} clocks, {dt:.0f} s: ' + ('no failure, each case reached' if not bad else '; '.join(bad)))
+            ok &= not bad
+            props |= p
+        if not a.no_defects:
+            jobs = [(i, d[0], d[1:4], d[4]) for i, d in enumerate(DEFECTS, 1) if d[0] in names]
+            print(f'\nplanted defects: {len(jobs)}', flush=True)
+            caught = 0
+            for (i, n, d, want), bad in zip(jobs, ex.map(lambda j: attempt(*j), jobs)):
+                broken |= set() if bad else set(want)
+                caught += not bad
+                if bad:
+                    print(f'  MISSED {i} {n}: {d[1]!r} -> {d[2]!r}: ' + '; '.join(bad))
+            print(f'  {caught}/{len(jobs)} caught, in simulation and by the proof')
+            unbroken = sorted(props - broken)
+            print(f'  {len(props) - len(unbroken)}/{len(props)} properties have a defect that breaks them' + ''.join('\n  NONE FOR ' + x for x in unbroken))
+            ok &= caught == len(jobs) and not unbroken
+    print(SCOPE)
+    for f, h in start.items():
+        print(f'sha256 {h}  src/{f}')
+    if hashes() != start:
+        print('src/ CHANGED DURING THE RUN: this result is for no single version')
+        ok = False
+    if ok and not a.keep:
+        shutil.rmtree(BUILD, ignore_errors=True)
+        shutil.rmtree(HERE / '__pycache__', ignore_errors=True)
+    print(f'{len(props)} properties and {len(DEFECTS)} defects, {time.time() - t0:.0f} s')
+    print('RESULT:', 'PASS' if ok else 'FAIL', '(only a part was run)' if a.only or a.no_defects else '')
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
