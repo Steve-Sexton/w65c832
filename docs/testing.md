@@ -1,0 +1,324 @@
+# How to test the W65C832 core
+
+This page is about the tests of the FPGA core in `src/`. The test code is in
+`tangnano20k/`.
+
+- How the core works: [architecture.md](architecture.md)
+- How to build and use the board: [tangnano20k/README.md](../tangnano20k/README.md)
+
+![The CPU core in the middle, tested by simulation, by formal proof and on the Tang Nano 20K board, with the runner scripts, memory bus stand-ins, tools and test sources of each](images/test-setup.svg)
+
+**Run all commands from the `tangnano20k/` folder.**
+
+## Which test do I run?
+
+| You changed | Run first | Then on the board |
+|---|---|---|
+| CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
+| Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `spi.v`, `sd_card.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
+| Board top level: `rtl/tang20k_top.v`, `rtl/iotest_top.v` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
+| CPU test designs: `rtl/cputest_*.v`, `rtl/sst_memory_bus.v`, `rtl/serial.v` | `tb/run_board_tb.py` | `board.py`, `singlestep_board.py` |
+| `asm/iotest.asm`, `irqtest.asm`, `ramtest.asm` | `tb/run_board_tb.py` | The board test that uses the file |
+| `asm/selftest.asm` | (no simulation) | `selftest_board.py` |
+| Pin file `tang20k.cst` | (no simulation) | `selftest_board.py`, `iotest_board.py` |
+| Pin file `cputest.cst` | (no simulation) | `board.py`, `singlestep_board.py` |
+| `formal/spec65832.v`, `formal/optable.txt` | `formal/run.py` | |
+
+`src/sd_card_sdhc.v`, `src/eeprom.v` and `src/flash_rom.v` have no test. No
+design uses them.
+
+## Setup
+
+### Tools
+
+| Tool | Used by |
+|---|---|
+| Python 3 | All scripts |
+| OSS CAD Suite (yosys, yosys-smtbmc, yices, btormc, Icarus Verilog, Verilator, nextpnr-himbaechel, gowin_pack) | Simulation, proofs, build |
+| naken_asm | `run_cpu_tests.py`, `run_board_tb.py`, `board.py irq` and `ram`, `build.py system` and `iotest` |
+| g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py` |
+| MSVC 2022 Build Tools | `tb/run_cpu_tests.py` (Klaus model) |
+| openFPGALoader | Board tests |
+| pyserial | Board tests |
+
+The scripts run the Windows `.exe` tools. They were run on Windows only.
+
+### Environment variables
+
+Set a variable when your tool or data is not in the default place.
+
+| Variable | For | Default |
+|---|---|---|
+| `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu` | `C:\oss-cad-suite` |
+| `OSS_CAD` | `tb/run_cpu_tests.py`, `tb/run_board_tb.py`, `tools/make_vectors.py` | `C:\oss-cad-suite` |
+| `NAKEN_ASM` | naken_asm | PATH. But `run_cpu_tests.py` does not look on the PATH: set this variable for it, unless naken_asm is in its default folder (see the script) |
+| `SST_GXX` | g++ for the two Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
+| `VCVARS64` | `vcvars64.bat` of MSVC | The BuildTools 2022 folder |
+| `KLAUS_SRC` | Klaus Dormann sources | A folder next to the repo (see the script) |
+| `KLAUS_IMAGES` | Klaus memory images (`.hex`) | A folder outside the repo (see the script) |
+
+Note: there are two names for the OSS CAD Suite folder. Set both if you move it.
+
+openFPGALoader has no variable. The script looks in the OSS CAD Suite, on the
+PATH, then in `C:\msys64\ucrt64\bin`.
+
+### Test data
+
+| Data | How to get it | Where to put it |
+|---|---|---|
+| SingleStepTests 65816 | Clone `SingleStepTests/65816` | `SingleStepTests/65816/v1` next to the repo folder |
+| gilyon/snes-tests (MIT) | `gh release download v1.4 -R gilyon/snes-tests` | Any place. Give the zip with `--zip` |
+| Klaus Dormann suites | Clone `Klaus2m5/6502_65C02_functional_tests` | Set `KLAUS_SRC` |
+
+`formal/run.py` and `formal/check_spec.py` find SingleStepTests only next to the
+repo folder. The other scripts also accept a path.
+
+`tb/run_cpu_tests.py` also needs four ready made images: `func_default.hex`,
+`c02_65816.hex`, `dec_65816.hex` and `dec_6502.hex`. **No script in this repo
+makes them.** Without them (or without MSVC) the full run stops at the start.
+You can still run other benches, for example `--only qa`.
+
+## What the results mean
+
+| Word | Meaning |
+|---|---|
+| pass | The result is what the test wants. |
+| rule | The result differs, but only because of a documented rule of this core. |
+| disputed | Two test sources want different results. The core agrees with SingleStepTests. |
+| fail | Wrong result. Fix it. |
+| hang, not run | No result. This also counts as a failed run. |
+| VACUOUS | A proof with impossible assumptions. It proves nothing and counts as a failure. |
+| MISSED | A self test broke a copy of the source and no test saw it. |
+
+The two rules:
+
+- **XFE:** XCE in 65816 mode also swaps V and E16.
+- **STACK:** In 6502 emulation mode, S stays in page 1. This also applies to the
+  new 65816 instructions.
+
+The 13 disputed tests are `(dp,X)` in emulation mode, with the low byte of D not
+0 and the pointer at `$xxFF`. The snes-tests ROM wants the pointer high byte
+from the same page. SingleStepTests (264 vectors) and this core read it from the
+next page. Nobody checked a real chip.
+
+## Results
+
+Measured on 2026-12-24 at commit `5867cc0`, on a 12 thread Windows PC. The
+suites ran side by side, so the times are approximate.
+
+| Suite | Result | Time |
+|---|---|---|
+| `formal/run.py` | PASS, 3851 tasks | 12 to 19 min |
+| `formal/bus/run.py` | PASS, 92 properties, 102 planted defects | 4 to 6 min |
+| `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
+| `tb/run_board_tb.py` | All benches passed | 2 to 4 min |
+| `tb/singlestep/run.py` | 5,080,400 tests: 5,074,856 pass, 5,544 rule, 0 fail | 0.5 to 1.5 min |
+| `tb/snescpu/run.py` | 1,610 tests: 1,585 pass, 12 rule, 13 disputed, 0 fail | About 20 s |
+| Board tests | All passed (see below) | About 4.5 min |
+
+## Formal proof
+
+### CPU: `formal/run.py`
+
+```
+python formal/run.py
+```
+
+**Needs:** OSS CAD Suite and SingleStepTests.
+
+**Checks:**
+- All 256 opcodes in all 13 modes, and IRQ and NMI entry: registers, flags, the
+  full list of bus reads and writes, and the number of CPU steps.
+- Reset, block moves of any length, WAI, STP, bus stalls and decimal mode.
+- 33 planted mutations of the core. Each must fail.
+- The specification itself (`spec65832.v`) against SingleStepTests.
+
+**Does not check:**
+- The memory bus and the parts on it (see the next suite).
+- Synthesis, timing and the bitstream.
+- The cycle counts of a real 65816. This core has its own.
+
+It assumes that memory answers in one CPU step or raises `bus_halt`, and that
+IRQ and NMI are synchronous to the clock. The script prints the full list at the
+end.
+
+Useful options: `--only "ADC"`, `--no-mutants`, `--no-spec`, `--no-proof`,
+`--keep`, `--jobs N`. After a failure, `formal/build/` keeps the traces.
+
+### Memory bus and parts: `formal/bus/run.py`
+
+```
+python formal/bus/run.py
+```
+
+**Needs:** OSS CAD Suite.
+
+**Checks:** `memory_bus`, RAM, ROM, UART, SPI, the registers, the SD card reader
+and the bus side of the CPU. It has three parts:
+
+1. A proof for runs of any length (induction).
+2. A simulation of the same properties with random input.
+3. The planted defects. Each must fail in the proof and in the simulation.
+
+**Does not check:** a real SD card, analog timing, synthesis and the bitstream.
+
+It assumes that the SD card answers. If it does not, the CPU waits for ever. The
+script prints the other assumptions at the end.
+
+Useful options: `--only uart`, `--no-defects`, `--keep`, `--jobs N`.
+
+## Simulation
+
+### CPU benches: `tb/run_cpu_tests.py`
+
+```
+python tb/run_cpu_tests.py
+```
+
+**Needs:** Icarus Verilog, Verilator, MSVC, naken_asm, the Klaus sources and
+images.
+
+**Checks:**
+- Random 32 bit mode tests against a reference model (`tb_65832`).
+- Small opcode programs, interrupts, and the decoders.
+- Klaus functional, 65C02 extended, decimal and interrupt suites.
+- The programs in `qa/`.
+- UART, SPI, registers, RAM, ROM, memory bus, SD card reader and reset.
+
+**Does not check:** cycle counts of a real chip, synthesis or timing.
+
+Useful options: `--only <text>`, `--keep`. After a failure, the logs are in
+`tb/build/logs/`.
+
+### Single instruction vectors: `tb/singlestep/run.py`
+
+```
+python tb/singlestep/run.py --vectors <SingleStepTests/65816/v1>
+```
+
+**Needs:** Verilator, g++, SingleStepTests.
+
+**Checks:** 512 files, one for each opcode in native and emulation mode. It
+compares all registers, the final memory, and that the core makes no extra
+writes or reads.
+
+**Does not check:** the 32 bit modes, interrupts, bus stalls and cycle counts.
+
+Useful options: `-n 100` (first 100 tests of each file), `--files "6?.n"`,
+`--keep`. After a failure, see `tb/singlestep/build/results/`.
+
+### SNES CPU test ROM: `tb/snescpu/run.py`
+
+```
+python tb/snescpu/run.py --zip <snes-tests.zip>
+```
+
+**Needs:** Verilator, g++, the zip of snes-tests v1.4.
+
+**Checks:** the CPU tests of `cputest-full.sfc`, in a small model of the SNES
+memory.
+
+**Does not check:** interrupts (the pins are tied off), the 32 bit modes and
+cycle counts.
+
+Useful options: `--list`, `--keep`. After a failure, see
+`tb/snescpu/build/results/tests.txt`.
+
+### Board designs in simulation: `tb/run_board_tb.py`
+
+```
+python tb/run_board_tb.py <SingleStepTests/65816/v1>
+```
+
+**Needs:** Icarus Verilog, naken_asm (on the PATH or in `NAKEN_ASM`),
+SingleStepTests. It does not need the board.
+
+**Checks:** the board test designs, driven the way the PC drives them.
+
+| Bench | What it does |
+|---|---|
+| `tb_cputest` | Loads, runs, stops and reads back over the serial link |
+| `tb_ramtest` | The RAM test, also with planted errors |
+| `tb_irqtest` | The interrupt test in 4 CPU modes, for a few delays |
+| `tb_sst` | Some vectors, and damaged ones that must fail |
+| `tb_iotest` | The full design with test devices, also with 14 defects |
+
+**Does not check:** synthesis, timing or the real board.
+
+## Self tests: does the test catch a broken core?
+
+These break **copies** of the source on purpose. `src/` does not change.
+
+| Command | What must happen |
+|---|---|
+| `python formal/run.py` | 33 mutations fail (part of the normal run) |
+| `python formal/bus/run.py` | 102 defects fail (part of the normal run) |
+| `python tb/run_board_tb.py <vectors>` | 14 defects and the damaged vectors are found (part of the normal run) |
+| `python tb/run_cpu_tests.py --mutants` | Each broken copy is caught. Runs only the mutants |
+| `python tb/singlestep/run.py --vectors <vectors> --selftest` | 8 broken copies are caught |
+| `python tb/snescpu/run.py --zip <zip> --selftest` | Broken copies of the core and the ROM are caught. About 2 min |
+
+`board.py klaus` and `board.py irq` also have a test that must fail (a damaged
+image, or no interrupt lines).
+
+## Board tests
+
+**Needs:** a Tang Nano 20K, openFPGALoader, pyserial, and the bitstreams from
+`python build.py`. See [the board guide](../tangnano20k/README.md).
+
+Load one design, then run its tests.
+
+```
+python tools/selftest_board.py
+python tools/selftest_board.py --buttons 240
+python tools/board.py load build/cputest.fs
+python tools/board.py klaus <6502_65C02_functional_tests>
+python tools/board.py irq
+python tools/board.py ram
+python tools/board.py load build/sst.fs
+python tools/singlestep_board.py sst <SingleStepTests/65816/v1>
+python tools/make_vectors.py build/v.txt
+python tools/singlestep_board.py vectors build/v.txt
+python tools/iotest_board.py
+```
+
+`selftest_board.py` and `iotest_board.py` load their own design.
+`selftest_board.py --buttons` does not: run `selftest_board.py` first.
+
+If the script does not find the serial port, give it with `--port`. For
+`board.py`, put it before the command: `board.py --port COM9 irq`.
+
+| Test | Checks | Result on 2026-12-24 |
+|---|---|---|
+| `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
+| `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass |
+| `board.py klaus` | Klaus functional, 65C02 extended, decimal, interrupt | Pass |
+| `board.py irq` | An interrupt at every clock, in 4 CPU modes | 0 errors |
+| `board.py ram` | A write changes only its own byte, all 64 KB | 0 errors in 1,806,336 writes |
+| `singlestep_board.py vectors` | 32 bit mode vectors from `make_vectors.py` | 32,493 of 32,493 |
+| `singlestep_board.py sst` | SingleStepTests, 100 per file by default | 50,408 of 50,408 |
+| `iotest_board.py` | SD card model, SPI, speaker notes, vectors, LED pins | 10 of 10 checks |
+
+`make_vectors.py` needs Icarus Verilog. It does not need the board.
+
+> **Warning:** `iotest_board.py` drives the header pins. Take the SD card out and
+> connect nothing to the pins first.
+
+## Known limits
+
+- **Not tested:** a real SD card, anything wired to the header pins, and a real
+  65816 or 65832 chip.
+- The SD card reader does not support SDHC or SDXC cards.
+- No test checks the cycle counts against a real chip.
+- The proofs and the simulations do not check synthesis or FPGA timing.
+- The full `tb/run_cpu_tests.py` needs Klaus images that the repo cannot make.
+- Who is right in the 13 disputed tests is not known.
+
+## Clean up
+
+The test runners delete their build files after a pass. After a failure they
+keep them. To delete all build folders:
+
+```
+python build.py clean
+```

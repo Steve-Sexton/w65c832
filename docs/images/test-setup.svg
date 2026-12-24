@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1170" viewBox="0 0 1200 1170" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#0f172a" role="img">
+  <title>Test setup of the W65C832 core</title>
+  <desc>The CPU core is in the middle. Three ways test it. Simulation and formal proof are above it. The Tang Nano 20K board is below it. Each way shows its runner script, the module that takes the place of the memory bus, the tools and the test sources. A PC loads a test design into the FPGA with JTAG and talks to it on a USB serial port.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#0f172a"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="1168" rx="10" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+  <text x="600" y="34" font-size="22" font-weight="bold" text-anchor="middle">How the W65C832 core is tested</text>
+  <text x="600" y="56" font-size="14" text-anchor="middle">Paths are relative to tangnano20k/, but src/ is at the top of the repo.</text>
+
+  <!-- panels -->
+  <g fill="#f8fafc" stroke="#475569" stroke-width="1.5">
+    <rect x="20" y="72" width="570" height="450" rx="8"/>
+    <rect x="610" y="72" width="570" height="450" rx="8"/>
+    <rect x="20" y="712" width="1160" height="400" rx="8"/>
+  </g>
+  <g font-size="17" font-weight="bold">
+    <text x="32" y="98">1. Simulation</text>
+    <text x="622" y="98">2. Formal proof</text>
+    <text x="32" y="740">3. Tang Nano 20K board</text>
+  </g>
+  <g font-weight="bold" text-anchor="middle">
+    <text x="107" y="123">Test source</text>
+    <text x="290" y="123">Runner and tool</text>
+    <text x="488" y="123">In place of memory bus</text>
+    <text x="697" y="123">Rules to prove</text>
+    <text x="880" y="123">Runner and tool</text>
+    <text x="1078" y="123">Memory bus</text>
+  </g>
+
+  <!-- simulation: sources -->
+  <g fill="#f8fafc" stroke="#475569" stroke-width="1.5">
+    <rect x="32" y="134" width="150" height="82" rx="6"/>
+    <rect x="32" y="226" width="150" height="82" rx="6"/>
+    <rect x="32" y="318" width="150" height="82" rx="6"/>
+    <rect x="32" y="410" width="150" height="82" rx="6"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="107" y="166">Klaus Dormann</text>
+    <text x="107" y="184">qa/*.asm, tb/*.v</text>
+    <text x="107" y="264">SingleStepTests</text>
+    <text x="107" y="282">65816</text>
+    <text x="107" y="356">gilyon/snes-tests</text>
+    <text x="107" y="374">(SNES ROM)</text>
+    <text x="107" y="448">SingleStepTests</text>
+    <text x="107" y="466">asm/*.asm</text>
+  </g>
+  <!-- simulation: runners -->
+  <g fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5">
+    <rect x="200" y="134" width="180" height="82" rx="6"/>
+    <rect x="200" y="226" width="180" height="82" rx="6"/>
+    <rect x="200" y="318" width="180" height="82" rx="6"/>
+    <rect x="200" y="410" width="180" height="82" rx="6"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="290" y="158" font-weight="bold">tb/run_cpu_tests.py</text>
+    <text x="290" y="180">Icarus Verilog</text>
+    <text x="290" y="198">Verilator (Klaus)</text>
+    <text x="290" y="262" font-weight="bold">tb/singlestep/run.py</text>
+    <text x="290" y="284">Verilator</text>
+    <text x="290" y="354" font-weight="bold">tb/snescpu/run.py</text>
+    <text x="290" y="376">Verilator</text>
+    <text x="290" y="438" font-weight="bold">tb/run_board_tb.py</text>
+    <text x="290" y="460">Icarus Verilog</text>
+    <text x="290" y="478">(board designs)</text>
+  </g>
+  <!-- simulation: bus stand-ins -->
+  <g fill="#fef3c7" stroke="#b45309" stroke-width="1.5">
+    <rect x="398" y="134" width="180" height="82" rx="6"/>
+    <rect x="398" y="226" width="180" height="82" rx="6"/>
+    <rect x="398" y="318" width="180" height="82" rx="6"/>
+    <rect x="398" y="410" width="180" height="82" rx="6"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="488" y="158">tb/flat_memory_bus.v</text>
+    <text x="488" y="178">memory in the bench</text>
+    <text x="488" y="198">real src/memory_bus.v</text>
+    <text x="488" y="262">C++ memory (DPI)</text>
+    <text x="488" y="282">tb/singlestep/</text>
+    <text x="488" y="298">sst_top.v</text>
+    <text x="488" y="354">C++ SNES model</text>
+    <text x="488" y="374">tb/snescpu/</text>
+    <text x="488" y="390">snes_main.cpp</text>
+    <text x="488" y="438">rtl/cputest_memory_bus.v</text>
+    <text x="488" y="458">rtl/sst_memory_bus.v</text>
+    <text x="488" y="478">real src/memory_bus.v</text>
+  </g>
+  <g stroke="#0f172a" stroke-width="1.5" marker-end="url(#a)">
+    <path d="M182 175 H198"/><path d="M380 175 H396"/>
+    <path d="M182 267 H198"/><path d="M380 267 H396"/>
+    <path d="M182 359 H198"/><path d="M380 359 H396"/>
+    <path d="M182 451 H198"/><path d="M380 451 H396"/>
+  </g>
+  <text x="305" y="512" text-anchor="middle">Runs programs and test vectors on the core.</text>
+
+  <!-- formal -->
+  <g fill="#f8fafc" stroke="#475569" stroke-width="1.5">
+    <rect x="622" y="134" width="150" height="130" rx="6"/>
+    <rect x="622" y="278" width="150" height="130" rx="6"/>
+    <rect x="622" y="422" width="150" height="70" rx="6"/>
+    <rect x="988" y="422" width="180" height="70" rx="6"/>
+  </g>
+  <g fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5">
+    <rect x="790" y="134" width="180" height="130" rx="6"/>
+    <rect x="790" y="278" width="180" height="130" rx="6"/>
+    <rect x="790" y="422" width="180" height="70" rx="6"/>
+  </g>
+  <g fill="#fef3c7" stroke="#b45309" stroke-width="1.5">
+    <rect x="988" y="134" width="180" height="130" rx="6"/>
+    <rect x="988" y="278" width="180" height="130" rx="6"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="697" y="180">formal/</text>
+    <text x="697" y="198">spec65832.v</text>
+    <text x="697" y="216">optable.txt</text>
+    <text x="880" y="180" font-weight="bold">formal/run.py</text>
+    <text x="880" y="202">yosys</text>
+    <text x="880" y="220">yices, btormc</text>
+    <text x="1078" y="180">formal/</text>
+    <text x="1078" y="198">fv_memory_bus.v</text>
+    <text x="1078" y="222">a read gives any value</text>
+
+    <text x="697" y="334">formal/bus/</text>
+    <text x="697" y="352">fv_*.vh</text>
+    <text x="697" y="370">bus_rules.v</text>
+    <text x="880" y="324" font-weight="bold">formal/bus/run.py</text>
+    <text x="880" y="346">yosys, yices</text>
+    <text x="880" y="364">Icarus Verilog</text>
+    <text x="1078" y="318">real src/memory_bus.v</text>
+    <text x="1078" y="338">RAM, ROM, UART, SPI,</text>
+    <text x="1078" y="356">registers, SD reader</text>
+    <text x="1078" y="380">and the bus side</text>
+    <text x="1078" y="396">of the core</text>
+
+    <text x="697" y="462">SingleStepTests</text>
+    <text x="880" y="444" font-weight="bold">formal/check_spec.py</text>
+    <text x="880" y="464">Icarus Verilog</text>
+    <text x="880" y="482">run by formal/run.py</text>
+    <text x="1078" y="452">checks spec65832.v</text>
+    <text x="1078" y="472">(no core here)</text>
+  </g>
+  <g stroke="#0f172a" stroke-width="1.5" marker-end="url(#a)">
+    <path d="M772 199 H788"/><path d="M970 199 H986"/>
+    <path d="M772 343 H788"/><path d="M970 343 H986"/>
+    <path d="M772 457 H788"/><path d="M970 457 H986"/>
+  </g>
+  <text x="895" y="512" text-anchor="middle">Proves rules for all values, not only for test values.</text>
+
+  <!-- core -->
+  <rect x="390" y="566" width="420" height="96" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="3"/>
+  <g text-anchor="middle">
+    <text x="600" y="600" font-size="20" font-weight="bold">W65C832 CPU core</text>
+    <text x="600" y="624">src/w65c832.v</text>
+    <text x="600" y="644">src/addressing_mode.v, src/reg_mode.v</text>
+  </g>
+  <g fill="none" stroke="#b45309" stroke-width="3" marker-start="url(#a)" marker-end="url(#a)">
+    <path d="M305 524 V614 H388"/>
+    <path d="M895 524 V614 H812"/>
+    <path d="M600 664 V710"/>
+  </g>
+  <text x="293" y="565" text-anchor="end">address and data</text>
+  <text x="907" y="565">address and data</text>
+  <text x="614" y="692">the same core is in each board design</text>
+
+  <!-- board: PC -->
+  <rect x="34" y="756" width="350" height="342" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <text x="209" y="778" font-size="15" font-weight="bold" text-anchor="middle">PC</text>
+  <g fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5">
+    <rect x="48" y="790" width="322" height="68" rx="6"/>
+    <rect x="48" y="868" width="322" height="68" rx="6"/>
+    <rect x="48" y="946" width="322" height="68" rx="6"/>
+  </g>
+  <rect x="48" y="1024" width="322" height="62" rx="6" fill="#f8fafc" stroke="#475569" stroke-width="1.5"/>
+  <g text-anchor="middle">
+    <text x="209" y="815" font-weight="bold">build.py</text>
+    <text x="209" y="837">yosys, nextpnr-himbaechel, gowin_pack</text>
+    <text x="209" y="893" font-weight="bold">openFPGALoader</text>
+    <text x="209" y="915">run by tools/board.py load</text>
+    <text x="209" y="971" font-weight="bold">tools/*.py test scripts</text>
+    <text x="209" y="993">Python and pyserial</text>
+    <text x="209" y="1049">Klaus Dormann, SingleStepTests,</text>
+    <text x="209" y="1069">tools/make_vectors.py, asm/*.asm</text>
+  </g>
+
+  <!-- board: links -->
+  <g stroke="#0f172a" stroke-width="2" fill="none">
+    <path d="M386 884 H614" marker-end="url(#a)"/>
+    <path d="M386 988 H614" marker-start="url(#a)" marker-end="url(#a)"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="500" y="854" font-weight="bold">USB: JTAG</text>
+    <text x="500" y="874">bitstream, into SRAM only</text>
+    <text x="500" y="958" font-weight="bold">USB: serial port</text>
+    <text x="500" y="978">commands and results</text>
+    <text x="500" y="1010">115200 or 1 000 000 baud</text>
+  </g>
+
+  <!-- board: FPGA -->
+  <rect x="616" y="756" width="550" height="342" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <text x="891" y="778" font-size="15" font-weight="bold" text-anchor="middle">Test design in the FPGA (one at a time)</text>
+  <g fill="#fef3c7" stroke="#b45309" stroke-width="1.5">
+    <rect x="630" y="790" width="522" height="68" rx="6"/>
+    <rect x="630" y="866" width="522" height="68" rx="6"/>
+    <rect x="630" y="942" width="522" height="68" rx="6"/>
+    <rect x="630" y="1018" width="522" height="68" rx="6"/>
+  </g>
+  <g>
+    <text x="644" y="815"><tspan font-weight="bold">system:</tspan> real src/memory_bus.v, self test in ROM</text>
+    <text x="644" y="840">tools/selftest_board.py, 115200 baud</text>
+    <text x="644" y="891"><tspan font-weight="bold">iotest:</tspan> real src/memory_bus.v, SD card model and SPI loops</text>
+    <text x="644" y="916">tools/iotest_board.py, 115200 baud</text>
+    <text x="644" y="967"><tspan font-weight="bold">cputest:</tspan> rtl/cputest_memory_bus.v, 64 KB of RAM</text>
+    <text x="644" y="992">tools/board.py klaus, irq, ram, 1 000 000 baud</text>
+    <text x="644" y="1043"><tspan font-weight="bold">sst:</tspan> rtl/sst_memory_bus.v, one instruction at a time</text>
+    <text x="644" y="1068">tools/singlestep_board.py sst, vectors, 1 000 000 baud</text>
+  </g>
+
+  <!-- legend -->
+  <g stroke-width="1.5">
+    <rect x="102" y="1128" width="22" height="18" fill="#dbeafe" stroke="#1d4ed8"/>
+    <rect x="262" y="1128" width="22" height="18" fill="#fef3c7" stroke="#b45309"/>
+    <rect x="590" y="1128" width="22" height="18" fill="#fee2e2" stroke="#b91c1c"/>
+    <rect x="806" y="1128" width="22" height="18" fill="#f8fafc" stroke="#475569"/>
+  </g>
+  <text x="132" y="1142">CPU core</text>
+  <text x="292" y="1142">memory bus: real or a stand-in</text>
+  <text x="620" y="1142">runner or tool</text>
+  <text x="836" y="1142">test data, rules, PC, groups</text>
+</svg>

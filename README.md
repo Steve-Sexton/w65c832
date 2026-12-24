@@ -3,9 +3,64 @@ W65C832 In An FPGA
 
 This is a W65C832 (32 bit 6502) CPU implemented in an FPGA.
 
+The original author is Michael Kohn (mikeakohn/w65c832, MIT license):
 https://www.mikekohn.net/micro/w65c832_fpga.php
 
-Test code is assembled with the naken_asm assembler.
+Overview
+========
+
+* The W65C832 was not made as a chip. The source for its behavior is the
+  preliminary data sheet from WDC.
+* The core has an 8 bit data bus and 24 bit addresses.
+* This fork adds instruction fixes, IRQ and NMI pins, a Tang Nano 20K build
+  and tests.
+* Test code is assembled with the naken_asm assembler.
+
+![CPU layout: decoders, flags, registers, ALU, state machine and bus port](docs/images/cpu-layout.svg)
+
+More documents:
+
+* [Architecture](docs/architecture.md): CPU, data bus, memory map, modules
+* [Testing](docs/testing.md)
+* [Tang Nano 20K](tangnano20k/README.md)
+
+Folders
+-------
+
+| Folder | Content |
+|---|---|
+| `src` | Verilog source of the core and its modules |
+| `tangnano20k` | Tang Nano 20K build, tests and formal proofs |
+| `test` | Assembly programs for the ROM |
+| `qa` | Assembly tests of the instructions |
+| `tools` | Python helper scripts |
+| `docs` | Documents and graphics |
+
+Build
+-----
+
+### iceFUN (iCE40 HX8K)
+
+Use the `Makefile` in the root folder. Needs yosys, nextpnr-ice40, icepack,
+iceFUNprog, naken_asm and Python 3.
+
+    make blink      # assembles test/blink.asm to rom.txt
+    make            # builds w65c832.bin
+    make program    # loads the board
+
+### Tang Nano 20K
+
+Needs OSS CAD Suite, naken_asm, Python 3, pyserial and openFPGALoader. See
+[tangnano20k/README.md](tangnano20k/README.md).
+
+    cd tangnano20k
+    python build.py system
+    python tools/board.py load build/system.fs
+
+The root `Makefile` also has a `tang_nano` target. It connects the two board
+buttons directly to reset and halt. These buttons are high when pressed, but
+the core needs a low level. So the buttons do not work correctly with this
+target. Use `build.py`: the tests use it too.
 
 Registers
 =========
@@ -15,31 +70,34 @@ Registers
 * Y (8/16/32 bit index y)
 
 Note: If A is in 16 bit mode and X is 8 bit mode, using an
-instruction such as TXA (transfer X to A) will only tranfer the lower 8
-bits of X to A clearing the top bits of A. Most other instructions
-will leave the upper bits of the registers alone.
+instruction such as TXA (transfer X to A) will only transfer the lower 8
+bits of X to A and clear bits 15:8 of A. Bits 31:16 of A are kept. Most
+other instructions will leave the upper bits of the registers alone.
+
+While X and Y are 8 bit, their upper bits are 0.
 
 There's also
 * SP  (16 bit stack pointer; stays in 0x0100-0x01ff in W65C02 emulation)
 * PC  (16 bit program counter)
 * DR  (16 bit Direct Register to extend the zero page)
-* DRB (8 bit Data Bank Register to extend data moves to 24 bit)
-* PRB (8 bit Program Bank Register to extend PC to 24 bit)
+* DBR (8 bit Data Bank Register to extend data moves to 24 bit)
+* PBR (8 bit Program Bank Register to extend PC to 24 bit)
 
 Flags (Status Register)
 =======================
 
 P = { N, V, M, X, D, I, Z, C }
 
-* N negative (set if bit 7 of the result is set)
+* N negative (set if the top bit of the result is set)
 * V overflow
 * M
 * X / break
 * D decimal
 * I interrupt disable
-* Z zero     (set if ALU result is 0)
-* C carry    (set if ALU result requires bit 8; after SBC, CMP, CPX and CPY
-             it is set when there is no borrow, as on the 6502)
+* Z zero     (set if the result is 0 at the operand size)
+* C carry    (set if there is a carry out of the top bit: bit 7, 15 or 31;
+             after SBC, CMP, CPX and CPY it is set when there is no borrow,
+             as on the 6502; a shift or rotate puts the bit that leaves in C)
 
 Outside of the status register there is an E8 flag (added for 65C816)
 and a new E16 flag (added for 65C832).
@@ -48,8 +106,8 @@ Overflow is set if adding two positives comes out negative or adding
 two negatives comes out positive.
 
 When D is set, ADC and SBC use BCD arithmetic (as on the 6502, 65C02 and
-65C816). The core adjusts one BCD digit per clock, so a decimal ADC or SBC
-takes 2, 4 or 8 extra cycles for an 8, 16 or 32 bit operand. The 32 bit (8
+65C816). The core adjusts one BCD digit per CPU step, so a decimal ADC or SBC
+takes 2, 4 or 8 extra CPU steps for an 8, 16 or 32 bit operand. The 32 bit (8
 digit) form follows the same rules; the W65C832 data sheet does not define
 it.
 
@@ -82,13 +140,16 @@ To switch from W6502 emulation to W65C816 emulation:
     clc
     xce
 
-While in W65C816 mode, the xce (Exchange C with E8) instruction becomes
+Outside W65C02 emulation, the xce (Exchange C with E8) instruction becomes
 the xfe (Exchange C with E8 and Exchange V with E16) instruction. So
 to change to 65C832 mode while in W65C816 mode:
 
     clc
     clv
     xce
+
+The data sheet (Table 6-1) defines the xfe exchange, but gives no opcode for
+it. The use of $FB is a choice of this core.
 
 Addressing Modes
 ================
@@ -320,7 +381,7 @@ Other 65C816 Instructions
     wdm 0x42 - 010 000 10  Reserved (2 byte no-op)
     per 0x62 - 011 000 10  Push Effective Program Counter Relative Address
     brl 0x82 - 100 000 10  Branch Always Long
-               101
+    ldx 0xa2 - 101 000 10  Load X Immediate
     rep 0xc2 - 110 000 10  Reset Status Bits
     sep 0xe2 - 111 000 10  Set Processor Status Bits
 
@@ -449,44 +510,57 @@ Both inputs have to be synchronous to raw_clk. They exist when TANG_NANO is
 defined and NO_INTERRUPT_PINS is not; other builds have them tied to 0. There
 is no ABORT input.
 
-With the memory map below, the vectors are in Bank 3 (flash), so a program
+With the memory map below, the vectors are in Bank 3 (SD card), so a program
 that uses interrupts has to put them there.
 
 Memory Map
 ----------
 
-This implementation of the W65C832 has 4 banks of memory. If there is
-a Winbond W25Q128JV, Bank 3 and all memory above up to 16MB will be
-paged in (and out) of RAM 4k at a time.
+![Data bus: CPU, memory_bus, the modules behind it, outside pins and the memory map](docs/images/system-bus.svg)
 
-* Bank 0: RAM (4096 bytes)
-* Bank 1: ROM (4096 bytes from rom.txt)
-* Bank 2: Peripherals
-* Bank 3: Wondbond W25Q128JV Flash (filling up to 16MB).
+This implementation of the W65C832 has 4 banks of memory in the first 64KB.
+
+* Bank 0: 0x0000-0x3FFF: RAM (4096 bytes, repeated)
+* Bank 1: 0x4000-0x7FFF: ROM (4096 bytes from rom.txt, repeated)
+* Bank 2: 0x8000-0xBFFF: Peripherals
+* Bank 3: 0xC000-0xFFFF: SD card, read only
+
+All addresses from 0x010000 to 0xFFFFFF also go to the SD card. The card is
+read 512 bytes at a time into a buffer in the FPGA. The byte address on the
+card is the CPU address. The CPU waits while a page loads.
+
+The reader (`src/sd_card.v`) sends byte addresses, so SDHC and SDXC cards do
+not work.
 
 On start up the chip will execute code from Bank 1. If the program
 select button is pushed on reset code will start from location 0xc000
 in Bank 3.
 
-The peripherals area contain the following:
+Peripheral Registers
+--------------------
+
+The peripherals area contains the following:
 
 * 0x8000: input from push button
 * 0x8001: SPI_TX0
-* 0x8003: SPI_CTRL0: bit 1: SPI start, bit 0: busy
+* 0x8003: SPI_CTRL0: write bit 1: SPI start, read bit 0: busy
 * 0x8004: SPI_RX0
-* 0x8005: SPI_DIVSOR0: 0 to 7
-* 0x8008: ioport0 output (in my test case only 1 pin is connected)
+* 0x8005: SPI_DIVISOR0: 0 to 7
+* 0x8008: ioport0 output, 1 pin (bit 0)
 * 0x8009: MIDI note value (60-96) to play a tone on the speaker or 0 to stop
-* 0x800a: iport1
+* 0x800a: ioport1 to ioport4 outputs (bits 0 to 3)
 * 0x800b: UART TX buffer
 * 0x800c: UART RX buffer
 * 0x800d: UART CTRL - bit 1: rx_ready, bit 0: tx_busy
 * 0x800e: SPI_TX1
 * 0x800f: SPI_RX1
-* 0x8010: SPI_CTRL1: bit 1: SPI start, bit 0: busy
+* 0x8010: SPI_CTRL1: write bit 1: SPI start, read bit 0: busy
 * 0x8011: SPI_IO1: bit 0: cs
-* 0x8012: SPI_DIVSOR1: 0 to 7
+* 0x8012: SPI_DIVISOR1: 0 to 7
 * 0x8013: SD card load count (number of times a page was loaded)
 
-The UART runs only at 9600 baud. Reading from UART RX clears rx_ready.
+The UART speed is set at build time: raw_clk divided by UART_CLKS_PER_BIT.
+The default (1250) gives 9600 baud at 12 MHz (iceFUN). The Tang Nano 20K build
+uses 115200 baud (27 MHz, 234). Reading from UART RX clears rx_ready.
 
+The speaker note values are made for a 12 MHz clock.

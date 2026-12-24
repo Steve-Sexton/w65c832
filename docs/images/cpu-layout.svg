@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1092" viewBox="0 0 1200 1092" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a">
+<title>Layout of the W65C832 CPU in src/w65c832.v</title>
+<desc>The blocks of the CPU core: clock divider, state machine, interrupt logic, registers, ALU with decimal adjust, flags, register size decoder, addressing mode decoder, instruction register, program counter, effective address, and the bus port to memory_bus. The effective address is built from registers, address bytes from the bus, and the program counter. The memory address comes from the effective address, from ea_indirect for pointers, from PBR and pc, or from SP, X and Y. Arrows show the direction of data.</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#334155"/></marker>
+</defs>
+<rect x="1" y="1" width="1198" height="1090" rx="8" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+<text x="30" y="38" font-size="22" font-weight="700">W65C832 CPU layout (src/w65c832.v)</text>
+
+<g fill="#dbeafe" stroke="#1d4ed8" stroke-width="2">
+<!-- top row -->
+<rect x="20" y="80" width="290" height="130" rx="8"/>
+<rect x="490" y="80" width="340" height="130" rx="8"/>
+<rect x="920" y="80" width="260" height="130" rx="8"/>
+<!-- address side -->
+<rect x="20" y="470" width="200" height="160" rx="8"/>
+<rect x="250" y="470" width="250" height="160" rx="8"/>
+<!-- data -->
+<rect x="570" y="250" width="270" height="170" rx="8"/>
+<rect x="570" y="470" width="270" height="160" rx="8"/>
+<!-- decode side -->
+<rect x="950" y="250" width="230" height="170" rx="8"/>
+<rect x="950" y="470" width="230" height="160" rx="8"/>
+<rect x="950" y="665" width="230" height="110" rx="8"/>
+<rect x="950" y="805" width="230" height="90" rx="8"/>
+</g>
+
+<text x="35" y="105" font-weight="700">Clock divider</text>
+<text x="35" y="130">clock_div[2:0] counts raw_clk</text>
+<text x="35" y="152">clk = clock_div[0]</text>
+<text x="35" y="174">cpu_enable = 1 on every 2nd raw_clk</text>
+<text x="35" y="196">All CPU steps use raw_clk</text>
+
+<text x="505" y="105" font-weight="700">State machine</text>
+<text x="505" y="130">state, next_state, wb_state (6 bits)</text>
+<text x="505" y="152">Fetch, decode, address, execute,</text>
+<text x="505" y="174">write back. Controls all blocks.</text>
+<text x="505" y="196">Stops while mem_bus_halted = 1</text>
+
+<text x="935" y="105" font-weight="700">Interrupts</text>
+<text x="935" y="130">nmi edge sets nmi_pending</text>
+<text x="935" y="152">irq level, masked by irq_masked</text>
+<text x="935" y="174">Taken before the next opcode</text>
+<text x="935" y="196">Pins only with TANG_NANO</text>
+
+<text x="35" y="495" font-weight="700">Program counter</text>
+<text x="35" y="522">pc[15:0]</text>
+<text x="35" y="546">Bank: PBR</text>
+<text x="35" y="570">Fetches from</text>
+<text x="35" y="592">{PBR, pc}</text>
+<text x="35" y="614">Also sets ea</text>
+
+<text x="265" y="495" font-weight="700">Effective address</text>
+<text x="265" y="522">ea[23:0]</text>
+<text x="265" y="546">ea_indirect[15:0]</text>
+<text x="265" y="570">offset[31:0] (X or Y)</text>
+<text x="265" y="592">ea_wrap: stay in the bank</text>
+<text x="265" y="614">or carry into the next one</text>
+
+<text x="585" y="275" font-weight="700">Registers</text>
+<text x="585" y="302">A, X, Y: 32 bits (reg_a, reg_x, reg_y)</text>
+<text x="585" y="326">SP: 16 bits (stack pointer)</text>
+<text x="585" y="350">DR: 16 bits (direct register)</text>
+<text x="585" y="374">DBR: 8 bits (data bank)</text>
+<text x="585" y="398">PBR: 8 bits (program bank)</text>
+
+<text x="585" y="495" font-weight="700">ALU and decimal adjust</text>
+<text x="585" y="522">temp (register operand) [31:0]</text>
+<text x="585" y="546">source (memory operand) [31:0]</text>
+<text x="585" y="570">result [32:0], bit for carry</text>
+<text x="585" y="594">Decimal: 1 BCD digit per step</text>
+
+<text x="965" y="275" font-weight="700">reg_mode (size decoder)</text>
+<text x="965" y="302">In: E16, E8, M, X</text>
+<text x="965" y="326">size_m: width of A</text>
+<text x="965" y="350">size_x: width of X, Y</text>
+<text x="965" y="374">8, 16 or 32 bits</text>
+<text x="965" y="398">src/reg_mode.v</text>
+
+<text x="965" y="495" font-weight="700">Flags (flags[10:0])</text>
+<text x="965" y="522">P: N V M X D I Z C</text>
+<text x="965" y="546">E8, E16: select the mode</text>
+<text x="965" y="570">Bit 4 is B in W65C02</text>
+<text x="965" y="592">emulation</text>
+
+<text x="965" y="690" font-weight="700">addressing_mode</text>
+<text x="965" y="714">In: cc, bbb, aaa</text>
+<text x="965" y="736">Out: mode, extra_bytes</text>
+<text x="965" y="758">src/addressing_mode.v</text>
+
+<text x="965" y="829" font-weight="700">Instruction register</text>
+<text x="965" y="853">instruction[7:0]</text>
+<text x="965" y="877">= aaa, bbb, cc</text>
+
+<!-- arrows -->
+<g stroke="#334155" stroke-width="2" fill="none">
+<path d="M165 56V80" marker-end="url(#a)"/>
+<path d="M640 56V80" marker-end="url(#a)"/>
+<path d="M1050 56V80" marker-end="url(#a)"/>
+<path d="M310 145H490" marker-end="url(#a)"/>
+<path d="M920 145H830" marker-end="url(#a)"/>
+
+<!-- registers to effective address and to the bus -->
+<path d="M570 330H375V470" marker-end="url(#a)"/>
+<path d="M570 395H540V940" marker-end="url(#a)"/>
+<!-- program counter -->
+<path d="M220 550H250" marker-end="url(#a)"/>
+<path d="M120 630V940" marker-end="url(#a)"/>
+<!-- effective address -->
+<path d="M320 630V940" marker-end="url(#a)"/>
+<path d="M400 940V630" marker-end="url(#a)"/>
+<!-- registers and ALU -->
+<path d="M650 420V470" marker-end="url(#a)"/>
+<path d="M760 470V420" marker-end="url(#a)"/>
+<path d="M650 940V630" marker-end="url(#a)"/>
+<path d="M760 630V940" marker-end="url(#a)"/>
+<!-- flags and decoders -->
+<path d="M840 550H950" marker-end="url(#a)"/>
+<path d="M1065 470V420" marker-end="url(#a)"/>
+<path d="M950 335H840" marker-end="url(#a)"/>
+<path d="M1065 805V775" marker-end="url(#a)"/>
+<path d="M1065 940V895" marker-end="url(#a)"/>
+</g>
+<g font-size="13">
+<text x="175" y="70">raw_clk</text>
+<text x="650" y="70">button_reset, button_halt, button_program_select</text>
+<text x="1060" y="70">irq, nmi</text>
+<text x="400" y="135" text-anchor="middle">cpu_enable</text>
+<text x="875" y="135" text-anchor="middle">request</text>
+<text x="470" y="320" text-anchor="middle">X, Y, DR, SP, DBR</text>
+<text x="532" y="800" text-anchor="end">SP, X, Y</text>
+<text x="128" y="800">{PBR, pc}</text>
+<text x="312" y="800" text-anchor="end">ea, ea_indirect</text>
+<text x="408" y="790">mem_read</text>
+<text x="408" y="808">(address</text>
+<text x="408" y="826">bytes)</text>
+<text x="642" y="450" text-anchor="end">operand</text>
+<text x="770" y="450">result</text>
+<text x="658" y="800">mem_read</text>
+<text x="768" y="800">mem_write</text>
+<text x="895" y="540" text-anchor="middle">N V Z C</text>
+<text x="1075" y="450">E16 E8 M X</text>
+<text x="895" y="325" text-anchor="middle">size_m, size_x</text>
+<text x="1075" y="922">mem_read (opcode)</text>
+</g>
+
+<!-- bus port -->
+<rect x="20" y="940" width="1160" height="56" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+<text x="35" y="963" font-weight="700">Bus port of the CPU. mem_address is ea, ea_indirect (pointers), {PBR, pc}, SP, or X and Y (block move).</text>
+<text x="35" y="985">mem_address[23:0], mem_write[7:0], mem_read[7:0], mem_bus_enable, mem_write_enable, mem_bus_halted, mem_bus_reset</text>
+
+<path d="M600 996V1036" stroke="#334155" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="450" y="1036" width="300" height="40" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+<text x="600" y="1061" text-anchor="middle" font-weight="700">memory_bus (see system-bus.svg)</text>
+
+<!-- legend -->
+<g stroke-width="2">
+<rect x="30" y="1014" width="20" height="16" fill="#dbeafe" stroke="#1d4ed8"/>
+<rect x="30" y="1040" width="20" height="16" fill="#fef3c7" stroke="#b45309"/>
+<path d="M140 1022H180" stroke="#334155" fill="none" marker-end="url(#a)"/>
+</g>
+<g font-size="13">
+<text x="58" y="1027">CPU</text>
+<text x="58" y="1053">Bus</text>
+<text x="190" y="1027">Direction of data</text>
+</g>
+</svg>

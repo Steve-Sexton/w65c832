@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="1010" viewBox="0 0 1140 1010" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a">
+<title>Data bus and memory map of the W65C832 system</title>
+<desc>The CPU connects to memory_bus with a 24 bit address and 8 bit data. memory_bus connects RAM, ROM, the peripherals with two SPI ports and a UART, and the SD card reader. Each module connects to outside pins. A table shows the memory map.</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#334155"/></marker>
+</defs>
+<rect x="1" y="1" width="1138" height="1008" rx="8" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+<text x="30" y="38" font-size="22" font-weight="700">Data bus and memory map</text>
+
+<!-- CPU -->
+<rect x="30" y="70" width="170" height="610" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="115" y="100" text-anchor="middle" font-weight="700">CPU</text>
+<text x="115" y="122" text-anchor="middle">w65c832</text>
+<text x="115" y="144" text-anchor="middle" font-size="13">src/w65c832.v</text>
+
+<!-- bus -->
+<rect x="360" y="70" width="180" height="610" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+<text x="450" y="100" text-anchor="middle" font-weight="700">memory_bus</text>
+<text x="450" y="122" text-anchor="middle" font-size="13">src/memory_bus.v</text>
+<g text-anchor="middle">
+<text x="450" y="170">bank =</text>
+<text x="450" y="192">address[15:14]</text>
+<text x="450" y="230">upper_page =</text>
+<text x="450" y="252">address[23:16]</text>
+<text x="450" y="300">Selects the</text>
+<text x="450" y="322">write enable</text>
+<text x="450" y="344">and data_out</text>
+<text x="450" y="394">bus_halt =</text>
+<text x="450" y="416">SD enabled</text>
+<text x="450" y="438">and SD busy</text>
+</g>
+
+<g stroke="#334155" stroke-width="2" fill="none">
+<path d="M200 185H360" marker-end="url(#a)"/>
+<path d="M200 245H360" marker-end="url(#a)"/>
+<path d="M360 305H200" marker-end="url(#a)"/>
+<path d="M200 365H360" marker-end="url(#a)"/>
+<path d="M200 425H360" marker-end="url(#a)"/>
+<path d="M360 485H200" marker-end="url(#a)"/>
+<path d="M200 545H360" marker-end="url(#a)"/>
+<path d="M200 605H360" marker-end="url(#a)"/>
+</g>
+<g font-size="13" text-anchor="middle">
+<text x="280" y="177">address[23:0]</text>
+<text x="280" y="237">data_in[7:0]</text>
+<text x="280" y="297">data_out[7:0]</text>
+<text x="280" y="357">bus_enable</text>
+<text x="280" y="417">write_enable</text>
+<text x="280" y="477">bus_halt</text>
+<text x="280" y="537">clk, raw_clk</text>
+<text x="280" y="597">reset</text>
+</g>
+
+<!-- memories -->
+<g fill="#dcfce7" stroke="#15803d" stroke-width="2">
+<rect x="650" y="70" width="240" height="90" rx="8"/>
+<rect x="650" y="175" width="240" height="90" rx="8"/>
+<rect x="650" y="575" width="240" height="105" rx="8"/>
+</g>
+<text x="665" y="95" font-weight="700">ram (bank 0)</text>
+<text x="665" y="118">4096 x 8 bits</text>
+<text x="665" y="141" font-size="13">src/ram.v</text>
+<text x="665" y="200" font-weight="700">rom (bank 1)</text>
+<text x="665" y="223">4096 x 8 bits, from rom.txt</text>
+<text x="665" y="246" font-size="13">src/rom.v</text>
+<text x="665" y="600" font-weight="700">sd_card (bank 3 and up)</text>
+<text x="665" y="623">SD card reader, read only</text>
+<text x="665" y="645">512 byte page buffer</text>
+<text x="665" y="668" font-size="13">src/sd_card.v</text>
+
+<!-- peripherals -->
+<rect x="650" y="285" width="240" height="270" rx="8" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2"/>
+<text x="665" y="308" font-weight="700">peripherals (bank 2)</text>
+<text x="665" y="328" font-size="13">src/peripherals.v</text>
+<g fill="#ffffff" stroke="#7e22ce" stroke-width="1.5">
+<rect x="665" y="340" width="210" height="34" rx="5"/>
+<rect x="665" y="382" width="210" height="34" rx="5"/>
+<rect x="665" y="424" width="210" height="34" rx="5"/>
+<rect x="665" y="466" width="210" height="34" rx="5"/>
+<rect x="665" y="508" width="210" height="34" rx="5"/>
+</g>
+<text x="675" y="362">uart_0 (src/uart.v)</text>
+<text x="675" y="404">spi_0 (src/spi.v)</text>
+<text x="675" y="446">spi_1 (src/spi.v) + CS</text>
+<text x="675" y="488">Tone generator</text>
+<text x="675" y="530">Output ports, button</text>
+
+<!-- bus to modules -->
+<g stroke="#334155" stroke-width="2" fill="none">
+<path d="M540 115H650" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M540 220H650" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M540 420H650" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M540 627H650" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M770 575V555" marker-end="url(#a)"/>
+</g>
+<g font-size="13" text-anchor="middle">
+<text x="595" y="107">addr[11:0]</text>
+<text x="595" y="134">data 8 bits</text>
+<text x="595" y="212">data 8 bits</text>
+<text x="595" y="239">addr[11:0]</text>
+<text x="595" y="412">addr[5:0]</text>
+<text x="595" y="439">data 8 bits</text>
+<text x="595" y="619">addr[23:0]</text>
+<text x="595" y="646">data, busy</text>
+</g>
+<text x="780" y="569" font-size="12">load_count</text>
+
+<!-- outside pins -->
+<g fill="#f8fafc" stroke="#475569" stroke-width="2">
+<rect x="960" y="340" width="160" height="34" rx="5"/>
+<rect x="960" y="382" width="160" height="34" rx="5"/>
+<rect x="960" y="424" width="160" height="34" rx="5"/>
+<rect x="960" y="466" width="160" height="34" rx="5"/>
+<rect x="960" y="508" width="160" height="50" rx="5"/>
+<rect x="960" y="590" width="160" height="90" rx="5"/>
+</g>
+<g font-size="13">
+<text x="970" y="362">uart_tx_0, uart_rx_0</text>
+<text x="970" y="404">spi_*_0</text>
+<text x="970" y="446">spi_*_1, spi_cs_1</text>
+<text x="970" y="488">speaker_p, speaker_m</text>
+<text x="970" y="529">ioport_0 to ioport_4</text>
+<text x="970" y="548">button_0</text>
+<text x="970" y="610">sd_card_cs</text>
+<text x="970" y="628">sd_card_clk</text>
+<text x="970" y="646">sd_card_di (out)</text>
+<text x="970" y="664">sd_card_do (in)</text>
+</g>
+<text x="960" y="325" font-weight="700">Outside pins</text>
+<g stroke="#334155" stroke-width="2" fill="none">
+<path d="M875 357H960" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M875 399H960" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M875 441H960" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M875 483H960" marker-end="url(#a)"/>
+<path d="M875 525H960" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M890 627H960" marker-start="url(#a)" marker-end="url(#a)"/>
+</g>
+
+<!-- memory map -->
+<text x="30" y="725" font-size="17" font-weight="700">Memory map</text>
+<g stroke-width="1.5">
+<rect x="30" y="740" width="1090" height="36" fill="#dcfce7" stroke="#15803d"/>
+<rect x="30" y="776" width="1090" height="36" fill="#dcfce7" stroke="#15803d"/>
+<rect x="30" y="812" width="1090" height="36" fill="#f3e8ff" stroke="#7e22ce"/>
+<rect x="30" y="848" width="1090" height="36" fill="#dcfce7" stroke="#15803d"/>
+<rect x="30" y="884" width="1090" height="36" fill="#dcfce7" stroke="#15803d"/>
+</g>
+<text x="45" y="763">0x000000 to 0x003FFF</text><text x="260" y="763">Bank 0: RAM. 4096 bytes, repeated 4 times.</text>
+<text x="45" y="799">0x004000 to 0x007FFF</text><text x="260" y="799">Bank 1: ROM. 4096 bytes, repeated 4 times. Start address after reset: 0x4000.</text>
+<text x="45" y="835">0x008000 to 0x00BFFF</text><text x="260" y="835">Bank 2: peripheral registers. The block of 64 addresses repeats.</text>
+<text x="45" y="871">0x00C000 to 0x00FFFF</text><text x="260" y="871">Bank 3: SD card. Interrupt vectors are here. Start address if program select is low: 0xC000.</text>
+<text x="45" y="907">0x010000 to 0xFFFFFF</text><text x="260" y="907">All higher banks (upper_page not 0): SD card.</text>
+
+<!-- legend -->
+<g stroke-width="2">
+<rect x="30" y="955" width="20" height="16" fill="#dbeafe" stroke="#1d4ed8"/>
+<rect x="120" y="955" width="20" height="16" fill="#fef3c7" stroke="#b45309"/>
+<rect x="210" y="955" width="20" height="16" fill="#dcfce7" stroke="#15803d"/>
+<rect x="330" y="955" width="20" height="16" fill="#f3e8ff" stroke="#7e22ce"/>
+<rect x="480" y="955" width="20" height="16" fill="#f8fafc" stroke="#475569"/>
+<path d="M620 963H665" stroke="#334155" fill="none" marker-end="url(#a)"/>
+</g>
+<g font-size="13">
+<text x="58" y="968">CPU</text>
+<text x="148" y="968">Bus</text>
+<text x="238" y="968">Memory</text>
+<text x="358" y="968">Peripherals</text>
+<text x="508" y="968">Outside pins</text>
+<text x="675" y="968">Direction of data</text>
+</g>
+</svg>

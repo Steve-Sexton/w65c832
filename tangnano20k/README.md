@@ -4,15 +4,24 @@ This folder builds the core in `../src` for the Sipeed Tang Nano 20K
 (GW2AR-LV18QN88C8/I7) with open source tools, and tests it: in simulation, by
 formal proof, and on the board.
 
+All test details are in [../docs/testing.md](../docs/testing.md).
+
 ## What you need
 
 - OSS CAD Suite (yosys, nextpnr-himbaechel, gowin_pack, iverilog, verilator).
-  The scripts look in `C:\oss-cad-suite`, or in `OSS_CAD_SUITE`.
-- openFPGALoader. On Windows, interface 0 of the board needs the WinUSB driver.
-- naken_asm on the PATH, or its path in `NAKEN_ASM`.
+  The scripts look in `C:\oss-cad-suite`, or in `OSS_CAD_SUITE` (some test
+  runners use `OSS_CAD`).
+- openFPGALoader. The script looks in the OSS CAD Suite, on the PATH, then in
+  `C:\msys64\ucrt64\bin`. On Windows, interface 0 of the board needs the
+  WinUSB driver.
+- naken_asm on the PATH, or its path in `NAKEN_ASM`. `tb/run_cpu_tests.py` does
+  not look on the PATH: set `NAKEN_ASM` for it, unless naken_asm is in its
+  default folder (see the script).
 - Python 3. The board tools also need pyserial.
 
 ## Build and load
+
+Run these from this folder.
 
     python build.py                 # all four designs
     python tools/board.py load build/system.fs
@@ -22,7 +31,7 @@ formal proof, and on the board.
 | `system` | The full design with the self test in ROM |
 | `cputest` | The CPU with 64 KB of RAM, for whole test programs |
 | `sst` | The CPU for single instruction test vectors |
-| `iotest` | The full design with test devices inside the FPGA (see below) |
+| `iotest` | The full design with test devices inside the FPGA |
 
 Designs are loaded into SRAM only. A power cycle brings back what was in flash.
 
@@ -37,6 +46,9 @@ Designs are loaded into SRAM only. A power cycle brings back what was in flash.
 | LED 5 | SD card selected |
 | USB serial port | 115200 baud, 8N1 |
 | Pins 27, 28 | IRQ and NMI, low = request |
+| Pin 53 | Program select. Low at reset = start from the SD card (0xC000), not from ROM (0x4000) |
+
+The pins for the SPI ports, the speaker and the I/O ports are in `tang20k.cst`.
 
 The interrupt vectors are at the top of bank 0, and this design reads them from
 the SD card. Without a card, BRK, COP, IRQ and NMI wait for ever.
@@ -50,46 +62,21 @@ Limits of `../src/sd_card.v`, not changed here:
 - It reads the answer to CMD0 and CMD1 only from the second byte after the
   command. With a card that answers later, the CPU waits for ever.
 
-## Tests in simulation
+## Tests
 
-    python tb/run_cpu_tests.py
-    python tb/run_board_tb.py <SingleStepTests/65816/v1>
-    python tb/singlestep/run.py --vectors <SingleStepTests/65816/v1>
-    python tb/snescpu/run.py --zip <snes-tests.zip>
+| Kind | Command |
+|---|---|
+| Self test on the board | `python tools/selftest_board.py` |
+| All parts around the CPU, on the board | `python tools/iotest_board.py` |
+| CPU simulation | `python tb/run_cpu_tests.py` |
+| Formal proof | `python formal/run.py` and `python formal/bus/run.py` |
 
-The last one runs the 1610 CPU tests of gilyon/snes-tests (MIT) from their SNES
-ROM. Get the zip with `gh release download v1.4 -R gilyon/snes-tests`.
-"disputed" means that this ROM and SingleStepTests want different results and the
-core agrees with SingleStepTests: 13 `(dp,X)` tests with the pointer at the end of a page.
+There are more tests. See [../docs/testing.md](../docs/testing.md) for what each
+one checks, what it needs and how long it takes.
 
-## Formal proof
-
-    python formal/run.py          # the CPU
-    python formal/bus/run.py      # memory bus, RAM, ROM, UART, SPI, registers, SD card reader
-
-## Tests on the board
-
-    python tools/selftest_board.py
-    python tools/selftest_board.py --buttons 240
-    python tools/board.py load build/cputest.fs
-    python tools/board.py klaus <6502_65C02_functional_tests>
-    python tools/board.py irq
-    python tools/board.py ram
-    python tools/board.py load build/sst.fs
-    python tools/singlestep_board.py sst <SingleStepTests/65816/v1>
-    python tools/make_vectors.py build/v.txt
-    python tools/singlestep_board.py vectors build/v.txt
-    python tools/iotest_board.py
-
-`iotest_board.py` needs no extra parts. Take the SD card out and connect nothing
-to the header pins first: this test drives them.
-
-The FPGA also holds a model of an SD card, a wire from output to input for each
-SPI port, and a counter for the speaker. Every signal goes out to its pin and is
-read back from the pin. The test checks the SD card reads, the data and clocks of
-both SPI ports, 37 notes, the interrupt vectors from the card, a start from the
-card, and the level of the LED pins. It does not test a real SD card, or the
-wires and parts after the pins.
+`iotest_board.py` needs no extra parts. **Take the SD card out and connect
+nothing to the header pins first: this test drives them.** It does not test a
+real SD card, or the wires and parts after the pins.
 
 ## Clean up
 

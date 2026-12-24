@@ -1,0 +1,124 @@
+# Architecture
+
+This text goes with two graphics. All facts come from the code in `src/`.
+
+## CPU
+
+![CPU layout: decoders, flags, registers, ALU, state machine and bus port](images/cpu-layout.svg)
+
+### Clock
+
+- The CPU uses `raw_clk` with an enable, `cpu_enable`.
+- One CPU step takes 2 `raw_clk` cycles.
+
+### Reset
+
+1. The core sets E16, E8, M, X and I to 1. It sets SP to 0x01FF.
+2. It waits about 12000 CPU steps. In this time it holds the SD card reader in reset (this also sets the load count at 0x8013 to 0) and stops the tone. The other peripheral registers and the RAM keep their values.
+3. It starts at 0x4000 (ROM). If `button_program_select` is low, it starts at 0xC000 (SD card).
+
+The core does not read a reset vector.
+
+### How one instruction runs
+
+| Step | States | Work |
+|---|---|---|
+| 1. Fetch | `FETCH_OP_0`, `FETCH_OP_1` | Take an interrupt, or read the opcode at {PBR, PC} |
+| 2. Decode | `DECODE` | Select the path from `aaa`, `bbb`, `cc` |
+| 3. Address | `FETCH_ABSOLUTE_*`, `FETCH_INDIRECT_*`, `FETCH_DIRECT_PAGE`, `FETCH_STACK_INDEXED`, `FETCH_INDEXED` | Build the effective address `ea` |
+| 4. Operand | `FETCH_IMMEDIATE_*` | Read 1 to 4 bytes into `source`. A store does not read its target |
+| 5. Execute | `EXECUTE_00_*`, `EXECUTE_01_*`, `EXECUTE_10_*` | ALU work |
+| 6. Write back | `WRITEBACK_A`, `_X`, `_Y`, `_MEM_*` | Write the register or memory, set the flags |
+
+Not every instruction uses every step. Some have their own states:
+
+- `BRANCH_*` for branches.
+- `PUSH_*` and `POP_*` for the stack.
+- `JMP_ABS_*` and `JUMP_LONG` for jumps.
+- `MOVE_BLOCK_*` for MVN and MVP.
+- `DECIMAL` for decimal ADC and SBC. It runs once for each BCD digit.
+- `HALTED` for STP and for the halt input. Only reset starts the CPU again.
+- `ERROR` for a decode that has no path. Only reset leaves it.
+
+### Interrupts
+
+- The core takes an interrupt between two instructions, in `FETCH_OP_0`. NMI comes first.
+- MVN and MVP can also stop for an interrupt between two bytes.
+- BRK, COP, IRQ and NMI use one push sequence. Then they read a vector.
+- See [Vectors](../README.md#vectors).
+
+## Data bus
+
+![Data bus: CPU, memory_bus, the modules behind it, outside pins and the memory map](images/system-bus.svg)
+
+### Signals
+
+The names are the ports of `memory_bus`. The CPU wire names start with `mem_`.
+
+| Signal | Width | Direction | Meaning |
+|---|---|---|---|
+| `address` | 24 | CPU to bus | Byte address |
+| `data_in` | 8 | CPU to bus | Write data (`mem_write`) |
+| `data_out` | 8 | bus to CPU | Read data (`mem_read`) |
+| `bus_enable` | 1 | CPU to bus | An access is active |
+| `write_enable` | 1 | CPU to bus | The access is a write |
+| `bus_halt` | 1 | bus to CPU | Wait |
+
+### Timing
+
+1. In one CPU step, the CPU sets the address and `bus_enable`.
+2. The memory answers on the next `raw_clk` edge.
+3. In the next CPU step, the CPU reads the data.
+
+A value of 2, 3 or 4 bytes uses one access for each byte. The low byte is first.
+
+### bus_halt
+
+Only the SD card reader uses `bus_halt`.
+
+1. The CPU reads or writes an address in bank 3 or higher.
+2. If the 512 byte page is not in the buffer, `bus_halt` goes to 1.
+3. The state machine stops. The bus signals do not change.
+4. The reader loads the page. Then `bus_halt` goes to 0 and the CPU goes on.
+
+The first load also starts the card. Without a card, the CPU waits and does not go on.
+
+## Memory map
+
+`memory_bus` uses `address[15:14]` as the bank. If `address[23:16]` is not 0, the SD card gets the access.
+
+| Address | Device | Notes |
+|---|---|---|
+| 0x000000 to 0x003FFF | RAM | 4096 bytes, repeated 4 times |
+| 0x004000 to 0x007FFF | ROM | 4096 bytes, repeated 4 times. A write does nothing |
+| 0x008000 to 0x00BFFF | Peripherals | Uses `address[5:0]`, so the registers repeat every 64 bytes |
+| 0x00C000 to 0xFFFFFF | SD card | Read only. The card byte address is the CPU address |
+
+See the [register table](../README.md#peripheral-registers).
+
+## Modules
+
+| Module | File | Work |
+|---|---|---|
+| `w65c832` | `src/w65c832.v` | CPU and top level. It contains `memory_bus` |
+| `addressing_mode` | `src/addressing_mode.v` | Opcode bits to addressing mode and operand length |
+| `reg_mode` | `src/reg_mode.v` | E16, E8, M, X to the sizes of A, X and Y |
+| `memory_bus` | `src/memory_bus.v` | Selects the device for each address |
+| `ram` | `src/ram.v` | 4096 bytes of RAM |
+| `rom` | `src/rom.v` | 4096 bytes of ROM, from `rom.txt` |
+| `peripherals` | `src/peripherals.v` | Registers, tone generator, ports, button |
+| `uart` | `src/uart.v` | Serial port |
+| `spi` | `src/spi.v` | SPI controller, used 2 times |
+| `sd_card` | `src/sd_card.v` | SD card reader with a 512 byte page |
+
+Constants are in `src/addressing_mode.vinc` and `src/reg_mode.vinc`.
+
+The Tang Nano 20K test builds `cputest` and `sst` replace `memory_bus` with a module in `tangnano20k/rtl/`. See [testing](testing.md).
+
+### Files that no design uses
+
+| File | What it is |
+|---|---|
+| `src/flash_rom.v` | Winbond flash reader. The SD card reader replaced it |
+| `src/eeprom.v` | AT93C86A EEPROM reader |
+| `src/sd_card_sdhc.v` | A second SD card reader, for SDHC |
