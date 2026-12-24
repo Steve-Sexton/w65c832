@@ -910,6 +910,38 @@ task scenario_switch(input integer is_nmi);
   end
 endtask
 
+// X and Y have 32 bits, then the program goes to 65816 mode, moves 6 bytes and
+// goes back. The 65816 handler saves X and Y as 16 bits and uses 8 bits in
+// between. Bits 31:16 are 0 all the time in 65816 mode, so the result does not
+// depend on the time of the interrupt.
+task scenario_xy(input integer is_nmi);
+  begin
+    mode = M_X32; kind = -1;
+    mem_clear; put_vectors;
+    split_at = 0; want_on = 0;
+    org({8'h00, is_nmi ? h_nmi(M_N816) : h_irq(M_N816)});
+    b2(8'hC2, 8'h30); b1(8'h48); b1(8'hDA); b1(8'h5A);            // REP #$30, PHA, PHX, PHY
+    b2(8'hE2, 8'h30);                                             // SEP #$30
+    b2(8'hE6, is_nmi ? CNT_NMI : CNT_IRQ);                        // INC the counter
+    b2(8'h64, is_nmi ? FB_NMI : FB_IRQ);                          // STZ the source
+    b2(8'hC2, 8'h30); b1(8'h7A); b1(8'hFA); b1(8'h68); b1(8'h40); // REP #$30, PLY, PLX, PLA, RTI
+    org({8'h00, CODE});
+    bimm(8'hA2, 32'h12341000, 4); bimm(8'hA0, 32'h56783000, 4);   // LDX #, LDY #
+    b1(8'h18); b2(8'hE2, 8'h40); bxfe;                            // CLC, SEP #$40, XFE
+    mode_is(2'b10); bimm(8'hA9, 32'd5, 2);                        // LDA #5
+    b1(8'h54); b2(8'h00, 8'h00);                                  // MVN
+    b1(8'h38); b1(8'hB8); bxfe;                                   // SEC, CLV, XFE
+    mode_is(2'b01); b1(8'hC8);                                    // INY
+    done_pc = ap; b2(8'h80, 8'hFE);                               // BRA *
+    st_pc = {8'h00, CODE}; st_e = mode_e(M_X32); st_p = mode_p(M_X32); st_sp = 16'h0EF0;
+    st_a = 0; st_x = 0; st_y = 0;
+    override = 1; mode_follows = 1; sw_name = "X and Y through 65816 mode";
+    sweep_runs(is_nmi);
+    check("X = $00001006, Y = $00003007 at the end", sw_x == 32'h00001006 && sw_y == 32'h00003007);
+    mode_follows = 0; split_at = 0; want_on = 0;
+  end
+endtask
+
 integer mm, kk;
 initial begin
   repeat (4) @(posedge clk);
@@ -928,6 +960,8 @@ initial begin
   end
   scenario_switch(0);
   scenario_switch(1);
+  scenario_xy(0);
+  scenario_xy(1);
   if (fails == 0) $display("tb_irq: ALL TESTS PASSED (%0d checks)", checks);
   else $display("tb_irq: %0d FAILED (%0d checks)", fails, checks);
   $finish;

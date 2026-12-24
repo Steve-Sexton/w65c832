@@ -26,7 +26,7 @@
 // (The 65832 has no 16-bit index in native mode: Table 1-1.) Every one of the
 // 256 opcodes runs NIT random tests in every configuration, a quarter of them
 // biased to the edge cases of their addressing mode (16-bit wrap in bank 0,
-// carry into the next bank, stack wrap), plus the directed tests D01-D77.
+// carry into the next bank, stack wrap), plus the directed tests D01-D78.
 //
 // Checks that hit F40 (MVN/MVP with an 8-bit index crossing a page) or F42
 // (65832 one-byte MVN/MVP stepping only X/Y[15:0] and testing A[15:0]) are
@@ -1181,6 +1181,8 @@ task model_exec;
     // R2/R4: with X = 1 the index high bytes are 0 (any instruction that set X).
     if (me16 && me8) begin mp[5] = 1; mp[4] = 1; end
     if (wx_of(me16, me8, mp[4]) == 1) begin mx[31:8] = 0; my[31:8] = 0; end
+    // The 65816 has 16-bit X and Y: bits 31:16 are 0 all the time in its mode.
+    if (me16) begin mx[31:16] = 0; my[31:16] = 0; end
     if (!jumped) mpc = pc0 + len[15:0];
   end
 endtask
@@ -1663,6 +1665,16 @@ task directed_suite;
     if (d_fail == dbad) $display("PASS: D76 42 xx is a 2-byte NOP: 255 bytes in 4 modes");
     dbase(0); ip[0] = 1; ip[6] = 1; ipc = 16'hFFFF; prog(8'h42, 8'hFB, 0, 0, 0);
     dtest("D77 42 FB at $01FFFF: the second byte comes from $010000", 0);
+
+    // ---- D78 65816 mode has no X/Y[31:16]. X/Y[15:8] and A[31:16] are kept ----
+    dbase(0); ip[0] = 0; ip[6] = 1; ia = 32'hCAFEBABE; ix = 32'h12345678; iy = 32'h9ABCDEF0;
+    prog(8'h42, 8'hFB, 0, 0, 0);
+    dtest("D78a 42 FB A32/X32 -> 65816: X=$5678 Y=$DEF0, A=$CAFEBABE", 0);
+    dnext; prog(8'hE8, 0, 0, 0, 0); dtest("D78b INX in 65816 mode", 0);
+    dnext; prog(8'h38, 0, 0, 0, 0); dtest("D78c SEC", 0);
+    dnext; prog(8'hB8, 0, 0, 0, 0); dtest("D78d CLV", 0);
+    dnext; prog(8'h42, 8'hFB, 0, 0, 0);
+    dtest("D78e 42 FB back to A32/X32: X=$00005679 Y=$0000DEF0, A=$CAFEBABE", 0);
 
     // ---- D06 X = 1 clears X/Y[31:8] (R4) ----
     dbase(0); ix = 32'h12345678; iy = 32'h87654321; prog(8'hE2, 8'h10, 0, 0, 0);

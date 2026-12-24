@@ -80,6 +80,7 @@ function [31:0] count(input [31:0] v, input [31:0] n);
 endfunction
 
 wire inv = (!emu || (i_p[5:4] == 2'b11 && i_s[15:8] == 8'h01)) &&
+           (!(f_e16 && !f_e8) || (\dut.reg_x [31:16] == 0 && \dut.reg_y [31:16] == 0)) &&
            !\dut.mem_bus_enable && !\dut.mem_write_enable && !\dut.mem_bus_reset ;
 wire same = \dut.sp == i_s && \dut.dr == i_d && \dut.pbr == i_pbr &&
             \dut.flags [9:0] == { f_e16, f_e8, i_p };

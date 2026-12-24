@@ -29,7 +29,8 @@ wire [127:0] arch = { \dut.reg_a , \dut.reg_x , \dut.reg_y , \dut.sp , \dut.dr }
 wire [31:0]  arch2 = { \dut.pc , \dut.pbr , \dut.dbr };
 wire idle = !\dut.mem_bus_enable && !\dut.mem_write_enable ;
 wire emu = \dut.flags [9:8] == 2'b11;
-wire inv = (!emu || (\dut.flags [5:4] == 2'b11 && \dut.sp [15:8] == 8'h01)) && idle && !\dut.mem_bus_reset ;
+wire inv = (!emu || (\dut.flags [5:4] == 2'b11 && \dut.sp [15:8] == 8'h01)) &&
+           (\dut.flags [9:8] != 2'b10 || (\dut.reg_x [31:16] == 0 && \dut.reg_y [31:16] == 0)) && idle && !\dut.mem_bus_reset ;
 
 // The previous clock.
 reg [1:0] n = 0;

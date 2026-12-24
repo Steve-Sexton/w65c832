@@ -439,6 +439,8 @@ always @* begin
 
   // R2: an instruction that ends with an 8-bit index clears the high bytes.
   if (o_p[4]) begin o_x[31:8] = 0; o_y[31:8] = 0; end
+  // A 65816 has 16-bit X and Y: bits 31:16 are 0 all the time in its mode.
+  if (o_e16) begin o_x[31:16] = 0; o_y[31:16] = 0; end
 end
 
 endmodule

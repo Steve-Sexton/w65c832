@@ -435,8 +435,8 @@ Proven, for ALL values of A X Y S D DBR PBR PC P and of every byte read:
     flags, E8/E16, the full ordered list of bus reads and writes, and the exact number of
     CPU steps. No other bus access takes place. A request that comes during an instruction
     does not disturb it.
-  - Every instruction starts and ends in a legal state (emulation: M = X = 1, S = 01xx; bus
-    idle), and reset reaches a legal state. By induction: any program of any length.
+  - Every instruction starts and ends in a legal state (emulation: M = X = 1, S = 01xx;
+    65816 mode: X[31:16] = Y[31:16] = 0; bus idle), and reset reaches a legal state. By induction: any program of any length.
   - MVN/MVP: any count (induction on the byte), with interrupt and restart.
   - IRQ: taken at the first boundary where it is not masked. After CLI PLP REP it waits one more
     instruction; after SEI SEP a waiting one is still taken; RTI counts at once; no second

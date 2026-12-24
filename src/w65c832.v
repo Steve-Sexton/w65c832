@@ -518,6 +518,9 @@ endtask
 // When the result is 6502 emulation (E8 = E16 = 1) the 65816 rules apply:
 // M = X = 1, S high byte = 0x01, X and Y high bytes = 0 (bits 31:8 in this
 // 32-bit core). A (and B) and D are kept.
+// A 65816 has 16-bit X and Y, so bits 31:16 are 0 all the time in 65816 mode
+// (E16 = 1, E8 = 0). An interrupt handler for the 65816 saves only 16 bits.
+// 42 FB is the only way into that mode with more bits.
 task exchange(input xfe);
   begin
     flags[FLAG_C]  <= flag_e8;
@@ -528,12 +531,17 @@ task exchange(input xfe);
       flags[FLAG_E16] <= flag_v;
     end
 
-    if (flag_c && (xfe ? flag_v : flag_e16)) begin
-      flags[FLAG_M] <= 1;
-      flags[FLAG_X] <= 1;
-      sp[15:8] <= 8'h01;
-      reg_x[31:8] <= 0;
-      reg_y[31:8] <= 0;
+    if (xfe ? flag_v : flag_e16) begin
+      reg_x[31:16] <= 0;
+      reg_y[31:16] <= 0;
+
+      if (flag_c) begin
+        flags[FLAG_M] <= 1;
+        flags[FLAG_X] <= 1;
+        sp[15:8] <= 8'h01;
+        reg_x[15:8] <= 0;
+        reg_y[15:8] <= 0;
+      end
     end
   end
 endtask

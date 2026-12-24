@@ -62,11 +62,12 @@ always @(posedge clk) if (first) begin
 end
 
 // The invariant of STATE_FETCH_OP_0: emulation mode has M = X = 1 and S in
-// page 1, and the bus is idle. Every task proves it again at its end
+// page 1, 65816 mode has X[31:16] = Y[31:16] = 0, and the bus is idle. Every task proves it again at its end
 // (bit 13 of cmp), and fv_step.v proves that reset makes it true. Nothing is
 // assumed about irq_masked and I: all four pairs are possible (CLI, SEI).
 wire inv = (!(\dut.flags [9] && \dut.flags [8]) ||
             (\dut.flags [5:4] == 2'b11 && \dut.sp [15:8] == 8'h01)) &&
+           (\dut.flags [9:8] != 2'b10 || (\dut.reg_x [31:16] == 0 && \dut.reg_y [31:16] == 0)) &&
            !\dut.mem_bus_enable && !\dut.mem_write_enable && !\dut.mem_bus_reset ;
 
 always @* if (first) begin
