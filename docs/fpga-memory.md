@@ -1,0 +1,146 @@
+# Tang Nano 20K: memory
+
+**Short answer:** the `system` design uses 5 of 46 block RAMs. 41 are free.
+The SDRAM and the SPI flash are not used.
+
+Units: KB = 1024 bytes. MB = 1024 KB. Kbit = 1024 bits. Mbit = 1024 Kbit.
+
+| Design | Block RAM used | Block RAM free | Distributed RAM used | Distributed RAM free |
+|---|---|---|---|---|
+| `system` | 5 of 46 (10.9%) | 41 (89.1%) | 0 of 648 (0.0%) | 648 (100.0%) |
+| `iotest` | 5 of 46 (10.9%) | 41 (89.1%) | 0 of 648 (0.0%) | 648 (100.0%) |
+| `cputest` | 32 of 46 (69.6%) | 14 (30.4%) | 0 of 648 (0.0%) | 648 (100.0%) |
+| `sst` | 0 of 46 (0.0%) | 46 (100.0%) | 84 of 648 (13.0%) | 564 (87.0%) |
+
+![Used and free block RAM and distributed RAM for each design, the CPU address ranges and the memory behind each one, and the unused SDRAM and SPI flash](images/fpga-memory.svg)
+
+See also: [FPGA fabric](fpga-fabric.md) and [pins](fpga-pins.md).
+
+## All memories of the board
+
+| Memory | Where | Size | Used by this project | Free |
+|---|---|---|---|---|
+| Block RAM (BSRAM) | In the FPGA | 46 blocks of 18 Kbit = 828 Kbit | Yes: `system`, `iotest`, `cputest` | See the table above |
+| Distributed RAM (SSRAM) | In the FPGA, made from LUTs | 41,472 bits (40.5 Kbit) | Yes: `sst` only | 36,096 bits in `sst`, all in the others |
+| SDRAM | In the GW2AR chip package | 64 Mbit (8 MB), 32 bits wide | No | All |
+| SPI flash | On the board | 64 Mbit (8 MB) | No. The project does not read or write it | Not checked: its content is not known |
+| microSD slot | On the board | Set by the card | `system`: yes. Others: no | Set by the card |
+
+Notes:
+
+- **Distributed RAM** uses LUTs that logic also needs. The free number is an
+  upper limit. The data sheet rounds the size to 40K.
+- **SPI flash:** it can hold the FPGA bitstream. This project loads designs into
+  SRAM only, so the flash keeps what it had. The size is from the Sipeed wiki
+  and from the schematics of board versions 3850 to 3923. The schematic of
+  version 3923 also gives the part: XT25F64FWOIGT.
+- **microSD:** the CPU reads card bytes 0x00C000 to 0xFFFFFF, read only. SDHC and
+  SDXC cards do not work (see [limits](../tangnano20k/README.md#other-limits)).
+  For `iotest`, take the card out. That design has a card model in the FPGA.
+
+## Block RAM in each design
+
+A block holds 18 Kbit. With 8 bit data it holds 2 KB (16 Kbit). The other 2 Kbit
+are a 9th bit for each byte. A block that is only partly filled is still used.
+
+| Design | What uses the blocks | Blocks | Size of these blocks | Data in them |
+|---|---|---|---|---|
+| `system`, `iotest` | RAM, 4 KB | 2 | 36 Kbit | 32 Kbit |
+| | ROM, 4 KB | 2 | 36 Kbit | 32 Kbit |
+| | SD card page buffer, 512 bytes | 1 | 18 Kbit | 4 Kbit |
+| | **Total** | **5** | **90 Kbit** | **68 Kbit** |
+| `cputest` | RAM, 64 KB (32 parts of 2 KB) | 32 | 576 Kbit | 512 Kbit |
+| `sst` | Nothing | 0 | 0 | 0 |
+
+Small memories in `sst`:
+
+| Table | Size | Made from |
+|---|---|---|
+| Receive buffer (`fifo`) | 512 bytes | 64 distributed RAM units |
+| `setup` | 128 bytes | 16 distributed RAM units |
+| `log` | 32 bytes | 4 distributed RAM units |
+| 40 test addresses and 40 test bytes | 1,280 bits | Flip-flops, because all are compared at the same time |
+
+## CPU addresses and real memory
+
+The CPU has 24 address bits, so it can address 16 MB (16,384 KB).
+
+`system` and `iotest`:
+
+| Address | What answers | Real memory |
+|---|---|---|
+| 0x000000 to 0x003FFF | RAM | 4 KB of block RAM, repeated 4 times |
+| 0x004000 to 0x007FFF | ROM | 4 KB of block RAM, repeated 4 times |
+| 0x008000 to 0x00BFFF | Peripheral registers | No memory block. The registers repeat every 64 bytes |
+| 0x00C000 to 0xFFFFFF | SD card only, read only | 16,336 KB on the card, through the 512 byte buffer |
+
+- No card: a read from the SD range waits and does not end.
+- In `iotest`, the card model computes each byte. It does not store them.
+
+The other two designs:
+
+- `cputest`: 64 KB of RAM answers in every bank. Address bits 23 to 16 are not
+  used for data. No SD card.
+- `sst`: there is no memory map. A test gives 40 bytes, each with its own 24 bit
+  address. No SD card.
+
+More details: [architecture](architecture.md#memory-map).
+
+## Rule: no 1 bit wide block RAM
+
+- A plain 64K x 8 memory becomes 32 blocks of 16K x 1.
+- On this board, some writes to such blocks also changed a second byte. That was
+  the byte at the address of the access before. It happened when the two
+  addresses differed only in bit 0 or 1.
+- 8 bit wide blocks do not do this.
+- So `cputest` splits its 64 KB into 32 memories of 2 KB, each one byte wide.
+- `python tools/board.py ram` checks every address.
+
+Source: [tangnano20k/README.md](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks).
+
+## What the free memory allows
+
+Count 2 KB of data for each free block. This is a count only. A new design must
+still build and meet the 27 MHz timing.
+
+| Design | Free blocks | More block RAM that fits |
+|---|---|---|
+| `system`, `iotest` | 41 | 82 KB |
+| `cputest` | 14 | 28 KB (92 KB in total, so 128 KB does not fit) |
+| `sst` | 46 | 92 KB |
+
+- In `system`, RAM and ROM can each grow from 4 KB to 16 KB and stay in their
+  address windows. This needs 12 more blocks (17 used, 29 free). It also needs
+  changes in `ram.v`, `rom.v`, `memory_bus.v` and `build.py` (ROM size limit).
+- The SDRAM (8 MB) is much larger. It needs a controller. This project does not
+  have one.
+
+## How to get these numbers again
+
+Run these in Git Bash, in `tangnano20k`.
+
+1. Build all designs. Each output line shows the BSRAM count.
+
+       python build.py
+
+2. Read the block RAM and distributed RAM counts from the nextpnr reports.
+
+       grep -E "BSRAM:|RAM16SDP4:" build/*.nlog
+
+3. See which memory became block RAM (example: `system`). Needs OSS CAD Suite on
+   the PATH, and one build of `system` first (for `build/rom.txt`).
+
+       SRC=$(printf '../src/%s.v ' memory_bus peripherals ram rom sd_card spi uart w65c832 addressing_mode reg_mode)
+       yosys -p "read_verilog -defer -DTANG_NANO -DRGB_LED -I../src rtl/tang20k_top.v rtl/ws2812.v $SRC; synth_gowin -top tang20k_top -family gw2a" | grep "mapping memory"
+
+One `RAM16SDP4` is one distributed RAM unit (16 x 4 = 64 bits).
+
+## Sources
+
+- [Gowin DS226, GW2AR data sheet](https://cdn.gowinsemi.com.cn/DS226E.pdf)
+  (version 2.7.1E): block RAM, distributed RAM, SDRAM.
+- [Sipeed wiki, Tang Nano 20K](https://wiki.sipeed.com/hardware/en/tang/tang-nano-20k/nano-20k.html):
+  block RAM, distributed RAM, SDRAM, SPI flash, card slot.
+- [Sipeed schematics](https://dl.sipeed.com/shareURL/TANG/Nano_20K/2_Schematic):
+  SPI flash.
+- Used counts: nextpnr reports of the builds of 2026-12-24.

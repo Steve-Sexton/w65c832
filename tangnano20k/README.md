@@ -49,7 +49,7 @@ Designs are loaded into SRAM only. A power cycle brings back what was in flash.
 | Pins 27, 28 | IRQ and NMI, low = request. See below |
 | Pin 53 | Program select. Low at reset = start from the SD card (0xC000), not from ROM (0x4000) |
 
-The pins for the SPI ports, the speaker and the I/O ports are in `tang20k.cst`.
+All pins, used and free: [../docs/fpga-pins.md](../docs/fpga-pins.md).
 
 **The clock of SPI port 1 (`spi_clk_1`) is on pin 72.** It is not on pin 79, as
 in `../tangnano20k.cst`, because the color LED has pin 79.

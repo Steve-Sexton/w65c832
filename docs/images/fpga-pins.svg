@@ -1,0 +1,309 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="960" viewBox="0 0 1120 960" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">Tang Nano 20K header pins</title>
+<desc id="d">The board from the top, USB at the top and HDMI at the bottom. Each of the 40 header pins has its FPGA pin number, its signal in the system design, the board part on the same pin and a mark: USED, FREE, SHARED, POWER or GND. Only pin 71 is FREE.</desc>
+<rect x="1" y="1" width="1118" height="958" fill="#f8fafc" stroke="#334155" stroke-width="2"/>
+<text x="560.0" y="34" font-size="20" text-anchor="middle" font-weight="bold" fill="#0f172a">Tang Nano 20K header pins, system design (top view)</text>
+<text x="560.0" y="58" font-size="14" text-anchor="middle" font-weight="normal" fill="#0f172a">Each box: mark, signal and direction in the FPGA design, then the board part on the same pin</text>
+<text x="20" y="86" font-size="15" text-anchor="start" font-weight="bold" fill="#0f172a">Left header</text>
+<text x="1100" y="86" font-size="15" text-anchor="end" font-weight="bold" fill="#0f172a">Right header</text>
+<rect x="470" y="88" width="180" height="700" fill="#ffffff" stroke="#334155" stroke-width="1.5" rx="10"/>
+<rect x="525" y="76" width="70" height="40" fill="#cbd5e1" stroke="#334155" stroke-width="1.5" rx="6"/>
+<text x="560" y="101" font-size="14" text-anchor="middle" font-weight="bold" fill="#0f172a">USB-C</text>
+<circle cx="518" cy="144" r="15" fill="#e2e8f0" stroke="#334155" stroke-width="1.5"/>
+<text x="518" y="149" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">S1</text>
+<circle cx="602" cy="144" r="15" fill="#e2e8f0" stroke="#334155" stroke-width="1.5"/>
+<text x="602" y="149" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">S2</text>
+<rect x="515" y="250" width="90" height="90" fill="#334155" stroke="#0f172a" stroke-width="1.5"/>
+<text x="560" y="293" font-size="15" text-anchor="middle" font-weight="bold" fill="#ffffff">FPGA</text>
+<text x="560" y="313" font-size="13" text-anchor="middle" font-weight="normal" fill="#ffffff">GW2AR-18</text>
+<rect x="505" y="720" width="110" height="56" fill="#cbd5e1" stroke="#334155" stroke-width="1.5"/>
+<text x="560" y="753" font-size="15" text-anchor="middle" font-weight="bold" fill="#0f172a">HDMI</text>
+<rect x="20" y="100" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="119" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="119" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ioport[0] out</text>
+<rect x="434" y="100" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="119" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">73</text>
+<circle cx="480" cy="114" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="134" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="153" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="153" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ioport[1] out</text>
+<rect x="434" y="134" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="153" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">74</text>
+<circle cx="480" cy="148" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="168" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="187" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="187" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ioport[2] out</text>
+<text x="422" y="187" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">debugger chip</text>
+<rect x="434" y="168" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="187" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">75</text>
+<circle cx="480" cy="182" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="202" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="221" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="221" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ioport[3] out</text>
+<text x="422" y="221" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">SD card DAT1</text>
+<rect x="434" y="202" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="221" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">85</text>
+<circle cx="480" cy="216" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="236" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="255" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="255" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ioport[4] out</text>
+<text x="422" y="255" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD clock</text>
+<rect x="434" y="236" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="255" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">77</text>
+<circle cx="480" cy="250" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="270" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="289" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="289" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">led_n[0] out</text>
+<text x="422" y="289" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LED 0</text>
+<rect x="434" y="270" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="289" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">15</text>
+<circle cx="480" cy="284" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="304" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="323" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="323" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">led_n[1] out</text>
+<text x="422" y="323" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LED 1</text>
+<rect x="434" y="304" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="323" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">16</text>
+<circle cx="480" cy="318" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="338" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="357" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="357" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">irq_n in</text>
+<text x="422" y="357" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD blue</text>
+<rect x="434" y="338" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="357" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">27</text>
+<circle cx="480" cy="352" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="372" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="391" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="391" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">nmi_n in</text>
+<text x="422" y="391" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD blue</text>
+<rect x="434" y="372" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="391" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">28</text>
+<circle cx="480" cy="386" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="406" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="28" y="425" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="94" y="425" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="422" y="425" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD HSYNC, HDMI CEC</text>
+<rect x="434" y="406" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="450" y="425" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">25</text>
+<circle cx="480" cy="420" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="440" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="28" y="459" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="94" y="459" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="422" y="459" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD VSYNC, HDMI detect</text>
+<rect x="434" y="440" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="450" y="459" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">26</text>
+<circle cx="480" cy="454" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="474" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="28" y="493" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="94" y="493" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="422" y="493" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD blue</text>
+<rect x="434" y="474" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="450" y="493" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">29</text>
+<circle cx="480" cy="488" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="508" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="28" y="527" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="94" y="527" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="422" y="527" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD blue</text>
+<rect x="434" y="508" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="450" y="527" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">30</text>
+<circle cx="480" cy="522" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="542" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="28" y="561" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="94" y="561" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="422" y="561" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD blue</text>
+<rect x="434" y="542" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="450" y="561" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">31</text>
+<circle cx="480" cy="556" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="576" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="595" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="595" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">led_n[2] out</text>
+<text x="422" y="595" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LED 2, LCD touch</text>
+<rect x="434" y="576" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="595" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">17</text>
+<circle cx="480" cy="590" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="610" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="629" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="629" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">led_n[5] out</text>
+<text x="422" y="629" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LED 5, LCD touch</text>
+<rect x="434" y="610" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="629" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">20</text>
+<circle cx="480" cy="624" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="644" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="663" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="663" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">led_n[4] out</text>
+<text x="422" y="663" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LED 4, LCD touch</text>
+<rect x="434" y="644" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="663" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">19</text>
+<circle cx="480" cy="658" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="678" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="28" y="697" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="94" y="697" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">led_n[3] out</text>
+<text x="422" y="697" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LED 3, LCD touch</text>
+<rect x="434" y="678" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="450" y="697" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">18</text>
+<circle cx="480" cy="692" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="712" width="410" height="28" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5"/>
+<text x="28" y="731" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">POWER</text>
+<text x="94" y="731" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">3.3 V power</text>
+<rect x="434" y="712" width="32" height="28" fill="#ffffff" stroke="#b91c1c" stroke-width="1.5"/>
+<text x="450" y="731" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">3V3</text>
+<circle cx="480" cy="726" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="20" y="746" width="410" height="28" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+<text x="28" y="765" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">GND</text>
+<text x="94" y="765" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ground</text>
+<rect x="434" y="746" width="32" height="28" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="450" y="765" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">GND</text>
+<circle cx="480" cy="760" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="100" width="410" height="28" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5"/>
+<text x="698" y="119" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">POWER</text>
+<text x="764" y="119" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">5 V from USB (fused)</text>
+<rect x="654" y="100" width="32" height="28" fill="#ffffff" stroke="#b91c1c" stroke-width="1.5"/>
+<text x="670" y="119" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">5V</text>
+<circle cx="640" cy="114" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="134" width="410" height="28" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+<text x="698" y="153" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">GND</text>
+<text x="764" y="153" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ground</text>
+<rect x="654" y="134" width="32" height="28" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="670" y="153" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">GND</text>
+<circle cx="640" cy="148" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="168" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="698" y="187" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="764" y="187" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="1092" y="187" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">debugger chip</text>
+<rect x="654" y="168" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="670" y="187" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">76</text>
+<circle cx="640" cy="182" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="202" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="221" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="221" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">spi_clk_0 out</text>
+<text x="1092" y="221" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">SD card DAT2</text>
+<rect x="654" y="202" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="221" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">80</text>
+<circle cx="640" cy="216" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="236" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="255" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="255" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">spi_mosi_0 out</text>
+<text x="1092" y="255" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD red</text>
+<rect x="654" y="236" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="255" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">42</text>
+<circle cx="640" cy="250" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="270" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="289" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="289" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">spi_miso_0 in</text>
+<text x="1092" y="289" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD red</text>
+<rect x="654" y="270" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="289" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">41</text>
+<circle cx="640" cy="284" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="304" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="323" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="323" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">speaker_p out</text>
+<text x="1092" y="323" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">audio amp</text>
+<rect x="654" y="304" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="323" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">56</text>
+<circle cx="640" cy="318" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="338" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="357" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="357" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">speaker_m out</text>
+<text x="1092" y="357" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">audio amp</text>
+<rect x="654" y="338" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="357" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">54</text>
+<circle cx="640" cy="352" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="372" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="698" y="391" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="764" y="391" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="1092" y="391" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">audio amp enable</text>
+<rect x="654" y="372" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="670" y="391" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">51</text>
+<circle cx="640" cy="386" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="406" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="698" y="425" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="764" y="425" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="1092" y="425" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD data enable</text>
+<rect x="654" y="406" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="670" y="425" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">48</text>
+<circle cx="640" cy="420" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="440" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="459" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="459" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">spi_cs_1 out</text>
+<text x="1092" y="459" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">audio amp</text>
+<rect x="654" y="440" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="459" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">55</text>
+<circle cx="640" cy="454" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="474" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="493" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="493" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">spi_mosi_1 out</text>
+<text x="1092" y="493" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">LCD backlight</text>
+<rect x="654" y="474" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="493" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">49</text>
+<circle cx="640" cy="488" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="508" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="527" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="527" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">spi_miso_1 in</text>
+<text x="1092" y="527" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">debugger chip</text>
+<rect x="654" y="508" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="527" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">86</text>
+<circle cx="640" cy="522" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="542" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="561" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="561" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">rgb_led out</text>
+<text x="1092" y="561" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">color LED</text>
+<rect x="654" y="542" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="561" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">79</text>
+<circle cx="640" cy="556" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="576" width="410" height="28" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+<text x="698" y="595" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">GND</text>
+<text x="764" y="595" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ground</text>
+<rect x="654" y="576" width="32" height="28" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="670" y="595" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">GND</text>
+<circle cx="640" cy="590" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="610" width="410" height="28" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5"/>
+<text x="698" y="629" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">POWER</text>
+<text x="764" y="629" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">3.3 V power</text>
+<rect x="654" y="610" width="32" height="28" fill="#ffffff" stroke="#b91c1c" stroke-width="1.5"/>
+<text x="670" y="629" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">3V3</text>
+<circle cx="640" cy="624" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="644" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="663" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="663" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">spi_clk_1 out</text>
+<rect x="654" y="644" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="663" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">72</text>
+<circle cx="640" cy="658" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="678" width="410" height="28" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="698" y="697" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">FREE</text>
+<text x="764" y="697" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">nothing connected</text>
+<text x="1092" y="697" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">no board part</text>
+<rect x="654" y="678" width="32" height="28" fill="#ffffff" stroke="#15803d" stroke-width="1.5"/>
+<text x="670" y="697" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">71</text>
+<circle cx="640" cy="692" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="712" width="410" height="28" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="698" y="731" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">USED</text>
+<text x="764" y="731" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">program_select in</text>
+<text x="1092" y="731" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">HDMI DDC</text>
+<rect x="654" y="712" width="32" height="28" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="670" y="731" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">53</text>
+<circle cx="640" cy="726" r="5" fill="#fde68a" stroke="#334155"/>
+<rect x="690" y="746" width="410" height="28" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="698" y="765" font-size="13" text-anchor="start" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="764" y="765" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">not used</text>
+<text x="1092" y="765" font-size="13" text-anchor="end" font-weight="normal" fill="#0f172a">HDMI DDC</text>
+<rect x="654" y="746" width="32" height="28" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+<text x="670" y="765" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">52</text>
+<circle cx="640" cy="760" r="5" fill="#fde68a" stroke="#334155"/>
+<text x="20" y="814" font-size="15" text-anchor="start" font-weight="bold" fill="#0f172a">Legend</text>
+<rect x="20" y="828" width="64" height="24" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="52" y="845" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">USED</text>
+<text x="92" y="845" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">the system design uses the pin</text>
+<rect x="390" y="828" width="64" height="24" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="422" y="845" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">FREE</text>
+<text x="462" y="845" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">free, no board part on the pin</text>
+<rect x="760" y="828" width="64" height="24" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+<text x="792" y="845" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">SHARED</text>
+<text x="832" y="845" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">free in the design, board part on the pin</text>
+<rect x="20" y="862" width="64" height="24" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5"/>
+<text x="52" y="879" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">POWER</text>
+<text x="92" y="879" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">power pin</text>
+<rect x="390" y="862" width="64" height="24" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+<text x="422" y="879" font-size="13" text-anchor="middle" font-weight="bold" fill="#0f172a">GND</text>
+<text x="462" y="879" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">ground pin</text>
+<text x="20" y="914" font-size="14" text-anchor="start" font-weight="normal" fill="#0f172a">All I/O pins are 3.3 V. Do not connect a 5 V signal to them. Some board parts pull or drive their pin: see the notes in fpga-pins.md.</text>
+</svg>

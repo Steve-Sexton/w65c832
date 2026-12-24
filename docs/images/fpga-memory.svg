@@ -1,0 +1,278 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1008" viewBox="0 0 1100 1008" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img">
+<title>Tang Nano 20K memory: used and free</title>
+<desc>Block RAM blocks used of 46: system 5, iotest 5, cputest 32, sst 0. Distributed RAM units used of 648: sst 84, other designs 0. CPU addresses in system and iotest: RAM at 0x000000, ROM at 0x004000, registers at 0x008000, SD card from 0x00C000. SDRAM and SPI flash are not used.</desc>
+<rect x="1" y="1" width="1098" height="1006" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+<text x="30" y="38" font-size="22" fill="#0f172a" font-weight="bold">Tang Nano 20K: memory used and free</text>
+<rect x="30" y="54" width="18" height="14" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>
+<text x="56" y="66" font-size="13" fill="#0f172a">Used memory</text>
+<rect x="168" y="54" width="18" height="14" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<text x="194" y="66" font-size="13" fill="#0f172a">Free memory</text>
+<rect x="306" y="54" width="18" height="14" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="332" y="66" font-size="13" fill="#0f172a">CPU addresses</text>
+<rect x="460" y="54" width="18" height="14" fill="#f8fafc" stroke="#475569" stroke-width="1.5"/>
+<text x="486" y="66" font-size="13" fill="#0f172a">Not used by this project</text>
+<text x="30" y="104" font-size="16" fill="#0f172a" font-weight="bold">1. Block RAM (BSRAM) in the FPGA: 46 blocks of 18 Kbit = 828 Kbit. One square = one block.</text>
+<text x="30" y="132" font-size="15" fill="#0f172a" font-weight="bold">system</text>
+<rect x="125" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="140" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="155" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="170" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="185" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="200" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="215" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="230" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="245" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="260" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="275" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="290" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="305" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="320" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="335" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="350" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="365" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="380" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="395" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="410" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="425" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="440" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="455" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="470" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="485" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="500" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="515" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="530" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="545" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="560" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="575" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="590" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="605" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="620" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="635" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="650" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="665" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="680" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="695" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="710" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="725" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="740" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="755" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="770" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="785" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="800" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<text x="830" y="127" font-size="14" fill="#0f172a" font-weight="bold">5 used (10.9%)</text>
+<text x="830" y="146" font-size="14" fill="#0f172a">41 free (89.1%)</text>
+<text x="125" y="155" font-size="13" fill="#0f172a">RAM 4 KB (2 blocks), ROM 4 KB (2), SD page 512 bytes (1). Data: 68 Kbit.</text>
+<text x="30" y="188" font-size="15" fill="#0f172a" font-weight="bold">iotest</text>
+<rect x="125" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="140" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="155" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="170" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="185" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="200" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="215" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="230" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="245" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="260" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="275" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="290" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="305" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="320" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="335" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="350" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="365" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="380" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="395" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="410" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="425" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="440" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="455" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="470" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="485" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="500" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="515" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="530" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="545" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="560" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="575" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="590" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="605" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="620" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="635" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="650" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="665" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="680" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="695" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="710" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="725" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="740" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="755" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="770" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="785" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="800" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<text x="830" y="183" font-size="14" fill="#0f172a" font-weight="bold">5 used (10.9%)</text>
+<text x="830" y="202" font-size="14" fill="#0f172a">41 free (89.1%)</text>
+<text x="125" y="211" font-size="13" fill="#0f172a">Same as system: RAM 4 KB (2), ROM 4 KB (2), SD page (1). Data: 68 Kbit.</text>
+<text x="30" y="244" font-size="15" fill="#0f172a" font-weight="bold">cputest</text>
+<rect x="125" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="140" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="155" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="170" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="185" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="200" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="215" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="230" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="245" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="260" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="275" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="290" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="305" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="320" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="335" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="350" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="365" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="380" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="395" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="410" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="425" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="440" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="455" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="470" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="485" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="500" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="515" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="530" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="545" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="560" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="575" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="590" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
+<rect x="605" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="620" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="635" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="650" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="665" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="680" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="695" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="710" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="725" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="740" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="755" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="770" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="785" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="800" y="230" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<text x="830" y="239" font-size="14" fill="#0f172a" font-weight="bold">32 used (69.6%)</text>
+<text x="830" y="258" font-size="14" fill="#0f172a">14 free (30.4%)</text>
+<text x="125" y="267" font-size="13" fill="#0f172a">RAM 64 KB (32 blocks of 2 KB). Data: 512 Kbit.</text>
+<text x="30" y="300" font-size="15" fill="#0f172a" font-weight="bold">sst</text>
+<rect x="125" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="140" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="155" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="170" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="185" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="200" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="215" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="230" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="245" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="260" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="275" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="290" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="305" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="320" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="335" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="350" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="365" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="380" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="395" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="410" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="425" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="440" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="455" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="470" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="485" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="500" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="515" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="530" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="545" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="560" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="575" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="590" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="605" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="620" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="635" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="650" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="665" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="680" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="695" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="710" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="725" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="740" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="755" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="770" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="785" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="800" y="286" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<text x="830" y="295" font-size="14" fill="#0f172a" font-weight="bold">0 used (0.0%)</text>
+<text x="830" y="314" font-size="14" fill="#0f172a">46 free (100.0%)</text>
+<text x="125" y="323" font-size="13" fill="#0f172a">No block RAM.</text>
+<text x="30" y="372" font-size="16" fill="#0f172a" font-weight="bold">2. Distributed RAM (SSRAM, made from LUTs): 648 units of 16 x 4 bits = 41,472 bits</text>
+<text x="30" y="400" font-size="15" fill="#0f172a" font-weight="bold">sst</text>
+<rect x="125" y="386" width="690" height="20" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+<rect x="125" y="386" width="89.4" height="20" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>
+<text x="830" y="394" font-size="14" fill="#0f172a" font-weight="bold">84 used (13.0%)</text>
+<text x="830" y="413" font-size="14" fill="#0f172a">564 free (87.0%)</text>
+<text x="125" y="424" font-size="13" fill="#0f172a">5,376 bits used: receive buffer 512 bytes, setup 128 bytes, log 32 bytes.</text>
+<text x="125" y="444" font-size="13" fill="#0f172a">system, iotest, cputest: 0 used, 648 free (100%).</text>
+<text x="30" y="486" font-size="16" fill="#0f172a" font-weight="bold">3. CPU address space: 24 bits, 16 MB (not to scale)</text>
+<text x="30" y="510" font-size="14" fill="#0f172a" font-weight="bold">system and iotest</text>
+<text x="340" y="510" font-size="14" fill="#0f172a" font-weight="bold">What answers</text>
+<rect x="30" y="520" width="260" height="46" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="42" y="539" font-size="14" fill="#0f172a" font-weight="bold">0x000000 to 0x003FFF</text>
+<text x="42" y="557" font-size="13" fill="#0f172a">16 KB window</text>
+<path d="M290 543 H328" stroke="#0f172a" stroke-width="2" fill="none"/><path d="M338 543 L326 537 L326 549 Z" fill="#0f172a"/>
+<rect x="340" y="520" width="730" height="46" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>
+<text x="354" y="539" font-size="14" fill="#ffffff" font-weight="bold">Block RAM: RAM, 4 KB</text>
+<text x="354" y="557" font-size="13" fill="#ffffff">The 4 KB repeat 4 times. 2 blocks.</text>
+<rect x="30" y="574" width="260" height="46" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="42" y="593" font-size="14" fill="#0f172a" font-weight="bold">0x004000 to 0x007FFF</text>
+<text x="42" y="611" font-size="13" fill="#0f172a">16 KB window</text>
+<path d="M290 597 H328" stroke="#0f172a" stroke-width="2" fill="none"/><path d="M338 597 L326 591 L326 603 Z" fill="#0f172a"/>
+<rect x="340" y="574" width="730" height="46" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>
+<text x="354" y="593" font-size="14" fill="#ffffff" font-weight="bold">Block RAM: ROM, 4 KB</text>
+<text x="354" y="611" font-size="13" fill="#ffffff">The 4 KB repeat 4 times. 2 blocks.</text>
+<rect x="30" y="628" width="260" height="46" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="42" y="647" font-size="14" fill="#0f172a" font-weight="bold">0x008000 to 0x00BFFF</text>
+<text x="42" y="665" font-size="13" fill="#0f172a">16 KB window</text>
+<path d="M290 651 H328" stroke="#0f172a" stroke-width="2" fill="none"/><path d="M338 651 L326 645 L326 657 Z" fill="#0f172a"/>
+<rect x="340" y="628" width="730" height="46" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="354" y="647" font-size="14" fill="#0f172a" font-weight="bold">Peripheral registers</text>
+<text x="354" y="665" font-size="13" fill="#0f172a">Not a memory. Registers in the FPGA logic.</text>
+<rect x="30" y="682" width="260" height="46" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="42" y="701" font-size="14" fill="#0f172a" font-weight="bold">0x00C000 to 0xFFFFFF</text>
+<text x="42" y="719" font-size="13" fill="#0f172a">16,336 KB</text>
+<path d="M290 705 H328" stroke="#0f172a" stroke-width="2" fill="none"/><path d="M338 705 L326 699 L326 711 Z" fill="#0f172a"/>
+<rect x="340" y="682" width="730" height="46" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>
+<text x="354" y="701" font-size="14" fill="#ffffff" font-weight="bold">microSD card, read only</text>
+<text x="354" y="719" font-size="13" fill="#ffffff">Through a 512 byte page buffer (1 block). iotest: a card model in the FPGA.</text>
+<text x="30" y="754" font-size="14" fill="#0f172a" font-weight="bold">Other designs</text>
+<rect x="30" y="764" width="260" height="46" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="42" y="783" font-size="14" fill="#0f172a" font-weight="bold">cputest</text>
+<text x="42" y="801" font-size="13" fill="#0f172a">0x000000 to 0xFFFFFF</text>
+<path d="M290 787 H328" stroke="#0f172a" stroke-width="2" fill="none"/><path d="M338 787 L326 781 L326 793 Z" fill="#0f172a"/>
+<rect x="340" y="764" width="730" height="46" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>
+<text x="354" y="783" font-size="14" fill="#ffffff" font-weight="bold">Block RAM: 64 KB, 32 blocks</text>
+<text x="354" y="801" font-size="13" fill="#ffffff">Every bank reaches the same 64 KB: address bits 23 to 16 are not used for data.</text>
+<rect x="30" y="818" width="260" height="46" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="42" y="837" font-size="14" fill="#0f172a" font-weight="bold">sst</text>
+<text x="42" y="855" font-size="13" fill="#0f172a">0x000000 to 0xFFFFFF</text>
+<path d="M290 841 H328" stroke="#0f172a" stroke-width="2" fill="none"/><path d="M338 841 L326 835 L326 847 Z" fill="#0f172a"/>
+<rect x="340" y="818" width="730" height="46" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="354" y="837" font-size="14" fill="#0f172a" font-weight="bold">No memory map. 40 test bytes, each with its own 24 bit address</text>
+<text x="354" y="855" font-size="13" fill="#0f172a">The 40 bytes and addresses are in flip-flops. Other reads do not come from a memory map.</text>
+<text x="30" y="902" font-size="16" fill="#0f172a" font-weight="bold">4. Memory that no design uses: no CPU address reaches it</text>
+<rect x="30" y="916" width="513" height="68" fill="#f8fafc" stroke="#475569" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="44" y="937" font-size="14" fill="#0f172a" font-weight="bold">SDRAM: 64 Mbit (8 MB)</text>
+<text x="44" y="957" font-size="13" fill="#0f172a">Inside the GW2AR chip package.</text>
+<text x="44" y="975" font-size="13" fill="#0f172a">Needs a controller. This project has none.</text>
+<rect x="557" y="916" width="513" height="68" fill="#f8fafc" stroke="#475569" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="571" y="937" font-size="14" fill="#0f172a" font-weight="bold">SPI flash: 64 Mbit (8 MB)</text>
+<text x="571" y="957" font-size="13" fill="#0f172a">On the board. Can hold the FPGA bitstream.</text>
+<text x="571" y="975" font-size="13" fill="#0f172a">This project loads into SRAM only.</text>
+</svg>

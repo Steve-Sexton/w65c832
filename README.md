@@ -23,6 +23,8 @@ More documents:
 * [Architecture](docs/architecture.md): CPU, data bus, memory map, modules
 * [Testing](docs/testing.md)
 * [Tang Nano 20K](tangnano20k/README.md)
+* Tang Nano 20K, what is used and what is free: [FPGA fabric](docs/fpga-fabric.md),
+  [memory](docs/fpga-memory.md), [pins](docs/fpga-pins.md)
 
 Folders
 -------
