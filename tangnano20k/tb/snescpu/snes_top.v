@@ -1,12 +1,10 @@
-// sst_top.v (tb/singlestep: the core, a DPI memory and a load port) plus one
-// port. On posedge set_v the V flag of the core is set, for the XFE rule (see
-// snes_main.cpp). The CPU source is not changed.
+// sst_top.v (tb/singlestep: the core, a DPI memory and a load port) with its own
+// name. The harness changes no register or flag after the load.
 
 module snes_top
 (
   input raw_clk,
   input load,
-  input set_v,
   input [15:0] i_pc, input [15:0] i_s, input [7:0] i_p, input i_e,
   input [15:0] i_a, input [15:0] i_x, input [15:0] i_y,
   input [7:0] i_dbr, input [15:0] i_d, input [7:0] i_pbr,
@@ -17,8 +15,5 @@ module snes_top
 );
 
 sst_top t (.*);
-
-always @(posedge set_v)
-  t.dut.flags[t.dut.FLAG_V] <= 1'b1;
 
 endmodule

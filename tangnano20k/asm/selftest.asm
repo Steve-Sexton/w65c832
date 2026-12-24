@@ -56,7 +56,7 @@ start:
   xce                    ; E8 <- 0: 65C816 mode
   sec
   clv
-  xce                    ; XFE: E8 <- C (1), E16 <- V (0): 65C832 native
+  .db 0x42, 0xfb         ; xfe: E8 <- C (1), E16 <- V (0): 65C832, E8 = 1
   rep #0x30              ; M=0, X=0: A, X and Y are 32 bits
 
   lda.l #0

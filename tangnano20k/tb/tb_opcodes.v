@@ -49,6 +49,7 @@ w65c832 dut (
 );
 
 integer errors = 0, tests = 0;
+integer xv;
 integer cycle = 0;
 always @(posedge clk) cycle <= cycle + 1;
 
@@ -82,13 +83,14 @@ endtask
 
 // Mode preambles (from reset = 6502 emulation, M = X = 1).
 //   65816 native: CLC; XCE                      E16 = 1, E8 = 0
-//   65832 native: CLC; XCE; SEC; CLV; XCE       E16 = 0, E8 = 1 (32-bit A
-//                 possible with M = 0, 32-bit X/Y with X = 0)
+//   65832 native: CLC; XCE; CLV; XFE (42 FB)    E16 = 0, E8 = 1 (32-bit A
+//                 possible with M = 0, 32-bit X/Y with X = 0). XCE leaves the
+//                 old E8 = 1 in C.
 task emit_native16;
   begin emit(8'h18); emit(8'hfb); end
 endtask
 task emit_native32;
-  begin emit(8'h18); emit(8'hfb); emit(8'h38); emit(8'hb8); emit(8'hfb); end
+  begin emit(8'h18); emit(8'hfb); emit(8'hb8); emit2(8'h42, 8'hfb); end
 endtask
 
 task clear_ram;
@@ -1127,24 +1129,24 @@ initial begin
   emit5(8'ha2, 8'h45, 8'h03, 8'h00, 8'h00); emit(8'h9a);  // ldx #$00000345, txs
   emit5(8'ha2, 8'h78, 8'h56, 8'h34, 8'h12);        // ldx #$12345678
   emit5(8'ha0, 8'h21, 8'h43, 8'h65, 8'h87);        // ldy #$87654321
-  emit2(8'he2, 8'h40); emit(8'h38); emit(8'hfb);   // sep #$40, sec, xce
+  emit2(8'he2, 8'h40); emit(8'h38); emit2(8'h42, 8'hfb);  // sep #$40, sec, xfe
   emit_end; run;
   check(at_end(0) && dut.flags[9:8] == 2'b11 && dut.flags[5:4] == 2'b11 && dut.sp == 16'h0145 &&
         dut.reg_x == 32'h00000078 && dut.reg_y == 32'h00000021,
-        "F29 XCE 65832 native -> emulation", "expected E=11 M=X=1 S=$0145 X=$78 Y=$21");
+        "F29 XFE 65832 native -> emulation", "expected E=11 M=X=1 S=$0145 X=$78 Y=$21");
 
-  // F29 (negative): XCE between native modes changes nothing else:
-  // 65816 native -> SEC; CLV; XCE -> 65832 native keeps X, S, M/X.
+  // F29 (negative): XFE between native modes changes nothing else:
+  // 65816 native -> SEC; CLV; XFE -> 65832 native keeps X, S, M/X.
   clear_ram; pp = 16'h0400;
   emit_native16;
   emit2(8'hc2, 8'h30);                             // rep #$30
   emit3(8'ha2, 8'h45, 8'h03); emit(8'h9a);         // ldx #$0345, txs
   emit3(8'ha2, 8'h34, 8'h12);                      // ldx #$1234
-  emit(8'h38); emit(8'hb8); emit(8'hfb);           // sec, clv, xce
+  emit(8'h38); emit(8'hb8); emit2(8'h42, 8'hfb);   // sec, clv, xfe
   emit_end; run;
   check(at_end(0) && dut.flags[9:8] == 2'b01 && dut.flags[5:4] == 2'b00 && dut.sp == 16'h0345 &&
         dut.reg_x == 32'h00001234,
-        "F29 XCE native -> native keeps state", "expected E=01 M=X=0 S=$0345 X=$1234");
+        "F29 XFE native -> native keeps state", "expected E=01 M=X=0 S=$0345 X=$1234");
 
   // F29: emulation -> 65816 native (CLC; XCE) keeps M = X = 1, S = $01FF.
   clear_ram; pp = 16'h0400;
@@ -1161,6 +1163,53 @@ initial begin
   check(at_end(0) && dut.flags[9:8] == 2'b11 && dut.flags[5:4] == 2'b11 && dut.sp == 16'h01ff &&
         dut.flags[0] == 1,
         "F29 XCE emulation -> emulation", "expected E=11 M=X=1 S=$01FF C=1");
+
+  // XCE exchanges only C and E8 (datasheet Table 6-4): V and E16 do not change.
+  // 65816 programs go native and back with any V. 32-bit code cannot start here.
+  for (xv = 0; xv < 4; xv = xv + 1) begin
+    // clc, xce, sec / clc, xce with V = xv[0]. xv[1] = 0: back to 6502 emulation,
+    // xv[1] = 1: stays in 65816 mode.
+    clear_ram; pp = 16'h0400;
+    if (xv[0]) emit2(8'he2, 8'h40); else emit(8'hb8);   // sep #$40 / clv
+    emit(8'h18); emit(8'hfb);                           // clc, xce
+    emit(xv[1] ? 8'h18 : 8'h38); emit(8'hfb);           // clc / sec, xce
+    emit(8'h08);                                        // php
+    emit2(8'ha9, 8'h99); emit2(8'ha2, 8'h88);           // lda #$99, ldx #$88 (8 bit)
+    emit_end; run;
+    $sformat(t46_name, "XCE pair clc,xce,%0s,xce with V = %0d", xv[1] ? "clc" : "sec", xv[0]);
+    check(at_end(0) && dut.flags[9:8] == { 1'b1, !xv[1] } && dut.flags[5:4] == 2'b11 && dut.flags[6] == xv[0] &&
+          peek(16'h01ff) == (8'h34 | { 1'b0, xv[0], 6'd0 }) &&
+          dut.reg_a[7:0] == 8'h99 && dut.reg_x == 32'h00000088, t46_name,
+          "expected E16 = 1, E8 = the second C, V kept, C = 0, 8-bit A and X");
+  end
+
+  // 42 FB from emulation enters a 65832 mode at once: C = 1, V = 0 -> 32-bit A.
+  // C and V get the old E8 and E16. The same 42 FB then goes back.
+  clear_ram; pp = 16'h0400;
+  emit(8'h38); emit(8'hb8); emit2(8'h42, 8'hfb);   // sec, clv, xfe  E16 = 0, E8 = 1
+  emit(8'h08);                                     // php            C = V = 1
+  emit2(8'hc2, 8'h20);                             // rep #$20
+  emit5(8'ha9, 8'h78, 8'h56, 8'h34, 8'h12);        // lda #$12345678
+  emit2(8'h42, 8'hfb);                             // xfe            back to emulation
+  emit(8'h08);                                     // php            C = 1, V = 0
+  emit_end; run;
+  check(at_end(0) && dut.flags[9:8] == 2'b11 && dut.reg_a == 32'h12345678 && dut.sp == 16'h01fd &&
+        peek(16'h01ff) == 8'h75 && peek(16'h01fe) == 8'h35,
+        "XFE emulation -> 65832 -> emulation", "expected A = $12345678, pushed P = 75, 35");
+
+  // The same with bus stalls. A stall before the second byte must not lose it.
+  stall_en = 1; run; stall_en = 0;
+  check(at_end(0) && dut.flags[9:8] == 2'b11 && dut.reg_a == 32'h12345678 && dut.sp == 16'h01fd &&
+        peek(16'h01ff) == 8'h75 && peek(16'h01fe) == 8'h35 && stall_all > 0,
+        "XFE with bus stalls", "expected A = $12345678, pushed P = 75, 35");
+
+  // CPU test: clc, clv, 42 FB in 65816 mode. V = 1 means W65C832.
+  clear_ram; pp = 16'h0400;
+  emit_native16;
+  emit(8'h18); emit(8'hb8); emit2(8'h42, 8'hfb);   // clc, clv, xfe
+  emit_end; run;
+  check(at_end(0) && dut.flags[6] == 1 && dut.flags[0] == 0 && dut.flags[9:8] == 2'b00,
+        "XFE as a CPU test in 65816 mode", "expected V = 1, C = 0, E16/E8 = 00");
 
   // ======== F31-F35: independent review of ba7f35e (65816 rules) ========
 
@@ -1502,7 +1551,7 @@ initial begin
   emit_native32;
   emit2(8'hc2, 8'h30);                             // rep #$30    32-bit A, X, Y
   emit5(8'ha9, 8'h02, 8'h00, 8'h05, 8'h00);        // lda #$00050002
-  emit(8'h18); emit(8'hb8); emit(8'hfb);           // clc, clv, xce  E8 = 0, E16 = 0: 16-bit A, 32-bit X/Y
+  emit(8'h18); emit(8'hb8); emit2(8'h42, 8'hfb);   // clc, clv, xfe  E8 = 0, E16 = 0: 16-bit A, 32-bit X/Y
   emit5(8'ha2, 8'hff, 8'hff, 8'h01, 8'h00);        // ldx #$0001ffff
   emit5(8'ha0, 8'h00, 8'h30, 8'h03, 8'h00);        // ldy #$00033000
   emit(8'h54);                                     // mvn (1 byte), count C = 2 (3 bytes)
@@ -1831,24 +1880,24 @@ initial begin
         dut.flags[9:8] == 2'b01,
         "COP 65832 native: vector $FFD4, 4-byte frame, RTI", "expected stack 00 04 07 74, E16/E8 = 01");
 
-  // T42 (N1): 65832 native with E8 = 0 (clc xce clc clv xce): BRK -> $FFD6 and
+  // T42 (N1): 65832 native with E8 = 0 (clc xce clc clv xfe): BRK -> $FFD6 and
   // COP -> $FFD4 as well (the vector depends on E16 only); RTI keeps E16/E8 = 00.
   clear_ram; pp = 16'h0400;
   poke(16'hffd6, 8'h00); poke(16'hffd7, 8'h06); poke(16'hffd4, 8'h00); poke(16'hffd5, 8'h06);
   poke(16'hffe6, 8'h00); poke(16'hffe7, 8'h07); poke(16'hfffe, 8'h00); poke(16'hffff, 8'h07);
   poke(16'hffe4, 8'h00); poke(16'hffe5, 8'h07); poke(16'hfff4, 8'h00); poke(16'hfff5, 8'h07);
   poke(16'h0700, 8'h4c); poke(16'h0701, 8'h00); poke(16'h0702, 8'h07);
-  emit(8'h18); emit(8'hfb); emit(8'h18); emit(8'hb8); emit(8'hfb);  // 0400 clc xce clc clv xce: E16 = 0, E8 = 0
-  emit2(8'h00, 8'hea);                             // 0405 brk
-  emit2(8'h02, 8'hea);                             // 0407 cop
-  emit(8'hc8);                                     // 0409 iny
-  emit_end;                                        // 040A
+  emit(8'h18); emit(8'hfb); emit(8'h18); emit(8'hb8); emit2(8'h42, 8'hfb);  // 0400 clc xce clc clv xfe: E16 = 0, E8 = 0
+  emit2(8'h00, 8'hea);                             // 0406 brk
+  emit2(8'h02, 8'hea);                             // 0408 cop
+  emit(8'hc8);                                     // 040A iny
+  emit_end;                                        // 040B
   pp = 16'h0600; emit(8'he8); emit(8'h40);         // inx, rti
   run;
   check(at_end(0) && dut.reg_x[7:0] == 8'h02 && dut.reg_y[7:0] == 8'h01 && dut.sp == 16'h01ff &&
-        peek(16'h01ff) == 8'h00 && peek(16'h01fe) == 8'h04 && peek(16'h01fd) == 8'h09 && peek(16'h01fc) == 8'h74 &&
+        peek(16'h01ff) == 8'h00 && peek(16'h01fe) == 8'h04 && peek(16'h01fd) == 8'h0a && peek(16'h01fc) == 8'h74 &&
         dut.flags[9:8] == 2'b00,
-        "BRK and COP 65832 native E8=0: vectors $FFD6/$FFD4, RTI", "expected X = 2, last stack 00 04 09 74, E16/E8 = 00");
+        "BRK and COP 65832 native E8=0: vectors $FFD6/$FFD4, RTI", "expected X = 2, last stack 00 04 0A 74, E16/E8 = 00");
 
   // ======== decimal mode: 32-bit SBC and bus stalls ========
 

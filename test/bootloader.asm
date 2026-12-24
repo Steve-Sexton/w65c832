@@ -46,7 +46,7 @@ start:
   ; set flags so registers can be 8 or 32 bits with sep #0x30 or rep #0x30
   sec
   clv
-  xce
+  .db 0x42, 0xfb         ; xfe
 
   ; 8-bit mode
   SET_M8_X8

@@ -358,12 +358,15 @@ always @* begin
     MN_CLV: o_p[6] = 0;
     MN_REP: o_p = (p & ~o[7:0]) | (emu ? 8'h30 : 8'h00);
     MN_SEP: o_p = p | o[7:0];
-    MN_XCE: begin                                               // R23, R24
+    // R23, R24. FB = XCE: C <-> E8, in all modes (data sheet Table 6-4).
+    // 42 FB = XFE: C <-> E8 and V <-> E16, in all modes. 42 with another byte:
+    // 2-byte NOP. The second byte is read in each case.
+    MN_XCE, MN_WDM:
+      if (mn == MN_XCE || o[7:0] == 8'hfb) begin
         o_e8 = p[0]; o_p[0] = e8;
-        if (!emu) begin o_e16 = p[6]; o_p[6] = e16; end
+        if (mn == MN_WDM) begin o_e16 = p[6]; o_p[6] = e16; end
         if (o_e8 && o_e16) begin o_p[5:4] = 2'b11; o_s[15:8] = 8'h01; end
       end
-    MN_WDM: nr = 1;                                             // 2 bytes, the second is not read
     default: ;                                                  // NOP WAI STP
   endcase
 
@@ -426,7 +429,6 @@ always @* begin
     nw = w;
   end
   if (nrb == 0 && kind == 0) nrb = nr;
-  if (mn == MN_WDM && kind == 0) ra[47:24] = 0;
 
   // An IRQ is masked while I = 1. A change of I by CLI, SEI, PLP, REP or SEP
   // counts one instruction later; any other change counts at once (RTI, BRK,

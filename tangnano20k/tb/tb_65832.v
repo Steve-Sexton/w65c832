@@ -26,7 +26,7 @@
 // (The 65832 has no 16-bit index in native mode: Table 1-1.) Every one of the
 // 256 opcodes runs NIT random tests in every configuration, a quarter of them
 // biased to the edge cases of their addressing mode (16-bit wrap in bank 0,
-// carry into the next bank, stack wrap), plus the directed tests D01-D73.
+// carry into the next bank, stack wrap), plus the directed tests D01-D77.
 //
 // Checks that hit F40 (MVN/MVP with an 8-bit index crossing a page) or F42
 // (65832 one-byte MVN/MVP stepping only X/Y[15:0] and testing A[15:0]) are
@@ -1125,15 +1125,18 @@ task model_exec;
       MN_CLV: mp[6] = 0;
       MN_REP: mp = (mp & ~o0) | (emu(0) ? 8'h30 : 8'h00);
       MN_SEP: mp = mp | o0;
-      MN_XCE: begin                                          // R23 (project rule, proposed)
-          c_old = mp[0]; v_old = mp[6]; e8_old = me8; e16_old = me16;
-          if (emu(0)) begin me8 = c_old; mp[0] = e8_old; end
-          else begin me8 = c_old; mp[0] = e8_old; me16 = v_old; mp[6] = e16_old; end
-          if (me8 && me16) begin                             // R24: into emulation
-            mp[5] = 1; mp[4] = 1; ms[15:8] = 8'h01; mx[31:8] = 0; my[31:8] = 0;
+      MN_XCE, MN_WDM:                                        // R23
+          // FB = XCE: C <-> E8 (datasheet Table 6-4). 42 FB = XFE: also V <-> E16.
+          // Both work in all modes. 42 with another byte = 2-byte NOP.
+          if (mn == MN_XCE || o0 == 8'hFB) begin
+            c_old = mp[0]; v_old = mp[6]; e8_old = me8; e16_old = me16;
+            me8 = c_old; mp[0] = e8_old;
+            if (mn == MN_WDM) begin me16 = v_old; mp[6] = e16_old; end
+            if (me8 && me16) begin                           // R24: into emulation
+              mp[5] = 1; mp[4] = 1; ms[15:8] = 8'h01; mx[31:8] = 0; my[31:8] = 0;
+            end
           end
-        end
-      MN_NOP, MN_WDM: ;
+      MN_NOP: ;
       MN_WAI: mo = O_TIMEOUT;   // no interrupt source: waits for ever
       MN_STP: mo = O_HALT;
       // ---- block move (R20) ----
@@ -1446,6 +1449,7 @@ task gen_random(input [7:0] op, input integer c);
     ipc = r[31:16]; if (ipc > 16'hFFEF) ipc = ipc & 16'h7FFF;
     r = urand(0); o0 = r[7:0]; o1 = r[15:8]; o2 = r[23:16]; o3 = r[31:24];
     mwx = wx_of(ie16, ie8, ip[4]);
+    if (mn == MN_WDM && o1[1:0] == 0) o0 = 8'hFB;      // XFE, one test in four
     known_tag = 0; edge_t = E_NONE;
     // block moves: small counts (count = A + 1)
     if (mn == MN_MVN || mn == MN_MVP) begin
@@ -1582,6 +1586,9 @@ task summary;
   end
 endtask
 
+integer dk, dop, dbad;
+reg [8*96-1:0] dlabel;
+
 // Directed tests. The expected result of each one comes from the same model;
 // the label names the rule (docs/w65c832_32bit.md) and the case.
 task directed_suite;
@@ -1593,8 +1600,8 @@ task directed_suite;
     dtest("D01b XCE from emulation with C=0: E8=0, E16=1 (65816 native)", 0);
     dnext; prog(8'h38, 0, 0, 0, 0); dtest("D01c SEC", 0);
     dnext; prog(8'hB8, 0, 0, 0, 0); dtest("D01d CLV", 0);
-    dnext; prog(8'hFB, 0, 0, 0, 0);
-    dtest("D01e XCE with C=1 V=0 in 65816 native: E8=1, E16=0 (65832 native)", 0);
+    dnext; prog(8'h42, 8'hFB, 0, 0, 0);
+    dtest("D01e 42 FB with C=1 V=0 in 65816 native: E8=1, E16=0 (65832 native)", 0);
     dnext; prog(8'hC2, 8'h30, 0, 0, 0); dtest("D01f REP #$30: A32/X32", 0);
     dnext; prog(8'hA9, 8'h78, 8'h56, 8'h34, 8'h12);
     dtest("D01g LDA #$12345678 is 5 bytes, 32-bit N/Z (R5)", 0);
@@ -1603,24 +1610,59 @@ task directed_suite;
     dnext; prog(8'hA0, 8'h01, 8'h00, 8'h00, 8'h00);
     dtest("D01i LDY #$00000001 is 5 bytes", 0);
 
-    // ---- D02-D04 XCE in and out of 65832 mode (R23, R24) ----
+    // ---- D02-D05 XCE and XFE in and out of the modes (R23, R24) ----
     dbase(6); ip[0] = 1; ip[6] = 0; ia = 32'h11223344; ix = 32'h00005566; iy = 32'h00007788;
     prog(8'hFB, 0, 0, 0, 0);
-    dtest("D02 XCE in 65816 native with C=1 V=0 enters 65832 native (XFE), not emulation", 0);
+    dtest("D02 XCE in 65816 native with C=1 V=0: emulation, V stays 0", 0);
     dbase(6); prog(8'hE2, 8'h41, 0, 0, 0);
     dtest("D03a SEP #$41 (C=1 V=1) in 65816 native", 0);
     dnext; prog(8'hFB, 0, 0, 0, 0);
     dtest("D03b XCE with C=1 V=1 in 65816 native: emulation, M=X=1, S=$01xx", 0);
     dbase(0); ip[0] = 1; ip[6] = 1; ia = 32'hCAFEBABE; ix = 32'h12345678; iy = 32'h9ABCDEF0; is_ = 16'h1234;
+    prog(8'h42, 8'hFB, 0, 0, 0);
+    dtest("D04a 42 FB A32/X32 -> emulation: X/Y[31:8]=0, S=$0134, A kept (R24)", 0);
+    dbase(0); ip[0] = 1; ip[6] = 1; ia = 32'hCAFEBABE; ix = 32'h12345678; iy = 32'h9ABCDEF0; is_ = 16'h1234;
     prog(8'hFB, 0, 0, 0, 0);
-    dtest("D04 XCE A32/X32 -> emulation: X/Y[31:8]=0, S=$0134, A kept (R24)", 0);
+    dtest("D04b XCE A32/X32 with C=1 V=1: stays A32/X32, all registers kept", 0);
     dbase(6); ip[0] = 0; ip[6] = 0;
-    prog(8'hFB, 0, 0, 0, 0);
-    dtest("D05a XCE in 65816 native with C=0 V=0: E8=0 E16=0 (A16/X32)", 0);
+    prog(8'h42, 8'hFB, 0, 0, 0);
+    dtest("D05a 42 FB in 65816 native with C=0 V=0: E8=0 E16=0 (A16/X32)", 0);
     dnext; prog(8'hA9, 8'h34, 8'h12, 8'hEA, 8'hEA);
     dtest("D05b LDA #$1234 is 3 bytes with E8=0 M=0 (A16)", 0);
     dnext; prog(8'hA2, 8'h78, 8'h56, 8'h34, 8'h12);
     dtest("D05c LDX #$12345678 is 5 bytes with E8=0 X=0 (X32)", 0);
+
+    // ---- D74-D77 FB and 42 xx from every mode (R23, R24) ----
+    // Every start: 13 modes (E16, E8, M, X) x C x V, for FB and for 42 FB.
+    for (dk = 0; dk < 64; dk = dk + 1)
+      if (dk[5:4] != 2'b11 || dk[3:2] == 2'b11)
+        for (dop = 0; dop < 2; dop = dop + 1) begin
+          dbase(0); { ie16, ie8, ip[5], ip[4], ip[0], ip[6] } = dk[5:0];
+          ia = 32'hCAFEBABE; ix = 32'h12345678; iy = 32'h9ABCDEF0; is_ = 16'h1234; id = 16'h5566; idbr = 8'h07;
+          if (ie16 && !ie8) begin ix[31:16] = 0; iy[31:16] = 0; end
+          if (ie16 && ie8) is_[15:8] = 8'h01;
+          if (ip[4]) begin ix[31:8] = 0; iy[31:8] = 0; end
+          if (dop) prog(8'h42, 8'hFB, 0, 0, 0); else prog(8'hFB, 0, 0, 0, 0);
+          $sformat(dlabel, "%0s from E16=%0d E8=%0d M=%0d X=%0d C=%0d V=%0d", dop ? "D75 42 FB" : "D74 FB",
+                   ie16, ie8, ip[5], ip[4], ip[0], ip[6]);
+          dtest(dlabel, 0);
+        end
+    // 42 with each other byte: 2-byte NOP. C and V are not equal to E8 and E16,
+    // so a swap would show.
+    dbad = d_fail;
+    for (dk = 0; dk < 4; dk = dk + 1)
+      for (dop = 0; dop < 256; dop = dop + 1)
+        if (dop != 8'hFB) begin
+          dbase(dk == 0 ? 5 : dk == 1 ? 6 : dk == 2 ? 0 : 3);
+          ia = 32'hCAFEBABE; ix = 32'h00000078; iy = 32'h000000F0; ip[0] = !ie8; ip[6] = !ie16;
+          prog(8'h42, dop[7:0], 8'hEA, 8'hEA, 8'hEA);
+          run_case;
+          if (fmask == 0) d_pass = d_pass + 1;
+          else begin d_fail = d_fail + 1; if (d_fail < dbad + 4) report("D76 42 xx is a 2-byte NOP", 0, E_NONE); end
+        end
+    if (d_fail == dbad) $display("PASS: D76 42 xx is a 2-byte NOP: 255 bytes in 4 modes");
+    dbase(0); ip[0] = 1; ip[6] = 1; ipc = 16'hFFFF; prog(8'h42, 8'hFB, 0, 0, 0);
+    dtest("D77 42 FB at $01FFFF: the second byte comes from $010000", 0);
 
     // ---- D06 X = 1 clears X/Y[31:8] (R4) ----
     dbase(0); ix = 32'h12345678; iy = 32'h87654321; prog(8'hE2, 8'h10, 0, 0, 0);

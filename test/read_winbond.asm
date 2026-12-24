@@ -9,7 +9,7 @@ start:
   ; Set 65C832 mode.
   clc
   clv
-  xce
+  .db 0x42, 0xfb         ; xfe
 
   ; Set A to 8-bit.
   sep #0x20

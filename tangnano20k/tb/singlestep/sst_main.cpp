@@ -160,8 +160,8 @@ static bool is_store(uint8_t op) {
           op != 0x89 && (op & 0x0f) != 0x0a && (op & 0x0f) != 0x0b && op != 0x90) || op == 0x64 || op == 0x74;
 }
 
-// Run one instruction and compare with fi (and E16 = e16).
-static Result exec(Vsst_top* top, const State& in, const State& fi, uint32_t e16) {
+// Run one instruction and compare with fi. E16 must stay 1.
+static Result exec(Vsst_top* top, const State& in, const State& fi) {
   Result r;
   // A 65816 in emulation mode cannot hold S outside page 1. Most .e vectors
   // list the value before the chip forces S high to 01.
@@ -176,6 +176,11 @@ static Result exec(Vsst_top* top, const State& in, const State& fi, uint32_t e16
   top->load = 1; top->eval(); top->load = 0; top->eval();
 
   uint8_t op = slot((in.pbr << 16) | in.pc).val;
+  if (op == 0x42) {
+    // The vectors give no value (null) for the second byte of WDM: a 65816 does
+    // not use it. Here 42 FB is XFE, so give a byte that is not FB.
+    Slot& s = slot((in.pbr << 16) | ((in.pc + 1) & 0xffff)); s.val = 0xea; s.init = 1;
+  }
   bool stops = op == 0xdb || op == 0xcb;     // STP, WAI
   // Limits in raw clocks (2 per CPU state).
   long max = 600;
@@ -214,7 +219,7 @@ static Result exec(Vsst_top* top, const State& in, const State& fi, uint32_t e16
   if (top->o_dbr != fi.dbr) m |= F_DBR;
   if (top->o_d != fi.d) m |= F_D;
   if ((fl >> 8 & 1) != fi.e) m |= F_E;
-  if ((fl >> 9 & 1) != e16) m |= F_E16;
+  if (!(fl >> 9 & 1)) m |= F_E16;
   if ((top->o_a | top->o_x | top->o_y) >> 16) m |= F_HI;
   // Mark the final list with init = 2, then look for writes outside it.
   for (auto& w : fi.ram) { Slot& s = slot(w.first); if (s.val != w.second || (!s.init && !s.written)) m |= F_RAM; s.init = 2; }
@@ -241,19 +246,10 @@ static Result exec(Vsst_top* top, const State& in, const State& fi, uint32_t e16
   return r;
 }
 
-// Two documented rules of this core differ from the 65816. When a vector fails,
-// these functions make the result that the rule asks for; the test is run
+// One documented rule of this core differs from the 65816. When a vector fails,
+// this function makes the result that the rule asks for; the test is run
 // again and must match it exactly. Then it counts as "rule", not as pass.
 //
-// XFE (README "To switch from W6502 emulation"): in 65816 mode opcode FB also
-// exchanges V with E16. With V = 0 the CPU goes to a 65832 mode.
-static bool rule_xfe(const State& in, State& fi, uint32_t& e16) {
-  uint8_t op = 0; for (auto& r : in.ram) if (r.first == ((in.pbr << 16) | in.pc)) op = r.second;
-  if (op != 0xfb || in.e || (in.p & 0x40)) return false;
-  fi = in; fi.pc = (in.pc + 1) & 0xffff;
-  fi.e = in.p & 1; fi.p = (in.p & 0xfe) | 0x40; e16 = 0;
-  return true;
-}
 // Stack (README "SP ... stays in 0x0100-0x01ff in W65C02 emulation"): the vectors
 // let the instructions that are new on the 65816 push and pull outside page 1.
 static bool rule_stack(State& in, State& fi) {
@@ -301,18 +297,14 @@ static bool run_file(const char* path, long limit, int nex) {
     if (!ps.test(name, in, fi)) { ok = false; break; }
     tests++;
     if (in.e && (in.s >> 8) != 1) snorm++;
-    Result r = exec(top.get(), in, fi, 1);
+    Result r = exec(top.get(), in, fi);
     if (r.target_read) target++;
     if (r.beyond) beyond++;
     if (!r.mask) { pass++; continue; }
     std::string key = mask_str(r.mask, r.pdiff);
-    State in2 = in, fi2 = fi; uint32_t e16 = 1;
-    if (rule_xfe(in, fi2, e16) && !exec(top.get(), in, fi2, e16).mask) { rule++; key = "rule XFE: " + key; }
-    else {
-      in2 = in; fi2 = fi;
-      if (rule_stack(in2, fi2) && !exec(top.get(), in2, fi2, 1).mask) { rule++; key = "rule STACK: " + key; }
-      else failed++;
-    }
+    State in2 = in, fi2 = fi;
+    if (rule_stack(in2, fi2) && !exec(top.get(), in2, fi2).mask) { rule++; key = "rule STACK: " + key; }
+    else failed++;
     Group& g = groups[key];
     g.n++;
     if ((int)g.ex.size() < nex)

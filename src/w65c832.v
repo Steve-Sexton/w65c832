@@ -322,6 +322,7 @@ parameter STATE_JMP_ABS_1         = 54;
 parameter STATE_JMP_ABS_2         = 55;
 parameter STATE_JMP_ABS_3         = 56;
 parameter STATE_DECIMAL           = 57; // decimal ADC/SBC, one BCD digit per step
+parameter STATE_WDM               = 58; // second byte of WDM (42 FB is XFE)
 
 parameter STATE_ERROR             = 62;
 parameter STATE_HALTED            = 63;
@@ -511,6 +512,32 @@ task set_nz(input [31:0] v, input [2:0] size);
   end
 endtask
 
+// XCE (FB) exchanges C with E8 (W65C832 datasheet Table 6-4). XFE (42 FB) also
+// exchanges V with E16. The datasheet gives XFE no opcode; 42 is WDM, the
+// opcode that WDC keeps for future use. Both work in all modes.
+// When the result is 6502 emulation (E8 = E16 = 1) the 65816 rules apply:
+// M = X = 1, S high byte = 0x01, X and Y high bytes = 0 (bits 31:8 in this
+// 32-bit core). A (and B) and D are kept.
+task exchange(input xfe);
+  begin
+    flags[FLAG_C]  <= flag_e8;
+    flags[FLAG_E8] <= flag_c;
+
+    if (xfe) begin
+      flags[FLAG_V]   <= flag_e16;
+      flags[FLAG_E16] <= flag_v;
+    end
+
+    if (flag_c && (xfe ? flag_v : flag_e16)) begin
+      flags[FLAG_M] <= 1;
+      flags[FLAG_X] <= 1;
+      sp[15:8] <= 8'h01;
+      reg_x[31:8] <= 0;
+      reg_y[31:8] <= 0;
+    end
+  end
+endtask
+
 // BRK/COP entry. Skips the signature byte, pushes (PBR,) PC and P, sets
 // I, clears D (65C02/65816), PBR = 0, then PUSH_2 reads the vector at ea.
 // The vector depends on the mode (W65C832 datasheet Table 6-2):
@@ -696,7 +723,7 @@ always @(posedge raw_clk) if (cpu_enable) begin
           dec_op <= 0;
           // While X = 1 (8-bit index registers) the X and Y high
           // bytes are 0, as on the 65816, whichever instruction set X: SEP,
-          // PLP, RTI (and XCE). This core has 32-bit index registers,
+          // PLP, RTI (and XCE, XFE). This core has 32-bit index registers,
           // so bits 31:8 are cleared, the same width rule as XCE. Done here,
           // at the start of the next instruction, so every path is covered;
           // nothing reads X or Y between the flag write and this state.
@@ -941,8 +968,14 @@ always @(posedge raw_clk) if (cpu_enable) begin
                         next_state <= STATE_JUMP_LONG;
                         state <= STATE_FETCH_IMMEDIATE_0;
                       end
-                    // WDM is a 2-byte NOP (was STATE_ERROR).
-                    OP_WDM: begin pc <= pc + 1; state <= STATE_FETCH_OP_0; end
+                    // WDM: the second byte selects XFE (FB) or a 2-byte NOP.
+                    OP_WDM:
+                      begin
+                        mem_address <= { pbr, pc };
+                        mem_bus_enable <= 1;
+                        pc <= pc + 1;
+                        state <= STATE_WDM;
+                      end
                     OP_PER:
                       begin
                         ea <= { pbr, pc };
@@ -1126,31 +1159,7 @@ always @(posedge raw_clk) if (cpu_enable) begin
                       OP_STP:
                         // FIXME: Stop clock?
                         state <= STATE_HALTED;
-                      OP_XCE:
-                        begin
-                          flags[FLAG_C]  <= flag_e8;
-                          flags[FLAG_E8] <= flag_c;
-
-                          // FIXME: This is XFE in 32 bit mode?
-                          if (! is_emulation_8) begin
-                            flags[FLAG_V]   <= flag_e16;
-                            flags[FLAG_E16] <= flag_v;
-                          end
-
-                          // When this XCE leaves the CPU in emulation
-                          // mode (new E8 = C, new E16 = V, or E16 kept when
-                          // already in emulation) apply the 65816 rules: M = X
-                          // = 1, S high byte = 0x01, X and Y high bytes = 0
-                          // (bits 31:8 in this 32-bit core). A (and B) and D
-                          // are kept. XCE used to only swap the flags.
-                          if (flag_c && (is_emulation_8 || flag_v)) begin
-                            flags[FLAG_M] <= 1;
-                            flags[FLAG_X] <= 1;
-                            sp[15:8] <= 8'h01;
-                            reg_x[31:8] <= 0;
-                            reg_y[31:8] <= 0;
-                          end
-                        end
+                      OP_XCE: exchange(0);
                     endcase
 
                     if (aaa == OP_STP)
@@ -2156,6 +2165,12 @@ always @(posedge raw_clk) if (cpu_enable) begin
           endcase
 
           state <= STATE_WRITEBACK_MEM_0;
+        end
+      STATE_WDM:
+        begin
+          mem_bus_enable <= 0;
+          if (mem_read == 8'hfb) exchange(1);
+          state <= STATE_FETCH_OP_0;
         end
       STATE_JMP_ABS_0:
         begin

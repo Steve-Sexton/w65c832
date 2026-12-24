@@ -38,7 +38,7 @@
 // interrupt (the reference), then once for every clock offset from its first opcode fetch to its end,
 // with IRQ raised at that clock (held until the handler is entered) or a one-clock NMI pulse. Every run
 // must enter the handler exactly once (with the entry checks above) and end with the reference
-// registers and data bytes.
+// registers and data bytes. The program "mode switches" goes through all modes with FB and 42 FB.
 // Build: iverilog -g2012 -DTANG_NANO -DTANG_NANO_9K -I<rtl> -s tb_irq tb_irq.v <rtl>/w65c832.v
 //        <rtl>/addressing_mode.v <rtl>/reg_mode.v   (add -DSYS_CPU for system/rtl/w65c832.v)
 `timescale 1ns/1ps
@@ -199,6 +199,10 @@ integer    fetches = 0;
 // expected-vector bookkeeping
 integer    mode;
 integer    kind;
+// Programs that switch modes (scenario_switch): mode follows E16 and E8.
+reg         mode_follows = 0;
+reg [255:0] split_at = 0, want_on = 0;      // by address: the FB of a 42 FB; want_e applies
+reg [1:0]   want_e [0:255];
 
 // trigger helpers driven from the bench
 reg        wai_trigger = 0;                 // assert IRQ 60 clocks into a WAI wait
@@ -304,6 +308,13 @@ always @(posedge clk) if (running && started && !done && `CPU_CE && `CPU_STATE =
   reg [23:0] f;
   f = { `CPU_PBR, `CPU_PC };
   fetches = fetches + 1;
+  if (mode_follows) begin
+    mode = `CPU_FLAGS[9] ? (`CPU_FLAGS[8] ? M_EMU : M_N816) : (`CPU_FLAGS[8] ? M_X32 : M_X16);
+    if (f[23:8] == CODE[15:8]) begin
+      if (split_at[f[7:0]]) check("no instruction boundary between 42 and FB", 1'b0);
+      if (want_on[f[7:0]]) check("the mode after FB or 42 FB", `CPU_FLAGS[9:8] == want_e[f[7:0]]);
+    end
+  end
   if (f == {8'h00, TRAP}) begin
     trapped = 1; done = 1;
     $display("FAIL: %0s: reached the unused-vector trap (wrong vector), last vector read %06x", tname, last_vec);
@@ -783,10 +794,53 @@ endtask
 reg [31:0] sw_a, sw_x, sw_y; reg [10:0] sw_p; reg [15:0] sw_s; reg [7:0] sw_pbr, sw_dbr;
 reg [7:0]  sw_mem [0:47];
 integer    sw_len, sw_runs, sw_bad;
+reg [8*32-1:0] sw_name;
+// The program in memory, first without an interrupt (the reference), then once
+// for each clock from its first opcode fetch to its end.
+task sweep_runs(input integer is_nmi);
+  integer c, q, ok;
+  begin
+    // reference run: no interrupt
+    $sformat(tname, "%0s-%0s-reference", sw_name, is_nmi ? "nmi" : "irq");
+    sweep_data; hook_at = -1;
+    start_cpu;
+    check("sweep reference: ends at its BRA * without an interrupt", done && !trapped && n_ent == 0);
+    sw_a = `CPU_A; sw_x = `CPU_X; sw_y = `CPU_Y; sw_p = `CPU_FLAGS; sw_s = `CPU_SP; sw_pbr = `CPU_PBR; sw_dbr = `CPU_DBR;
+    for (q = 0; q < 48; q = q + 1) sw_mem[q] = `MEM[16'h0060 + q];
+    sw_len = first_done;
+    $display("%0s: %0s (%0d clocks to the end loop)", fails == fails_before ? "PASS" : "FAIL", tname, sw_len);
+    fails_before = fails;
+    // one run per clock offset
+    $sformat(tname, "%0s-%0s", sw_name, is_nmi ? "nmi" : "irq");
+    sw_bad = 0;
+    for (c = 1; c <= sw_len; c = c + 1) begin
+      sweep_data;
+      hook_kind = is_nmi; hook_at = c;
+      start_cpu;
+      ok = done && !trapped && n_ent == 1 && (n_ent < 1 || ent_kind[0] == is_nmi) &&
+           `MEM[is_nmi ? CNT_NMI : CNT_IRQ] == 1 && `MEM[is_nmi ? CNT_IRQ : CNT_NMI] == 0 &&
+           `CPU_A == sw_a && `CPU_X == sw_x && `CPU_Y == sw_y && `CPU_FLAGS == sw_p && `CPU_SP == sw_s &&
+           `CPU_PBR == sw_pbr && `CPU_DBR == sw_dbr;
+      for (q = 0; q < 48; q = q + 1) if (`MEM[16'h0060 + q] != sw_mem[q]) ok = 0;
+      check("sweep: one handler entry, end state and data as the reference", ok);
+      if (!ok) begin
+        sw_bad = sw_bad + 1;
+        if (sw_bad <= 3)
+          $display("  offset %0d: done %0d trapped %0d entries %0d cnt irq %0d nmi %0d; A %08x/%08x X %08x/%08x Y %08x/%08x P %03x/%03x S %04x/%04x",
+                   c, done, trapped, n_ent, `MEM[CNT_IRQ], `MEM[CNT_NMI], `CPU_A, sw_a, `CPU_X, sw_x, `CPU_Y, sw_y,
+                   `CPU_FLAGS, sw_p, `CPU_SP, sw_s);
+      end
+    end
+    hook_at = -1;
+    $display("%0s: %0s (%0d offsets, %0d bad)", fails == fails_before ? "PASS" : "FAIL", tname, sw_len, sw_bad);
+    fails_before = fails;
+  end
+endtask
+
 task scenario_sweep(input integer m, input integer is_nmi);
   reg [23:0] base, sub;
   reg [7:0] pbr0;
-  integer xw, aw, c, q, ok;
+  integer xw, aw;
   begin
     mode = m; kind = -1;
     xw = xwidth(m); aw = awidth(m);
@@ -813,42 +867,46 @@ task scenario_sweep(input integer m, input integer is_nmi);
     st_pc = base; st_e = mode_e(m); st_p = mode_p(m); st_sp = (m == M_EMU) ? 16'h01F0 : 16'h0EF0;
     st_a = 0; st_x = 0; st_y = 0;
     override = 1;
-    // reference run: no interrupt
-    $sformat(tname, "%0s/sweep-%0s-reference", m == M_EMU ? "emu" : m == M_N816 ? "65816" : m == M_X32 ? "65832-E8=1" : "65832-E8=0",
-             is_nmi ? "nmi" : "irq");
-    sweep_data; hook_at = -1;
-    start_cpu;
-    check("sweep reference: ends at its BRA * without an interrupt", done && !trapped && n_ent == 0);
-    sw_a = `CPU_A; sw_x = `CPU_X; sw_y = `CPU_Y; sw_p = `CPU_FLAGS; sw_s = `CPU_SP; sw_pbr = `CPU_PBR; sw_dbr = `CPU_DBR;
-    for (q = 0; q < 48; q = q + 1) sw_mem[q] = `MEM[16'h0060 + q];
-    sw_len = first_done;
-    $display("%0s: %0s (%0d clocks to the end loop)", fails == fails_before ? "PASS" : "FAIL", tname, sw_len);
-    fails_before = fails;
-    // one run per clock offset
-    $sformat(tname, "%0s/sweep-%0s", m == M_EMU ? "emu" : m == M_N816 ? "65816" : m == M_X32 ? "65832-E8=1" : "65832-E8=0",
-             is_nmi ? "nmi" : "irq");
-    sw_bad = 0;
-    for (c = 1; c <= sw_len; c = c + 1) begin
-      sweep_data;
-      hook_kind = is_nmi; hook_at = c;
-      start_cpu;
-      ok = done && !trapped && n_ent == 1 && (n_ent < 1 || ent_kind[0] == is_nmi) &&
-           `MEM[is_nmi ? CNT_NMI : CNT_IRQ] == 1 && `MEM[is_nmi ? CNT_IRQ : CNT_NMI] == 0 &&
-           `CPU_A == sw_a && `CPU_X == sw_x && `CPU_Y == sw_y && `CPU_FLAGS == sw_p && `CPU_SP == sw_s &&
-           `CPU_PBR == sw_pbr && `CPU_DBR == sw_dbr;
-      for (q = 0; q < 48; q = q + 1) if (`MEM[16'h0060 + q] != sw_mem[q]) ok = 0;
-      check("sweep: one handler entry, end state and data as the reference", ok);
-      if (!ok) begin
-        sw_bad = sw_bad + 1;
-        if (sw_bad <= 3)
-          $display("  offset %0d: done %0d trapped %0d entries %0d cnt irq %0d nmi %0d; A %08x/%08x X %08x/%08x Y %08x/%08x P %03x/%03x S %04x/%04x",
-                   c, done, trapped, n_ent, `MEM[CNT_IRQ], `MEM[CNT_NMI], `CPU_A, sw_a, `CPU_X, sw_x, `CPU_Y, sw_y,
-                   `CPU_FLAGS, sw_p, `CPU_SP, sw_s);
-      end
-    end
-    hook_at = -1;
-    $display("%0s: %0s (%0d offsets, %0d bad)", fails == fails_before ? "PASS" : "FAIL", tname, sw_len, sw_bad);
-    fails_before = fails;
+    $sformat(sw_name, "%0s/sweep", m == M_EMU ? "emu" : m == M_N816 ? "65816" : m == M_X32 ? "65832-E8=1" : "65832-E8=0");
+    sweep_runs(is_nmi);
+  end
+endtask
+
+// 42 FB (XFE) and FB (XCE) through all modes, with an interrupt at each clock.
+// 42 FB is one instruction: the interrupt comes before the 42 or after the FB,
+// and it uses the vector of the mode at that boundary. fetchmon checks that no
+// boundary is at an FB byte (split_at).
+task bxfe;
+  begin b1(8'h42); split_at[ap[7:0]] = 1; b1(8'hFB); end
+endtask
+task mode_is(input [1:0] e);                    // the mode that this address must run in
+  begin want_e[ap[7:0]] = e; want_on[ap[7:0]] = 1; end
+endtask
+task scenario_switch(input integer is_nmi);
+  begin
+    mode = M_EMU; kind = -1;
+    mem_clear; put_vectors;
+    split_at = 0; want_on = 0;
+    org({8'h00, CODE});
+    mode_is(2'b11); b1(8'h18); b1(8'hB8); bxfe;                   // CLC, CLV, XFE
+    mode_is(2'b00); b1(8'hC8); b1(8'h38); b1(8'hB8); bxfe;        // INY, SEC, CLV, XFE
+    mode_is(2'b01); b2(8'hC2, 8'h30); bimm(8'hA9, 32'h12345678, 4); b1(8'hC8);   // REP #$30, LDA #, INY
+    b1(8'h18); b2(8'hE2, 8'h40); bxfe;                            // CLC, SEP #$40, XFE
+    mode_is(2'b10); b1(8'hC8); b1(8'h18); b1(8'hB8); b1(8'hFB);      // INY, CLC, CLV, XCE
+    mode_is(2'b10); b2(8'h42, 8'hEA); b1(8'h38); b1(8'hFB);          // WDM #$EA, SEC, XCE
+    mode_is(2'b11); b1(8'hC8); b1(8'h18); b1(8'hFB);                 // INY, CLC, XCE
+    mode_is(2'b10); b1(8'h38); b1(8'hB8); bxfe;                   // SEC, CLV, XFE
+    mode_is(2'b01); b1(8'hC8); b1(8'h38); b2(8'hE2, 8'h40); bxfe; // INY, SEC, SEP #$40, XFE
+    mode_is(2'b11); b1(8'hC8); b1(8'h38); b2(8'hE2, 8'h40); bxfe; // INY, SEC, SEP #$40, XFE: stays
+    mode_is(2'b11); b1(8'hC8); b2(8'h42, 8'h00);                  // INY, WDM #0
+    done_pc = ap; b2(8'h80, 8'hFE);                               // BRA *
+    st_pc = {8'h00, CODE}; st_e = mode_e(M_EMU); st_p = mode_p(M_EMU); st_sp = 16'h01F0;
+    st_a = 0; st_x = 0; st_y = 0;
+    override = 1; mode_follows = 1; sw_name = "mode switches";
+    sweep_runs(is_nmi);
+    check("mode switches: Y = 7, A = $12345678, 6502 emulation at the end",
+          sw_y == 7 && sw_a == 32'h12345678 && sw_p[9:8] == 2'b11 && sw_s == 16'h01F0);
+    mode_follows = 0; split_at = 0; want_on = 0;
   end
 endtask
 
@@ -868,6 +926,8 @@ initial begin
     scenario_sweep(mm, 0);
     scenario_sweep(mm, 1);
   end
+  scenario_switch(0);
+  scenario_switch(1);
   if (fails == 0) $display("tb_irq: ALL TESTS PASSED (%0d checks)", checks);
   else $display("tb_irq: %0d FAILED (%0d checks)", fails, checks);
   $finish;

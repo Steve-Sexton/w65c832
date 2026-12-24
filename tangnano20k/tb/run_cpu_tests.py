@@ -337,6 +337,8 @@ MUTANTS = {
     "nmi_edge_lost": ("w65c832.v", "else if (nmi && !nmi_last)",
                       "else if (nmi && !nmi_last && cpu_enable)"),
     "b_flag_wrong": ("w65c832.v", "(flags[7:0] & 8'hef) | 8'h20", "flags[7:0] | 8'h30"),
+    "xfe_split_by_irq": ("w65c832.v", "if (mem_read == 8'hfb) exchange(1);",
+                         "if (interrupt_request) pc <= pc - 1; else if (mem_read == 8'hfb) exchange(1);"),
     "reset_I_clear": ("w65c832.v", "flags[FLAG_I]   <= 1; // reset masks IRQ",
                       "flags[FLAG_I]   <= 0; // reset masks IRQ"),
 }

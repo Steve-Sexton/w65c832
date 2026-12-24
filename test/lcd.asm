@@ -93,7 +93,7 @@ start:
   ;; Use e16=0, e8=1 so registers are either 8bit/8bit or 32bit/32bit.
   sec
   clv
-  xce
+  .db 0x42, 0xfb         ; xfe
 
   SET_M8_X8
 

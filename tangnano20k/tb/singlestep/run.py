@@ -7,7 +7,7 @@
   python run.py --selftest      break COPIES of the core; each must be caught
 
 "rule" = the vector differs, but the result is exactly what a documented rule of
-this core asks for (see rule_xfe and rule_stack in sst_main.cpp).
+this core asks for (see rule_stack in sst_main.cpp).
 Exit 0 when nothing is in the "fail" column and every test ran.
 
 Output: per-opcode table and totals on the screen, details in build/results/.
@@ -47,6 +47,8 @@ MUTATIONS = [
     ('MVN steps X only', "reg_y[15:0] <= reg_y[15:0] + 1;", "reg_y[15:0] <= reg_y[15:0];", ['54.n']),
     ('STP is a NOP', 'state <= STATE_HALTED; // was', 'state <= STATE_FETCH_OP_0; // was', ['db.n']),
     ('XBA keeps the N flag', 'flags[FLAG_N] <= reg_a[15];\n                          state', 'flags[FLAG_N] <= flags[FLAG_N];\n                          state', ['eb.e']),
+    ('FB also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', ['fb.n', 'fb.e']),
+    ('42 with any byte is XFE', "if (mem_read == 8'hfb) exchange(1);", 'exchange(1);', ['42.n', '42.e']),
     ('STA abs writes one byte too many', "if (wb_count == size_imm)\n            state <= STATE_FETCH_OP_0;", "if (wb_count == size_imm + 1)\n            state <= STATE_FETCH_OP_0;", ['8d.n']),
 ]
 

@@ -25,6 +25,7 @@ import board
 
 ENTRIES = 40
 HIGH_A = 0x5AA50000     # must survive every 8 and 16 bit operation
+ANSWER = 4 + 17         # bytes of an answer before the memory: status, S, missed, log
 
 
 class Test:
@@ -35,17 +36,17 @@ class Test:
 
 def setup(r):
     """Instructions that load the state r, from any mode of the core."""
-    code = bytes([0xc2, 0x41, 0xfb, 0xc2, 0x41, 0xfb,   # E16 = E8 = 0
-                  0xc2, 0x40, 0x38, 0xfb, 0xc2, 0x30])  # E8 = 1: 32 bit A, X, Y
+    # REP #$40; SEC; XFE (42 FB): E16 = 0, E8 = 1. REP #$30: 32 bit A, X, Y.
+    code = bytes([0xc2, 0x40, 0x38, 0x42, 0xfb, 0xc2, 0x30])
     code += bytes([0xab, r["dbr"]])                     # PLB
     code += b"\xa9" + struct.pack("<I", r["d"]) + b"\x5b"
     code += b"\xa9" + struct.pack("<I", r["s"]) + b"\x1b"
     code += b"\xa2" + struct.pack("<I", r["x"])
     code += b"\xa0" + struct.pack("<I", r["y"])
     code += b"\xa9" + struct.pack("<I", r["a"])
-    # REP / SEP set C and V to the new E8 and E16, then XCE.
+    # REP / SEP set C and V to the new E8 and E16, then XFE.
     v, c = r["e16"], r["e8"]
-    code += bytes([0xc2, 0x41, 0xe2, v << 6 | c, 0xfb])
+    code += bytes([0xc2, 0x41, 0xe2, v << 6 | c, 0x42, 0xfb])
     code += bytes([0xc2, 0xff, 0xe2, r["p"]])
     code += bytes([0x5c, r["pc"] & 255, r["pc"] >> 8, r["pbr"]])
     return code
@@ -70,16 +71,13 @@ def judge(t, addresses, answer):
     if answer[0] != 1:
         return ["did not reach %06X" % (t.after["pbr"] << 16 | t.after["pc"])]
     s, missed = struct.unpack("<HB", answer[1:4])
-    log = answer[4:22]
-    p, first, second = log[0], log[1], log[2]
-    # XCE put E8 in C and E16 in V, except in 6502 mode where V was not used.
-    e8 = first & 1
-    e16 = 1 if first & 0x40 or second & 0x40 else 0
-    got = dict(a=int.from_bytes(log[3:7], "big"), x=int.from_bytes(log[7:11], "big"),
-               y=int.from_bytes(log[11:15], "big"), d=int.from_bytes(log[15:17], "big"),
-               dbr=log[17], s=s, p=p, e8=e8, e16=e16)
+    # The log is what the CPU pushed: P, P after XFE (C = E8, V = E16), A, X, Y, D, DBR.
+    log = answer[4:ANSWER]
+    got = dict(a=int.from_bytes(log[2:6], "big"), x=int.from_bytes(log[6:10], "big"),
+               y=int.from_bytes(log[10:14], "big"), d=int.from_bytes(log[14:16], "big"),
+               dbr=log[16], s=s, p=log[0], e8=log[1] & 1, e16=log[1] >> 6 & 1)
     bad = ["%s=%X expected %X" % (k, v, t.after[k]) for k, v in got.items() if v != t.after[k]]
-    for a, v in zip(addresses, answer[22:]):
+    for a, v in zip(addresses, answer[ANSWER:]):
         want = t.expect.get(a, t.memory.get(a))
         if v != want:
             bad.append("[%06X]=%02X expected %02X" % (a, v, want))
@@ -89,14 +87,9 @@ def judge(t, addresses, answer):
 
 
 def core_rules(t):
-    """The two places where the README.md in the root folder differs from the 65816 of the vectors.
+    """The place where the README.md in the root folder differs from the 65816 of the vectors.
     Changes the expected result to the documented one; returns its name."""
     r = t.before
-    if t.op == 0xfb and t.mode == "n" and not r["p"] & 0x40:
-        # XCE in 65816 mode also swaps V and E16 (XFE): V = 0 goes to 65832 mode.
-        t.after = dict(r, pc=r["pc"] + 1 & 0xffff, p=r["p"] & 0xfe | 0x40,
-                       e8=r["p"] & 1, e16=0)
-        return "XCE is XFE"
     if t.mode == "e" and t.op in (0x0b, 0x22, 0x2b, 0x62, 0x6b, 0xab, 0xd4, 0xf4, 0xfc):
         # In 6502 mode S stays in page 1, for the new 65816 instructions too.
         low = r["s"] & 0xff
@@ -150,6 +143,10 @@ def sst_tests(folder, count, seed):
                     for q in (v["initial"], v["final"])]
                 t.memory = dict(v["initial"]["ram"])
                 t.expect = dict(v["final"]["ram"])
+                if op == 0x42:
+                    # The vectors give no value (null) for the second byte of WDM: a 65816 does
+                    # not use it. Here 42 FB is XFE, so give a byte that is not FB.
+                    t.memory[t.before["pbr"] << 16 | t.before["pc"] + 1 & 0xffff] = 0xea
                 t.stops = op in (0xcb, 0xdb)
                 if len(set(t.memory) | set(t.expect)) > ENTRIES:
                     skipped["block moves of more than %d memory bytes" % ENTRIES] += 1
@@ -226,7 +223,7 @@ def run_tests(link, tests, show):
         packets = [packet(t) for t in group]
         link.write(b"".join(p for p, _ in packets))
         for t, (_, addresses) in zip(group, packets):
-            size = 22 + len(addresses)
+            size = ANSWER + len(addresses)
             answer = link.read(size)
             if len(answer) != size:
                 sys.exit("lost the link at %s (%02X %s)" % (t.name, t.op, t.mode))

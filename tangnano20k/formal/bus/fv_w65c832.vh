@@ -10,7 +10,7 @@ wire f_second = state == STATE_FETCH_OP_1 || state == STATE_FETCH_INDIRECT_1 || 
   state == STATE_FETCH_ABSOLUTE_1 || state == STATE_FETCH_IMMEDIATE_1 || state == STATE_WRITEBACK_MEM_1 ||
   state == STATE_BRANCH_1 || state == STATE_SET_FLAGS_1 || state == STATE_PUSH_2 || state == STATE_POP_1 ||
   state == STATE_CALC_PEI_1 || state == STATE_RTI_1 || state == STATE_MOVE_BLOCK_1 || state == STATE_MOVE_BLOCK_3 ||
-  state == STATE_MOVE_BLOCK_5 || state == STATE_JMP_ABS_1 || state == STATE_JMP_ABS_3;
+  state == STATE_MOVE_BLOCK_5 || state == STATE_JMP_ABS_1 || state == STATE_JMP_ABS_3 || state == STATE_WDM;
 `ALWAYS(raw_clk) begin
   `LINK(L_cpu_step, f_step == cpu_enable)
   if (mem_bus_enable) `LINK(L_cpu_access, f_second)

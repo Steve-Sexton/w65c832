@@ -369,7 +369,7 @@ enter:
   xce
   clc
   clv
-  xce                  ; E16 = 0, E8 = 0
+  .db 0x42, 0xfb         ; xfe: E16 = 0, E8 = 0
   rep #0x30
   rts
 enter_832_e8:
@@ -377,7 +377,7 @@ enter_832_e8:
   xce
   sec
   clv
-  xce                  ; E16 = 0, E8 = 1
+  .db 0x42, 0xfb         ; xfe: E16 = 0, E8 = 1
   rep #0x30
   rts
 enter_816:
@@ -390,7 +390,7 @@ enter_done:
 ;; Back to 6502 mode from any mode.
 leave:
   sep #0x41            ; V and C become E16 and E8
-  xce
+  .db 0x42, 0xfb         ; xfe
   cld
   rts
 

@@ -91,6 +91,8 @@ def steps(kind, op, mode, dec):
         return 3 + n + {'JSR': 1 + 4, 'JSL': 1 + 6}.get(mn, 0)
     if mn in ('INX', 'INY', 'DEX', 'DEY', 'TAX', 'TAY', 'TXA', 'TYA', 'TSX', 'TXY', 'TYX'):
         return 4
+    if mn == 'WDM':
+        return 4                # the second byte is read: 42 FB is XFE
     if mn == 'WAI':
         return 6                # up to 3 steps of waiting; any time: lemmas 14 and 15
     if mn == 'STP':
@@ -449,7 +451,8 @@ Assumed:
 Not proven:
   - memory_bus, RAM, ROM, UART, SPI, SD card, the I/O pins: see bus/run.py.
   - Synthesis, timing, the bitstream.
-  - Cycle counts of a real 65816 (the core has its own); XCE as on a real 65816 (XFE here).
+  - Cycle counts of a real 65816 (the core has its own).
+  - 42 FB = XFE is a rule of this project. The data sheet gives XFE no opcode.
 """
 
 

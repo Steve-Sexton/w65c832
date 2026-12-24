@@ -2,11 +2,11 @@
 // run.py sends the input on stdin:
 //   ROM as one line of hex
 //   fail success first                  addresses in the ROM (hex), first = test 0
-//   num start bra pimm n addr*n         one line per test to run (hex)
+//   num start bra n addr*n              one line per test to run (hex)
 // Output, tab separated:
 //   T num status why actual             one line per test (pass, rule, disputed,
 //                                       fail, hang)
-//   S fb changed longest unmapped       totals
+//   S fb fb_v0 longest unmapped         totals
 //   E text                              the ROM did not reach test 0
 //
 // SNES model: RAM 7E0000-7FFFFF, 0000-1FFF of banks 00-3F/80-BF is its mirror,
@@ -18,15 +18,6 @@
 // that state (registers and RAM) with a new model, so a failed or hung test
 // cannot change the next one. A test passes only if the core runs the last
 // "bra" behind the compares of the test and arrives behind the "jml fail".
-//
-// XFE rule (README "To switch from W6502 emulation"): in 65816 mode opcode FB
-// also exchanges V with E16, so with V = 0 the CPU would go to a 65832 mode. The
-// harness sets V just before such an FB. If it changed V inside the test and the
-// test fails, the test runs again with V added to the P value that the ROM
-// compares. Only if all compares of the ROM pass then, the result is "rule".
-// This is only for a test whose tested instruction is that FB: the last
-// instruction before the ROM calls save_results. An FB in the setup of a test
-// does not count, because the ROM loads P again after it.
 //
 // STACK rule (README "SP ... stays in 0x0100-0x01ff in W65C02 emulation"): the
 // instructions that are new on the 65816 can push and pull outside page 1. A
@@ -131,7 +122,7 @@ struct Model {
     now = 0;
     ctx.randReset(2); ctx.randSeed(1);
     top.reset(new Vsnes_top(&ctx));
-    top->raw_clk = 0; top->load = 0; top->set_v = 0; top->eval();
+    top->raw_clk = 0; top->load = 0; top->eval();
     top->i_pc = r.pc; top->i_s = r.s; top->i_p = r.p; top->i_e = r.e;
     top->i_a = r.a; top->i_x = r.x; top->i_y = r.y;
     top->i_dbr = r.dbr; top->i_d = r.d; top->i_pbr = r.pbr;
@@ -150,44 +141,30 @@ struct Model {
   uint32_t here() { return (uint32_t)top->o_pbr << 16 | top->o_pc; }
 };
 
-// The first bytes of bankN_save_results: php, sep #$20, sta f:$0012.
-static bool is_save_call(uint32_t at) {
-  if (peek(at) != 0x20) return false;
-  uint32_t to = (at & 0xff0000) | peek(at + 1) | peek(at + 2) << 8;
-  static const uint8_t head[] = {0x08, 0xe2, 0x20, 0x8f, 0x12, 0x00};
-  for (int i = 0; i < 6; i++) if (peek(to + i) != head[i]) return false;
-  return true;
-}
-
-static uint32_t fb_native, fb_changed;
-// Set V before an FB in 65816 mode (E16 = 1, E8 = 0). True if V was 0.
-static bool xfe_guard(Model& m) {
+// FB (XCE) in 65816 mode (E16 = 1, E8 = 0), and how many of them with V = 0. The
+// harness only counts them: XCE must not use V.
+static uint32_t fb_native, fb_v0;
+static void count_fb(Model& m) {
   uint32_t fl = m.top->o_flags;
-  if (m.top->o_ir != 0xfb || (fl >> 8 & 3) != 2) return false;
+  if (m.top->o_ir != 0xfb || (fl >> 8 & 3) != 2) return;
   fb_native++;
-  if (fl & 0x40) return false;
-  m.top->set_v = 1; m.top->eval(); m.top->set_v = 0; m.top->eval();
-  fb_changed++;
-  return true;
+  if (!(fl & 0x40)) fb_v0++;
 }
 
-struct Test { uint32_t num, start, bra, pimm; std::vector<uint32_t> addrs; };
-struct Out { std::string status, why; bool xfe = false; long clocks = 0; };
+struct Test { uint32_t num, start, bra; std::vector<uint32_t> addrs; };
+struct Out { std::string status, why; long clocks = 0; };
 
 static Out run_test(Model& m, const Test& t, const std::set<uint32_t>& ends, uint32_t fail) {
   Out o; uint32_t at = 0, prev = 0, last = 0; int st0 = -1;
-  bool changed = false;                     // the current instruction is a changed FB
   for (; o.clocks < LIMIT; o.clocks++) {
     m.clock();
     int st = m.top->o_state;
     if (st == st0) continue;
     st0 = st;
     if (st == ST_HALTED) { o.status = "hang"; o.why = "STP"; break; }
-    if (st == ST_DECODE && xfe_guard(m)) changed = true;
+    if (st == ST_DECODE) count_fb(m);
     if (st != ST_FETCH1) continue;
     prev = at; at = m.here();                 // an opcode fetch
-    if (changed && at >= t.start && at < t.bra && is_save_call(at)) o.xfe = true;
-    changed = false;
     if (at == fail) { o.status = "fail"; o.why = "jml fail"; break; }
     if (at == t.bra + 6) {
       if (prev == t.bra) o.status = "pass"; else { o.status = "fail"; o.why = "compares skipped"; }
@@ -225,7 +202,7 @@ int main() {
   uint32_t fail, success, first;
   std::cin >> std::hex >> fail >> success >> first;
   std::vector<Test> tests; Test t; size_t n;
-  while (std::cin >> t.num >> t.start >> t.bra >> t.pimm >> n) {
+  while (std::cin >> t.num >> t.start >> t.bra >> n) {
     t.addrs.resize(n);
     for (auto& a : t.addrs) std::cin >> a;
     tests.push_back(t);
@@ -244,7 +221,7 @@ int main() {
       if (st == st0) continue;
       st0 = st;
       if (st == ST_HALTED) break;
-      if (st == ST_DECODE) xfe_guard(m);
+      if (st == ST_DECODE) count_fb(m);
       ready = st == ST_FETCH1 && m.here() == first;
     }
     if (!ready) { printf("E\tthe start code did not reach the first test (pc %06X)\n", m.here()); return 2; }
@@ -270,24 +247,16 @@ int main() {
     };
     std::string act, act2;
     Out o = go(act, false);
-    uint32_t f = fb_native, c = fb_changed;  // count the first run only
-    if (o.status == "fail" && o.xfe) {
-      bool is_rom; uint8_t* p = mem(x.pimm, is_rom); uint8_t old = *p;
-      if (!(old & 0x40)) {
-        *p = old | 0x40;
-        if (go(act2, false).status == "pass") { o.status = "rule"; o.why = "XFE: V is the only difference"; }
-        *p = old;
-      }
-    }
+    uint32_t f = fb_native, c = fb_v0;    // count the first run only
     if (o.status == "fail" && go(act2, true).status == "pass") {
       o.status = "rule"; o.why = "STACK: a 65816 leaves page 1 here";
     }
     if (o.status == "fail" && go(act2, false, true).status == "pass") {
       o.status = "disputed"; o.why = "(dp,X) pointer at $xxFF: ROM and SingleStepTests disagree on the high byte";
     }
-    fb_native = f; fb_changed = c;
+    fb_native = f; fb_v0 = c;
     printf("T\t%x\t%s\t%s\t%s\n", x.num, o.status.c_str(), o.why.c_str(), act.c_str());
   }
-  printf("S\t%u\t%u\t%ld\t%u\n", fb_native, fb_changed, longest, unmapped);
+  printf("S\t%u\t%u\t%ld\t%u\n", fb_native, fb_v0, longest, unmapped);
   return 0;
 }

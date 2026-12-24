@@ -19,7 +19,7 @@
 //   status  1 = reached next24, 2 = did not (the CPU is reset after that)
 //   S       2 bytes
 //   missed  writes to addresses that are not in the list
-//   log     18 bytes, see tools/singlestep_board.py
+//   log     17 bytes, see tools/singlestep_board.py
 //   m bytes the memory after the instruction
 module memory_bus
 #(
@@ -61,7 +61,7 @@ module memory_bus
 );
 
 localparam ENTRIES = 40;
-localparam LOG = 18;
+localparam LOG = 17;
 localparam TIMEOUT = 16383; // raw clocks for one test
 
 assign bus_halt = 0;
@@ -124,30 +124,28 @@ assign ioport_1 = phase != P_IDLE;
 reg  enable_before = 0;
 wire access = bus_enable && !enable_before;
 
-// PHP; REP #$41; XCE; PHP; REP #$41; XCE; PHP: P, then E8 and E16.
-// REP #$40; SEC; XCE; REP #$30: 32 bit A, X and Y. PHA PHX PHY PHD PHB.
+// PHP: P. REP #$41; XFE (42 FB); PHP: C and V are the E8 and E16 of the test.
+// REP #$40; SEC; XFE; REP #$30: 32 bit A, X and Y. PHA PHX PHY PHD PHB.
 reg [7:0] capture;
 always @* case (index)
   0: capture = 8'h08;
   1: capture = 8'hc2;
   2: capture = 8'h41;
-  3: capture = 8'hfb;
-  4: capture = 8'h08;
-  5: capture = 8'hc2;
-  6: capture = 8'h41;
-  7: capture = 8'hfb;
-  8: capture = 8'h08;
-  9: capture = 8'hc2;
-  10: capture = 8'h40;
-  11: capture = 8'h38;
-  12: capture = 8'hfb;
-  13: capture = 8'hc2;
-  14: capture = 8'h30;
-  15: capture = 8'h48;
-  16: capture = 8'hda;
-  17: capture = 8'h5a;
-  18: capture = 8'h0b;
-  19: capture = 8'h8b;
+  3: capture = 8'h42;
+  4: capture = 8'hfb;
+  5: capture = 8'h08;
+  6: capture = 8'hc2;
+  7: capture = 8'h40;
+  8: capture = 8'h38;
+  9: capture = 8'h42;
+  10: capture = 8'hfb;
+  11: capture = 8'hc2;
+  12: capture = 8'h30;
+  13: capture = 8'h48;
+  14: capture = 8'hda;
+  15: capture = 8'h5a;
+  16: capture = 8'h0b;
+  17: capture = 8'h8b;
   default: capture = 8'hea;
 endcase
 
@@ -211,7 +209,7 @@ always @(posedge raw_clk) begin
         P_CAPTURE:
           begin
             data_out <= capture;
-            if (index != 20) index <= index + 1;
+            if (index != 18) index <= index + 1;
           end
       endcase
     end

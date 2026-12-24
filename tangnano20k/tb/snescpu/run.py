@@ -7,8 +7,8 @@
   python run.py --zip snes-tests.zip --selftest        break COPIES of the core and
                                                        of the ROM; each must be caught
 
-"rule" = the test fails, but only because of a documented rule of this core: XFE
-(only V differs) or STACK (S stays in page 1).
+"rule" = the test fails, but only because of a documented rule of this core:
+STACK (S stays in page 1).
 "disputed" = this ROM and SingleStepTests want different results and the core
 agrees with SingleStepTests: (dp,X) in emulation mode, D low byte not 0, pointer
 at $xxFF. See snes_main.cpp for both.
@@ -45,6 +45,7 @@ MUTATIONS = [
     ('BVC/BVS never branch', "2'b01: do_branch <= flag_v == aaa[0];", "2'b01: do_branch <= 0;", 'bv'),
     ('MVN steps X only', *_SST['MVN steps X only'], 'mvn'),
     ('decimal ADC adjusts a digit by 5', "(dec_adj ? dec_t[3:0] + 4'd6 : dec_t[3:0]);", "(dec_adj ? dec_t[3:0] + 4'd5 : dec_t[3:0]);", 'adc'),
+    ('XCE also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', 'xce'),
     ('XCE does not set C', 'flags[FLAG_C]  <= flag_e8;', 'flags[FLAG_C]  <= flag_c;', 'xce'),
 ]
 # Faults that "rule" and "disputed" must not hide: (name, old text, new text, test, its status
@@ -61,7 +62,7 @@ RULE_MUTATIONS = [
     ('CMP carry inverted', *_SST['CMP carry inverted'], 0x015f, 'disputed'),
 ]
 
-Test = collections.namedtuple('Test', 'num name input expected start bra pimm addrs')
+Test = collections.namedtuple('Test', 'num name input expected start bra addrs')
 
 
 def offset(addr):
@@ -112,8 +113,7 @@ def load(path):
         need(len(p) == 1, f'test {num:04x}: compare of P not found')
         want = (int(re.search(r'\bP=\$([0-9a-f]{2})', exp)[1], 16), int(re.search(r'\bE=([01])', exp)[1]))
         need(tuple(body[p[0] + 3:p[0] + 5]) == want, f'test {num:04x}: P in the ROM and in tests-full.txt differ')
-        bank = start[num] & 0xff0000
-        tests.append(Test(num, name, inp, exp, start[num], start[num] + end, bank + (start[num] & 0xffff) + p[0] + 3,
+        tests.append(Test(num, name, inp, exp, start[num], start[num] + end,
                           [int(a, 16) for a in re.findall(r'\(\$([0-9a-f]{6})\)', exp)]))
     return rom, fail, success, start[0], tests
 
@@ -173,7 +173,7 @@ def run(exe, rom, fail, success, first, tests):
     head = [rom.hex(), f'{fail:x} {success:x} {first:x}']
 
     def one(part):
-        lines = head + [' '.join(f'{v:x}' for v in [t.num, t.start, t.bra, t.pimm, len(t.addrs)] + t.addrs) for t in part]
+        lines = head + [' '.join(f'{v:x}' for v in [t.num, t.start, t.bra, len(t.addrs)] + t.addrs) for t in part]
         with SLOTS:
             return subprocess.run([exe], input='\n'.join(lines) + '\n', stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     parts = [p for p in (tests[i::6] for i in range(6)) if p]
@@ -196,8 +196,8 @@ def run(exe, rom, fail, success, first, tests):
             errors.append(f'runner exit {r.returncode} {r.stderr.strip()}')
     totals = None
     if len(sums) == len(parts) and parts:
-        fb, changed, longest, unmapped = zip(*sums)
-        totals = {'fb': sum(fb), 'changed': sum(changed), 'longest': max(longest), 'unmapped': sum(unmapped)}
+        fb, fb_v0, longest, unmapped = zip(*sums)
+        totals = {'fb': sum(fb), 'fb_v0': sum(fb_v0), 'longest': max(longest), 'unmapped': sum(unmapped)}
     return res, totals, sorted(set(errors))
 
 
@@ -266,8 +266,8 @@ def selftest(data):
 
     adc = next(t for t in passed if t.name.startswith('adc'))
     flip('wrong expected A', adc, b'\xa6\x12\xe0', 0x01)
-    flip('wrong expected V, no XCE in the test', adc, b'\xa6\x18\xe0', 0x40)
-    for kind, status, why in (('rule XFE', 'rule', 'XFE'), ('rule STACK', 'rule', 'STACK'), ('disputed', 'disputed', '')):
+    flip('wrong expected V', adc, b'\xa6\x18\xe0', 0x40)
+    for kind, status, why in (('rule STACK', 'rule', 'STACK'), ('disputed', 'disputed', '')):
         other = next((t for t in tests if good.get(t.num, ('', ''))[0] == status and good[t.num][1].startswith(why)), None)
         if other:
             flip(f'wrong expected A in a "{kind}" test', other, b'\xa6\x12\xe0', 0x01)
@@ -317,8 +317,7 @@ def main():
             screen += d
     end = []
     if totals:
-        end.append(f"V set by the harness before FB in 65816 mode (XFE): FB seen {totals['fb']} times, "
-                   f"V changed from 0 {totals['changed']} times")
+        end.append(f"XCE in 65816 mode: {totals['fb']} times, {totals['fb_v0']} of them with V = 0. The harness does not change V")
         end.append(f"longest test {totals['longest']} raw clocks, accesses outside the SNES model {totals['unmapped']}")
     end += ['ERROR ' + e for e in errors]
     end.append(f"tests {len(tests)}: pass {n['pass']}, rule {n['rule']}, disputed {n['disputed']}, fail {n['fail']}, hang {n['hang']}, not run {n['notrun']}")

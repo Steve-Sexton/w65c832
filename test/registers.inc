@@ -49,7 +49,7 @@ LED0       equ 1
   ; Set 65C832 mode.
   clc
   clv
-  xce
+  .db 0x42, 0xfb         ; xfe
   sep #0x20
   rep #0x10
 .endm
@@ -61,7 +61,7 @@ LED0       equ 1
 .macro SET_M32_X32_FULL
   sec
   clv
-  xce
+  .db 0x42, 0xfb         ; xfe
   rep #0x30
 .endm
 
@@ -72,7 +72,7 @@ LED0       equ 1
 .macro SET_M16_X32_FULL
   clc
   clv
-  xce
+  .db 0x42, 0xfb         ; xfe
   rep #0x30
 .endm
 
@@ -80,7 +80,7 @@ LED0       equ 1
   ;bit.b #0x40
   sep #0x40
   clc
-  xce
+  .db 0x42, 0xfb         ; xfe
   rep #0x30
 .endm
 

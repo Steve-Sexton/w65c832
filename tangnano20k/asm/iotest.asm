@@ -46,7 +46,7 @@ start:
   xce
   sec
   clv
-  xce                    ; 65832, 32 bit A
+  .db 0x42, 0xfb         ; xfe: 65832, 32 bit A
   sep #0x20
   rep #0x10              ; A 8 bits, X and Y 32 bits
   lda.b #0
@@ -238,13 +238,13 @@ swap:
   jsr vectors_832
   clc
   clv
-  xce                    ; E8 = 0
+  .db 0x42, 0xfb         ; xfe: E8 = 0
   sep #0x20
   rep #0x10
   jsr vectors_832
   sep #0x40
   clc
-  xce                    ; 65816
+  .db 0x42, 0xfb         ; xfe: 65816
   sep #0x20
   rep #0x10
   jsr vectors_any
@@ -255,7 +255,7 @@ swap:
   xce
   sec
   clv
-  xce
+  .db 0x42, 0xfb         ; xfe
   sep #0x20
   rep #0x10
   jsr newline
@@ -686,7 +686,7 @@ from_sd:
   xce
   sec
   clv
-  xce                    ; 65832, as at the start
+  .db 0x42, 0xfb         ; xfe: 65832, as at the start
   sep #0x20
   rep #0x10
   lda.b #1

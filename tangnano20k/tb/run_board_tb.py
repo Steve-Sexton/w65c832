@@ -6,7 +6,7 @@
   tb_cputest   serial link of the CPU test build: load, run, stop, read back
   tb_ramtest   asm/ramtest.asm, also with planted errors
   tb_irqtest   asm/irqtest.asm in the 4 CPU modes, IRQ, NMI and masked IRQ
-  tb_sst       single step build with vectors from 28 files, and damaged ones
+  tb_sst       single step build with vectors from 28 files, mode switches, and damaged ones
   test_led     color LED logic of the PC tools with a fake link; also with GREEN
                and RED swapped, which must fail
   tb_ws2812    color LED driver against the WS2812B times; also with 6 defects
@@ -104,8 +104,29 @@ def ws2812(folder, number):
     return passed, "timing, bit order, color held in a frame" if passed else out[-600:]
 
 
+def mode_tests():
+    """FB, 42 FB and 42 EA from each mode, to each other E8 and E16. SingleStepTests has no E16 = 0."""
+    for e16, e8 in ((1, 1), (1, 0), (0, 1), (0, 0)):
+        for name, code in (("XCE", [0xfb]), ("XFE", [0x42, 0xfb]), ("WDM", [0x42, 0xea])):
+            t = singlestep_board.Test()
+            t.name, t.op, t.mode, t.stops = "%s from E16=%d E8=%d" % (name, e16, e8), code[0], "mode", False
+            c, v = 1 - e8, 1 - e16
+            p = 0x30 | v << 6 | c
+            t.before = dict(a=0x12345678, x=0x9a, y=0xbc, s=0x0134, d=0x5678, dbr=0x12, pbr=0x34,
+                            pc=0x8000, p=p, e8=e8, e16=e16)
+            t.after = dict(t.before, pc=0x8000 + len(code))
+            if name != "WDM":
+                t.after.update(e8=c, p=p & 0xfe | e8)
+            if name == "XFE":
+                t.after.update(e16=v, p=0x30 | e16 << 6 | e8)
+            t.memory = {0x348000 + i: b for i, b in enumerate(code)}
+            t.expect = dict(t.memory)
+            yield t
+
+
 def sst(folder, vectors):
     tests = [t for t in singlestep_board.sst_tests(vectors, 1, 5) if t.op not in (0x44, 0x54)][::18]
+    tests += mode_tests()
     packets = [singlestep_board.packet(t) for t in tests]
     def led(fp, color):             # the command 'L', then wait for its 'K'
         fp.write("".join("%03x\n" % b for b in b"L" + bytes.fromhex(color)) + "101\n")
@@ -114,7 +135,7 @@ def sst(folder, vectors):
         led(fp, "123456")
         for data, addresses in packets:
             fp.write("".join("%03x\n" % b for b in data))
-            fp.write("%03x\n" % (0x100 | 22 + len(addresses)))     # wait for this many bytes
+            fp.write("%03x\n" % (0x100 | singlestep_board.ANSWER + len(addresses)))     # wait for this many bytes
         led(fp, "8001a5")           # also after tests
         fp.write("200\n")
     out = simulate(folder, compile_bench(folder, "tb_sst", "sst_memory_bus.v"))
@@ -126,9 +147,9 @@ def sst(folder, vectors):
     answer = answer[1:-1]
     good = caught = at = 0
     for t, (_, addresses) in zip(tests, packets):
-        part = answer[at:at + 22 + len(addresses)]
+        part = answer[at:at + singlestep_board.ANSWER + len(addresses)]
         at += len(part)
-        if len(part) != 22 + len(addresses):
+        if len(part) != singlestep_board.ANSWER + len(addresses):
             return False, "%d of %d tests answered" % (good, len(tests))
         good += not singlestep_board.judge(t, addresses, part)
         if t.stops:

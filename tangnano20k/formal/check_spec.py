@@ -15,6 +15,12 @@ BITS = 'read write PC S P A X Y DBR D PBR mem'.split()
 
 def line(t, op, e):
     i, f = t['initial'], t['final']
+    if op == 0x42:
+        # The vectors give no value (null) for the second byte of WDM: a 65816
+        # does not use it. Here 42 FB is XFE, so give a byte that is not FB.
+        at, value = t['cycles'][1][:2]
+        assert at == (i['pbr'] << 16 | i['pc'] + 1 & 0xffff) and value is None
+        i['ram'].append([at, 0xea])
     if e:   # most .e vectors list S before the chip forces its high byte to 01
         i['s'] = 0x100 | i['s'] & 255
     out = [op, e] + [i[r] for r in REG] + [len(i['ram'])] + [v for r in i['ram'] for v in r]
@@ -23,9 +29,7 @@ def line(t, op, e):
 
 
 def documented(op, e):
-    """The two documented differences from a real 65816 (README, task text)."""
-    if not e and op == 0xfb:
-        return 'XCE also swaps V and E16 (XFE)'
+    """The documented difference from a real 65816 (README, task text)."""
     if e and run.TABLE[op][0] in ('PEA', 'PEI', 'PER', 'PHD', 'PLD', 'JSL', 'RTL', 'PLB', 'PHB', 'PHK') or \
             e and run.TABLE[op] == ('JSR', 'aix'):
         return 'stack stays in page 1'
