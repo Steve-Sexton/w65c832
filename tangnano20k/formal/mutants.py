@@ -79,5 +79,7 @@ MUTANTS = [
      ['MVN next byte 816-m0x0']),
     ('bus stall', 'opcode taken while the bus stalls', V, 'else if (mem_bus_halted == 0)', 'else if (mem_bus_halted == 0 || state == STATE_FETCH_OP_1)',
      ['lemma02 registers hold while the bus stalls']),
+    ('reset', 'the clock divider is not reset', V, 'if (!button_reset) clock_div <= 0;', 'if (0) clock_div <= 0;',
+     ['lemma18 reset starts the clock divider']),
     ('reset', 'I = 0 after reset', V, 'flags[FLAG_I]   <= 1;', 'flags[FLAG_I]   <= 0;', ['lemma04 RESET sets the registers']),
 ]

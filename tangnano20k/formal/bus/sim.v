@@ -71,9 +71,10 @@ wire stop = r[17:0] == 5 || (n > 200000 && r[12:0] == 5 && dut.m_token);
 wire stop = r[17:0] == 5;
 `endif
 always @(posedge clk) begin
-  phase <= ~phase;
+  phase <= dut.f_restart ? 0 : ~phase;
   if (phase == 0) begin
-    if (reset) reset <= n < 6 || r[1:0] != 0;
+    if (dut.f_restart && !reset) begin enable <= 0; we <= 0; if (enable && halt) reset <= 1; end
+    else if (reset) reset <= n < 6 || r[1:0] != 0;
     else if (enable && halt) begin                      // the reset button, seldom
       if (stop) begin enable <= 0; we <= 0; reset <= 1; end
     end
@@ -168,6 +169,7 @@ wire access = dut.mem_bus_enable && dut.mem_bus_halted;
 always @(posedge clk) begin                             // press a button in a halted access
   if (n % 30000 == 29500) begin bh <= 1; br <= 0; end
   else if (n % 30000 == 29600) br <= 1;
+  else if (n % 30000 < 20000) br <= r[31:22] != 0;        // short presses at any clock
   else if (n % 30000 > 28000 && access) if (n % 60000 > 30000) br <= 0; else bh <= 0;
 end
 always @(posedge clk) if (dut.delay_loop > 20) #1 dut.delay_loop = 20;   // a short wait after reset

@@ -75,7 +75,7 @@ always @* begin
   case (f_lemma)
     // ---- clock and stall: one CPU step = one enabled clock without a stall ----
     0: begin hyp = !p_ce; con = kept; end
-    1: con = \dut.cpu_enable == !p_ce;                    // every second raw_clk
+    1: con = \dut.cpu_enable == (p_rst || !p_ce);         // every second raw_clk, and each one in reset
     2: begin hyp = p_halted && !p_rst && !p_halt; con = kept; end
     // ---- reset ----
     3: begin hyp = p_rst && p_ce; con = \dut.state == S_RESET; end
@@ -105,6 +105,7 @@ always @* begin
     16: begin hyp = p_ce && !p_rst && p_state == S_HALTED && p_inv;
               con = \dut.state == S_HALTED && arch_kept && \dut.flags == p_flags && inv; end
     17: begin hyp = p_ce && !p_rst && p_halt; con = \dut.state == S_HALTED && arch_kept; end
+    18: begin hyp = p_rst; con = \dut.clock_div == 0; end  // from any value, also with no power-up value
     default: con = 0;
   endcase
 end

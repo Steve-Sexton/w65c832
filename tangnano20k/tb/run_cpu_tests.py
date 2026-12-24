@@ -382,7 +382,7 @@ MODULES = {
     "rom_ram": (["rom.v", "ram.v"], [], [{}]),
     "memory_bus": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v"],
                    ["sd_card_model.v"], [{}]),
-    "reset_bus": (BOARD, [], [{}]),
+    "reset_bus": (BOARD, [], [{}, {"NO_POWER_UP": 1}]),
     "decoders": (["addressing_mode.v", "reg_mode.v"], [], [{}]),
 }
 
@@ -443,6 +443,7 @@ MODULE_MUTANTS = {
     "sd_page_bit_23": ("memory_bus", "sd_card.v", "current_page == { 1'b0, page }",
                        "{ current_page[15], current_page[13:0] } == page[13:0]"),
     "sd_cmd0_checksum": ("memory_bus", "sd_card.v", "8'h95", "8'h00"),
+    "clock_div_not_reset": ("reset_bus", "w65c832.v", "if (!button_reset) clock_div <= 0;", "if (0) clock_div <= 0;"),
     "reg_mode_a32": ("decoders", "reg_mode.v", "size_m <= m == 0 ? SIZE_32 : SIZE_8;",
                      "size_m <= m == 0 ? SIZE_16 : SIZE_8;"),
     "addressing_mode_sr": ("decoders", "addressing_mode.v", "mode <= MODE_INDIRECT_S_Y;",

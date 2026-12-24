@@ -3,7 +3,8 @@
 // to 0x000000-0x003fff change RAM. RAM and ROM repeat every 4096 bytes.
 //SEE 12 ram_0.f_a 1 ram_0.s_has 8 ram_0.f_v 1 ram_0.s_read 12 rom_0.f_a 8 rom_0.f_byte
 wire f_step, f_first;
-bus_rules f_rules (.clk(raw_clk), .reset(reset), .enable(bus_enable), .write_enable(write_enable), .halt(bus_halt),
+`ANYRARE(10, f_restart, raw_clk)
+bus_rules f_rules (.clk(raw_clk), .restart(f_restart), .reset(reset), .enable(bus_enable), .write_enable(write_enable), .halt(bus_halt),
                    .address(address), .data(data_in), .step(f_step), .first(f_first), .stopped(), .init());
 wire [11:0] f_a = ram_0_f_a;     // any address, chosen in fv_ram.vh
 reg f_has = 0;

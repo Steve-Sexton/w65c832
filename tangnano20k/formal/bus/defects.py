@@ -33,6 +33,7 @@ DEFECTS = [
     ('w65c832', 'w65c832.v', 'STATE_FETCH_OP_1:\n        begin\n          mem_bus_enable <= 0;', 'STATE_FETCH_OP_1:\n        begin', ['P_bus_pause_after_access']),
     ('w65c832', 'w65c832.v', 'mem_write_enable <= 0;\n\n          if (wb_count == size_imm)', 'if (wb_count == size_imm)', ['P_bus_write_only_in_access']),
     ('w65c832', 'w65c832.v', 'mem_write_enable <= 0;\n          mem_bus_enable <= 0;\n          mem_bus_reset <= 1;', 'mem_write_enable <= 0;\n          mem_bus_enable <= 1;\n          mem_bus_reset <= 1;', ['P_bus_quiet_in_reset']),
+    ('w65c832', 'w65c832.v', 'mem_bus_enable <= 0;\n    mem_write_enable <= 0;\n    state <= !button_reset', 'state <= !button_reset', ['P_bus_idle_after_button']),
     # ---- spi ----
     ('spi', 'spi.v', 'if (count == 0) begin', 'if (count == 7) begin', ['P_spi_8_pulses']),
     ('spi', 'spi.v', 'mosi <= tx_buffer[7]', 'mosi <= tx_buffer[6]', ['P_spi_byte_out']),

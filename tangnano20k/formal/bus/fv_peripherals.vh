@@ -8,7 +8,8 @@
 //SEE 1 spi_0.miso 1 spi_0.mosi 1 spi_0.sclk 1 spi_1.miso 1 spi_1.mosi 1 spi_1.sclk 1 uart_0.tx_pin 1 uart_0.rx_pin
 //SEE 8 uart_0.tx_data 1 uart_0.f_taccept 1 uart_0.s_tx_on 3 uart_0.s_tx_age 1 uart_0.f_deliver 1 uart_0.s_rflag 1 uart_0.s_rhas 8 uart_0.f_rlast
 wire f_step, f_first, f_init;
-bus_rules #(.HALTS(0)) f_rules (.clk(raw_clk), .reset(reset), .enable(enable), .write_enable(write_enable), .halt(1'b0),
+`ANYRARE(12, f_restart, raw_clk)
+bus_rules #(.HALTS(0)) f_rules (.clk(raw_clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(write_enable), .halt(1'b0),
   .address({ 18'd0, address }), .data(data_in), .step(f_step), .first(f_first), .stopped(), .init(f_init));
 wire f_read = enable && !write_enable;
 

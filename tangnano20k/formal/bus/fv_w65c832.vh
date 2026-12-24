@@ -1,7 +1,7 @@
 // The CPU obeys the rules of bus_rules.v. The bus is a model that can halt at
 // any time and returns any data (formal/fv_memory_bus.v).
 wire f_step, f_stopped;
-bus_rules f_rules (.clk(raw_clk), .reset(mem_bus_reset), .enable(mem_bus_enable),
+bus_rules f_rules (.clk(raw_clk), .restart(!button_reset), .reset(mem_bus_reset), .enable(mem_bus_enable),
   .write_enable(mem_write_enable), .halt(mem_bus_halted), .address(mem_address), .data(mem_write), 
   .step(f_step), .first(), .stopped(f_stopped), .init());
 
@@ -21,4 +21,6 @@ wire f_second = state == STATE_FETCH_OP_1 || state == STATE_FETCH_INDIRECT_1 || 
   `COVER(cpu_reads_after_reset, mem_bus_enable && !mem_write_enable)
   `COVER(cpu_halt_in_write, mem_write_enable && mem_bus_halted)
   `COVER(cpu_stopped_in_halt, f_stopped)
+  `COVER(cpu_reset_in_write, mem_write_enable && !button_reset)
+  `COVER(cpu_reset_between_steps, !cpu_enable && !button_reset)
 end

@@ -234,6 +234,7 @@ LEMMAS = [
     ('IRQ level', 'taken if not masked and no NMI'),
     ('WAI wait', 'waits with no request'), ('WAI wait', 'ends on irq or NMI'),
     ('STP and halt', 'only reset ends it'), ('STP and halt', 'halt button leads to HALTED'),
+    ('reset', 'reset starts the clock divider'),
 ]
 
 
