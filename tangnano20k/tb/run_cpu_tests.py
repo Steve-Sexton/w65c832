@@ -89,23 +89,16 @@ def write(path, text):
 
 
 def prepare_sources():
-    """Copy src/ to build/src and make the four edits iverilog needs. src/ is not changed.
+    """Copy src/ to build/src and make the two edits iverilog needs. src/ is not changed.
 
-    1. drop the first "parameter MODE_NONE = 0" (declared twice; yosys keeps the last, 7)
-    2. move the `include lines inside each module (else "already declared")
-    3. w65c832.v: declare flags / flag_* before their first use
-    4. w65c832.v: remove the second ".ioport_0(ioport_0)" port connection
+    1. move the `include lines inside each module (else "already declared")
+    2. w65c832.v: declare flags / flag_* before their first use
     """
     shutil.rmtree(SRC, ignore_errors=True)
     os.makedirs(SRC)
     for name in os.listdir(os.path.join(REPO, "src")):
         if name.endswith((".v", ".vinc")):
             write(os.path.join(SRC, name), read(os.path.join(REPO, "src", name)))
-
-    p = os.path.join(SRC, "addressing_mode.vinc")
-    text = read(p)
-    if len(re.findall(r"^parameter MODE_NONE\b", text, re.M)) > 1:
-        write(p, re.sub(r"^parameter MODE_NONE\s*=\s*0;\n", "", text, count=1, flags=re.M))
 
     for name in CPU:
         p = os.path.join(SRC, name)
@@ -122,7 +115,6 @@ def prepare_sources():
                 b = text.index(last, a) + len(last)
                 block, text = text[a:b], text[:a] + text[b:]
                 text = text[:clock] + block + "\n" + text[clock:]
-            text = re.sub(r"^(\s*\.ioport_0\s*\(ioport_0\),\n)\1", r"\1", text, flags=re.M)
         write(p, text)
 
 

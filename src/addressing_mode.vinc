@@ -1,7 +1,6 @@
 
 // Zero Page and Absolute are the same except for size.
 // Index X and Absolute X are the same except for size.
-parameter MODE_NONE       = 0;
 parameter MODE_IMMEDIATE  = 1;
 parameter MODE_ZP         = 2;
 parameter MODE_ABSOLUTE   = 2;

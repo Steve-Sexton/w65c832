@@ -2306,7 +2306,6 @@ memory_bus #(
   .speaker_p      (speaker_p),
   .speaker_m      (speaker_m),
   .ioport_0       (ioport_0),
-  .ioport_0       (ioport_0),
   .ioport_1       (ioport_1),
   .ioport_2       (ioport_2),
   .ioport_3       (ioport_3),

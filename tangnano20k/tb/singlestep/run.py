@@ -33,10 +33,6 @@ CXXFLAGS = ['-O3', '-std=gnu++17', '-DVERILATOR=1', '-DVM_COVERAGE=0', '-DVM_SC=
 COMPAT = [
     ('addressing_mode.v', '`include "addressing_mode.vinc"\n', ''),  # w65c832.v includes it
     ('reg_mode.v', '`include "reg_mode.vinc"\n', ''),
-    # MODE_NONE is declared as 0 and again as 7. No opcode depends on the value
-    # (checked: --mode-none 0 and 7 give the same results).
-    ('addressing_mode.vinc', 'parameter MODE_NONE       = 0;\n', ''),
-    ('w65c832.v', '  .ioport_0       (ioport_0),\n  .ioport_0       (ioport_0),\n', '  .ioport_0       (ioport_0),\n'),
 ]
 
 # Self test: (name, old text, new text, files that must catch it)
@@ -190,7 +186,7 @@ def main():
     ap.add_argument('--files', nargs='*', default=['*'])
     ap.add_argument('--vectors', default=VECTORS)
     ap.add_argument('--examples', type=int, default=1, help='examples per failing group')
-    ap.add_argument('--mode-none', type=int, default=7, help='value of MODE_NONE (see COMPAT)')
+    ap.add_argument('--mode-none', type=int, default=7, help='value of MODE_NONE in the build copy (the results must not depend on it)')
     ap.add_argument('--selftest', action='store_true')
     ap.add_argument('--keep', action='store_true', help='keep build/ (always kept after a failure)')
     a = ap.parse_args()

@@ -136,8 +136,6 @@ def prove(name, files, work, cpb):
 
 def for_iverilog(work):
     """The CPU sources with the edits that iverilog needs (as in tb/run_cpu_tests.py)."""
-    p = work / 'addressing_mode.vinc'
-    p.write_text(re.sub(r'^parameter MODE_NONE\s*=\s*0;\n', '', p.read_text(), count=1, flags=re.M))
     for f in ('w65c832.v', 'addressing_mode.v', 'reg_mode.v'):
         text = (work / f).read_text()
         lines = ''.join(re.findall(r'^`include .*\n', text, re.M))
@@ -148,7 +146,6 @@ def for_iverilog(work):
             a, clock = text.index('// Flags.\n'), text.index('// Clock.\n')
             b = text.index('wire flag_c;\n', a) + len('wire flag_c;\n')
             text = text[:clock] + text[a:b] + text[clock:a] + text[b:]
-            text = re.sub(r'^(\s*\.ioport_0\s*\(ioport_0\),\n)\1', r'\1', text, flags=re.M)
         (work / f).write_text(text)
 
 
