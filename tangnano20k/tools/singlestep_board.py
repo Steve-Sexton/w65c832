@@ -89,7 +89,7 @@ def judge(t, addresses, answer):
 
 
 def core_rules(t):
-    """The two places where ../README.md differs from the 65816 of the vectors.
+    """The two places where the README.md in the root folder differs from the 65816 of the vectors.
     Changes the expected result to the documented one; returns its name."""
     r = t.before
     if t.op == 0xfb and t.mode == "n" and not r["p"] & 0x40:
@@ -161,7 +161,7 @@ def sst_tests(folder, count, seed):
                 yield t
     del rules[None]
     for reason, n in rules.items():
-        print("%d tests with the result of ../README.md: %s" % (n, reason))
+        print("%d tests with the result of the root README.md: %s" % (n, reason))
     for reason, n in skipped.items():
         print("not run on the board: %d (%s)" % (n, reason))
 

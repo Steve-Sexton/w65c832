@@ -7,7 +7,7 @@
 //
 // Copyright 2024 by Michael Kohn
 
-// This creates 1024 bytes of RAM on the FPGA itself which begins at 0x4000.
+// This creates 4096 bytes of RAM on the FPGA itself which begins at 0x0000.
 
 module ram
 (

@@ -12,7 +12,7 @@
            counter inside the FPGA
 
 Needs yosys, nextpnr-himbaechel and gowin_pack (OSS CAD Suite) and naken_asm
-(system only; or set NAKEN_ASM). Output: build/<name>.fs and the report of
+(system and iotest only; or set NAKEN_ASM). Output: build/<name>.fs and the report of
 nextpnr, build/<name>.nlog. The large files in between are deleted.
 """
 import concurrent.futures
