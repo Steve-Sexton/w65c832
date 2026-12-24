@@ -19,6 +19,10 @@ SPI_CTL_1 equ 0x8010
 SPI_CS_1  equ 0x8011
 SPI_DIV_1 equ 0x8012
 LOADS     equ 0x8013
+LED_RED   equ 0x8014
+LED_GREEN equ 0x8015
+LED_BLUE  equ 0x8016
+LED_DIM   equ 0x10
 
 SUM    equ 0x10
 VALUE  equ 0x14
@@ -32,6 +36,9 @@ NOTE   equ 0x2c
 S_0    equ 0x30          ; low byte of S
 S_A    equ 0x31          ; after a push of A
 S_X    equ 0x32          ; after a push of X
+FAILED equ 0x34          ; not 0: the program saw an error
+RGB    equ 0x38          ; color to set: blue, green, red, 0
+FRAME  equ 0x3c          ; frame counter of the color LED at the last write
 
 .org 0x4000
 start:
@@ -44,6 +51,7 @@ start:
   rep #0x10              ; A 8 bits, X and Y 32 bits
   lda.b #0
   sta PORT1
+  sta FAILED
   lda.b #1
   sta SPI_CS_1
   ldx.l #s_start - strings
@@ -129,6 +137,11 @@ spi_done:
   jsr puts
   ldx ERRS
   jsr hexline
+  ldx ERRS
+  beq spi_all_good
+  lda.b #1
+  sta FAILED
+spi_all_good:
 
   ;; Speaker: the period of each note.
   lda.b #3
@@ -246,6 +259,29 @@ swap:
   sep #0x20
   rep #0x10
   jsr newline
+
+  ;; Color LED: the registers read back, and what goes out of the pin.
+  lda.b #3
+  sta SPI_DIV_1
+  ldx.l #0x123456
+  jsr led_test
+  ldx.l #0x8001a5
+  jsr led_test
+  ldx.l #0xfffe7f
+  jsr led_test
+  ldx.l #0
+  jsr led_test
+  ldx.l #s_rgbbad - strings
+  jsr puts
+  jsr led_status         ; frames (8 bits), frames with bad timing (8 bits), 0
+  lda VALUE + 1
+  beq led_timing_good
+  lda.b #1
+  sta FAILED
+led_timing_good:
+  lda VALUE + 1
+  jsr hex8
+  jsr newline
   ldx.l #s_boot - strings
   jsr puts
   lda.b #2
@@ -346,6 +382,85 @@ vector_print:
   lda.b #' '
   jsr putc
   jmp vector_clear
+
+;; X = 0x00RRGGBB. Prints "rgb", the three registers read back and the color
+;; that went out of the pin.
+led_test:
+  stx RGB
+  jsr led_set
+  ldx.l #s_rgb - strings
+  jsr puts
+  lda LED_RED
+  jsr hex8
+  lda LED_GREEN
+  jsr hex8
+  lda LED_BLUE
+  jsr hex8
+  lda.b #' '
+  jsr putc
+  ldx VALUE
+  jsr hexline
+  lda LED_RED
+  cmp RGB + 2
+  bne led_wrong_color
+  lda LED_GREEN
+  cmp RGB + 1
+  bne led_wrong_color
+  lda LED_BLUE
+  cmp RGB
+  bne led_wrong_color
+  ldx VALUE
+  cpx RGB
+  beq led_test_done
+led_wrong_color:
+  lda.b #1
+  sta FAILED
+led_test_done:
+  rts
+
+;; Write the color in RGB, wait for two frames, and read the color that the
+;; test device saw into VALUE. The second frame started after the write. With
+;; no frames the wait ends after 2000 reads.
+led_set:
+  lda RGB + 2
+  sta LED_RED
+  lda RGB + 1
+  sta LED_GREEN
+  lda RGB
+  sta LED_BLUE
+  jsr led_status
+  lda VALUE + 2
+  sta FRAME
+  ldy.l #2000
+led_frames:
+  jsr led_status
+  sec
+  lda VALUE + 2
+  sbc FRAME
+  cmp.b #2
+  bcs led_frames_done
+  dey
+  bne led_frames
+led_frames_done:
+  lda.b #0               ; PORT1 bit 3: the color LED. No IRQ: I is set
+  sta PORT0
+  lda.b #8
+  sta PORT1
+  jsr period
+  lda.b #0
+  sta PORT1
+  rts
+
+led_status:
+  lda.b #1
+  sta PORT0
+  lda.b #8
+  sta PORT1
+  jsr period
+  lda.b #0
+  sta PORT0
+  sta PORT1
+  rts
 
 ;; Speaker period into VALUE (24 bits).
 period:
@@ -501,6 +616,9 @@ s_move:    .asciiz "move "
 s_vectors: .asciiz "vectors "
 s_leds:    .asciiz "leds "
 s_boot:    .asciiz "boot "
+s_rgb:     .asciiz "rgb "
+s_rgbbad:  .asciiz "rgbbad "
+s_lit:     .asciiz "lit "
 
 ;; One entry for each vector. The return address tells which one it was.
 .org 0x4e00
@@ -577,6 +695,21 @@ from_sd:
   sta PORT1
   lda.b #3
   sta SPI_DIV_1
+  ;; The color LED: green when the program saw no error, else red.
+  ldx.l #LED_DIM << 8
+  lda FAILED
+  beq led_result
+  ldx.l #LED_DIM << 16
+led_result:
+  stx RGB
+  jsr led_set
+  ldx.l #s_lit - strings
+  jsr puts
+  ldx VALUE
+  jsr hexline
+  lda.b #1
+  sta PORT0
+  sta PORT1
   jsr period             ; the LED pins
   ldx.l #s_leds - strings
   jsr puts

@@ -114,4 +114,13 @@ DEFECTS = [
     ('peripherals', 'peripherals.v', 'speaker_value_curr >= speaker_value_high[15:1]', 'speaker_value_curr == speaker_value_high[15:1]', ['P_tone_changes_in_time']),
     ('peripherals', 'peripherals.v', 'reg [2:0] spi_divisor_1', 'reg [1:0] spi_divisor_1', ['P_spi_divisor_0_to_7']),
     ('peripherals', 'peripherals.v', 'default: speaker_value_high <= 0;', 'default: ;', ['P_tone_stops']),
+    # ---- peripherals with RGB_LED: the color LED registers ----
+    ('peripherals_rgb', 'peripherals.v', "6'h14: rgb_value[23:16] <= data_in;", "6'h14: rgb_value[23:16] <= { data_in[6:0], 1'b0 };", ['P_read_8014_led_red', 'P_pin_rgb']),
+    ('peripherals_rgb', 'peripherals.v', "6'h15: rgb_value[15:8]  <= data_in;", "6'h15: rgb_value[23:16] <= data_in;", ['P_read_8015_led_green', 'P_pin_rgb']),
+    ('peripherals_rgb', 'peripherals.v', "6'h16: rgb_value[7:0]   <= data_in;", "6'h17: rgb_value[7:0]   <= data_in;", ['P_read_8016_led_blue', 'P_pin_rgb']),
+    ('peripherals_rgb', 'peripherals.v', "6'h14: data_out <= rgb_value[23:16];", "6'h14: data_out <= rgb_value[15:8];", ['P_read_8014_led_red']),
+    ('peripherals_rgb', 'peripherals.v', "6'h15: data_out <= rgb_value[15:8];", "6'h15: data_out <= rgb_value[7:0];", ['P_read_8015_led_green']),
+    ('peripherals_rgb', 'peripherals.v', "6'h16: data_out <= rgb_value[7:0];", "6'h16: data_out <= rgb_value[23:16];", ['P_read_8016_led_blue']),
+    ('peripherals_rgb', 'peripherals.v', '  if (reset)\n    rgb_value <= 0;', '  if (reset && write_enable)\n    rgb_value <= 0;', ['P_rgb_reset']),
+    ('peripherals_rgb', 'peripherals.v', 'assign rgb = rgb_value;', "assign rgb = { rgb_value[23:1], 1'b0 };", ['P_pin_rgb']),
 ]

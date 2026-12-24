@@ -32,13 +32,15 @@ CPU = ["../src/" + f for f in ("w65c832.v", "addressing_mode.v", "reg_mode.v")]
 SYSTEM = ["../src/" + f for f in ("memory_bus.v", "peripherals.v", "ram.v", "rom.v",
                                   "sd_card.v", "spi.v", "uart.v")]
 BUILDS = {
-    "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v"] + SYSTEM),
+    "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
     "cputest": ("cputest_top", "cputest.cst",
-                ["rtl/cputest_top.v", "rtl/cputest_memory_bus.v", "rtl/serial.v"]),
+                ["rtl/cputest_top.v", "rtl/cputest_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "sst": ("cputest_top", "cputest.cst",
-            ["rtl/cputest_top.v", "rtl/sst_memory_bus.v", "rtl/serial.v"]),
-    "iotest": ("iotest_top", "tang20k.cst", ["rtl/iotest_top.v", "rtl/tang20k_top.v"] + SYSTEM),
+            ["rtl/cputest_top.v", "rtl/sst_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
+    "iotest": ("iotest_top", "tang20k.cst",
+               ["rtl/iotest_top.v", "rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
 }
+DEFINES = "-DTANG_NANO -DRGB_LED"
 
 
 def tool(*command):
@@ -76,8 +78,8 @@ def netlist(name, out):
     """The design as plain Verilog for simulation (Icarus does not accept the
     double parameter in ../src/addressing_mode.vinc)."""
     top, _, sources = BUILDS[name]
-    tool("yosys", "-q", "-p", "read_verilog -defer -DTANG_NANO -I../src %s; hierarchy -top %s; "
-         "proc; write_verilog -noattr %s" % (" ".join(sources + CPU), top, out))
+    tool("yosys", "-q", "-p", "read_verilog -defer %s -I../src %s; hierarchy -top %s; "
+         "proc; write_verilog -noattr %s" % (DEFINES, " ".join(sources + CPU), top, out))
 
 
 def build(name):
@@ -92,8 +94,8 @@ def build(name):
         note = ", ROM %d bytes" % assemble("build/iotest.asm", "build/iotest")
     base = "build/" + name + (seed and "_" + seed)
     tool("yosys", "-q", "-l", base + ".ylog", "-p",
-         "read_verilog -defer -DTANG_NANO -I../src %s; synth_gowin -top %s -family gw2a -json %s.json"
-         % (" ".join(sources + CPU), top, base))
+         "read_verilog -defer %s -I../src %s; synth_gowin -top %s -family gw2a -json %s.json"
+         % (DEFINES, " ".join(sources + CPU), top, base))
     log = tool("nextpnr-himbaechel", "--json", base + ".json", "--write", base + "_pnr.json",
                "--freq", "27", "--vopt", "family=GW2A-18C", "--vopt", "cst=" + pins,
                "--device", DEVICE, *(["--seed", seed] if seed else []))

@@ -13,6 +13,10 @@
 //                  between the last two (12 bits)
 //             0 1  SPI 1 clock, the same, while CS is 1
 //             1 1  LED pins, 6 bits each: was high, was low, 0, was wrong
+//             With PORT1 bit 3 = 1, for the color LED (PORT0 bit 0 selects):
+//             0    color of the last frame on its pin: red, green, blue
+//             1    number of frames (8 bits), of frames with a wrong time or
+//                  length (8 bits, stops at 255), 0
 //   PORT1     bit 3 = IRQ, bit 2 = NMI, bit 1 = reset the CPU and start it from the
 //             SD card, as with the program select button.
 // The pins of S1 and S2 are only read: a pressed button connects them to 3.3 V.
@@ -44,7 +48,8 @@ module iotest_top
   inout        spi_mosi_1,
   inout        spi_miso_1,
   inout        irq_n,
-  inout        nmi_n
+  inout        nmi_n,
+  inout        rgb_led
 );
 
 // _d is driven onto the pin, _p is read from the pin.
@@ -56,6 +61,7 @@ wire spi_clk_0_d, spi_mosi_0_d, spi_miso_0_d, spi_clk_0_p, spi_mosi_0_p, spi_mis
 wire spi_cs_1_d, spi_clk_1_d, spi_mosi_1_d, spi_miso_1_d;
 wire spi_cs_1_p, spi_clk_1_p, spi_mosi_1_p, spi_miso_1_p;
 wire program_select_p, irq_n_p, nmi_n_p;
+wire rgb_led_d, rgb_led_p;
 reg  from_sd = 0;
 
 IOBUF pin_led[5:0]    (.IO(led_n),          .I(led_d),        .O(led_p),            .OEN(1'b0));
@@ -76,6 +82,7 @@ IOBUF pin_spi_miso_1  (.IO(spi_miso_1),     .I(spi_miso_1_d), .O(spi_miso_1_p), 
 IOBUF pin_select      (.IO(program_select), .I(~from_sd),     .O(program_select_p), .OEN(1'b0));
 IOBUF pin_irq_n       (.IO(irq_n),          .I(~ioport_p[4]), .O(irq_n_p),          .OEN(1'b0));
 IOBUF pin_nmi_n       (.IO(nmi_n),          .I(~ioport_p[3]), .O(nmi_n_p),          .OEN(1'b0));
+IOBUF pin_rgb_led     (.IO(rgb_led),        .I(rgb_led_d),    .O(rgb_led_p),        .OEN(1'b0));
 
 reg [1:0] start_sync = 0;
 reg [7:0] reset_count = 8'hff;
@@ -116,7 +123,8 @@ tang20k_top #(
   .spi_mosi_1     (spi_mosi_1_d),
   .spi_miso_1     (spi_miso_1_p),
   .irq_n          (irq_n_p),
-  .nmi_n          (nmi_n_p)
+  .nmi_n          (nmi_n_p),
+  .rgb_led        (rgb_led_d)
 );
 
 // LED pins against ../README.md: on = low, PORT0 bit 0, PORT1 bits 0 to 3, SD card
@@ -132,6 +140,13 @@ always @(posedge clk) begin
   led_low <= led_low | ~led_now;
   if (reset_count == 0) led_wrong <= led_wrong | (led_diff & (led_now ^ led_want));
 end
+
+// Color LED.
+wire [23:0] rgb_color;
+wire [7:0]  rgb_frames, rgb_bad;
+ws2812_meter meter_rgb(
+  .clk(clk), .din(rgb_led_p), .color(rgb_color), .frames(rgb_frames), .bad(rgb_bad)
+);
 
 // SPI clocks.
 wire [23:0] sclk_0, sclk_1;
@@ -159,11 +174,14 @@ always @(posedge clk) begin
 
   sclk_before <= spi_clk_1_p;
   if (spi_cs_1_p)
-    case (ioport_p[1:0])
+    case ({ ioport_p[4], ioport_p[1:0] })
       0: shift <= { same, period };
       1: shift <= sclk_0;
       2: shift <= sclk_1;
       3: shift <= { led_high, led_low, 6'b0, led_wrong };
+      4: shift <= rgb_color;
+      5: shift <= { rgb_frames, rgb_bad, 8'h00 };
+      default: shift <= 0;
     endcase
   else if (sclk_before && !spi_clk_1_p) shift <= shift << 1;
 end
@@ -199,6 +217,64 @@ always @(posedge clk) begin
     period <= count + 1;
     count <= 0;
   end
+end
+
+endmodule
+
+// What a WS2812B sees on its pin, for a 27 MHz clock. The limits are those of
+// the data sheet, in clocks: bit 0 high 7 to 14 and low 19 to 27, bit 1 high 18
+// to 25 and low 9 to 16, a frame ends after 300 us low. A frame is 24 bits:
+// green, red, blue. bad counts wrong times and frames of another length.
+module ws2812_meter
+(
+  input             clk,
+  input             din,
+  output reg [23:0] color = 0,    // red, green, blue
+  output reg [7:0]  frames = 0,
+  output reg [7:0]  bad = 0
+);
+
+localparam END_CLKS = 8100;
+
+reg        last = 0;
+reg [13:0] count = 0;           // clocks at this level
+reg        one = 0;             // the last bit was 1
+reg [4:0]  bits = 0;
+reg [23:0] shift = 0;
+reg        wrong;
+
+wire rise = din && !last;
+wire fall = !din && last;
+wire frame_end = !din && !last && count == END_CLKS;
+
+always @* begin
+  wrong = 0;
+  if (fall) wrong = !((count >= 7 && count <= 14) || (count >= 18 && count <= 25));
+  if (rise && bits != 0)
+    wrong = one ? !(count >= 9 && count <= 16) : !(count >= 19 && count <= 27);
+  if (frame_end) wrong = bits != 0 && bits != 24;
+end
+
+always @(posedge clk) begin
+  last <= din;
+  if (din != last) count <= 1;
+  else if (count != 14'h3fff) count <= count + 1;
+
+  if (fall) begin
+    one   <= count >= 18;
+    shift <= { shift[22:0], count >= 18 };
+    if (bits != 25) bits <= bits + 1;
+  end
+
+  if (frame_end) begin
+    if (bits == 24) begin
+      color  <= { shift[15:8], shift[23:16], shift[7:0] };
+      frames <= frames + 1;
+    end
+    bits <= 0;
+  end
+
+  if (wrong && bad != 8'hff) bad <= bad + 1;
 end
 
 endmodule

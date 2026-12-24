@@ -12,7 +12,8 @@
 //   CAPTURE  starts when the CPU reads the expected next address: fixed
 //            instructions that push all registers. The writes are logged.
 //
-// Serial, 1 Mbaud 8N1. '?' answers 'S'. A test is
+// Serial, 1 Mbaud 8N1. '?' answers 'S'. 'L' red green blue sets the color LED
+// and answers 'K'. A test is
 //   'T' n setup[n] next24 m {address24 data8}[m]       (low byte first)
 // and the answer is
 //   status  1 = reached next24, 2 = did not (the CPU is reset after that)
@@ -55,6 +56,7 @@ module memory_bus
   input  sd_card_do,
   output sd_card_clk,
   output sd_card_cs,
+  output reg [23:0] rgb = 0,   // color LED: red, green, blue
   input  reset
 );
 
@@ -94,7 +96,7 @@ localparam P_IDLE = 0, P_SETUP = 1, P_TEST = 2, P_CAPTURE = 3;
 reg [1:0] phase = P_IDLE;
 
 localparam H_COMMAND = 0, H_SETUP_LEN = 1, H_SETUP = 2, H_NEXT = 3, H_ENTRY_LEN = 4,
-           H_ENTRY = 5, H_START = 6, H_RUN = 7, H_ANSWER = 8, H_RESET = 9;
+           H_ENTRY = 5, H_START = 6, H_RUN = 7, H_ANSWER = 8, H_RESET = 9, H_LED = 10;
 reg [3:0]  host = H_COMMAND;
 reg [6:0]  count = 0;
 reg [1:0]  part = 0;
@@ -224,6 +226,18 @@ always @(posedge raw_clk) begin
           fifo_out <= fifo_out + 1;
           if (fifo_data == "T") host <= H_SETUP_LEN;
           if (fifo_data == "?") begin tx_data <= "S"; tx_start <= 1; end
+          if (fifo_data == "L") host <= H_LED;
+        end
+      end
+    H_LED:
+      if (fifo_ready) begin
+        fifo_out <= fifo_out + 1;
+        rgb <= { rgb[15:0], fifo_data };
+        part <= part + 1;
+        if (part == 2) begin
+          tx_data <= "K";
+          tx_start <= 1;
+          host <= H_COMMAND;
         end
       end
     H_SETUP_LEN:

@@ -6,6 +6,9 @@
   python board.py ram
   python board.py irq
 
+The color LED is blue while klaus, ram or irq runs, then green after a pass and
+red after a failure or an error, also when the build does not answer.
+
 Needs pyserial. The FPGA is loaded with openFPGALoader into SRAM only, never
 into flash, so a power cycle brings back what was on the board.
 """
@@ -29,6 +32,7 @@ import build  # noqa: E402
 
 LOADER = shutil.which("openFPGALoader") or r"C:\msys64\ucrt64\bin\openFPGALoader.exe"
 CLOCK = 27e6
+BLUE, GREEN, RED = (0, 0, 0x10), (0, 0x10, 0), (0x10, 0, 0)     # dim: the LED is bright
 
 
 def find_port():
@@ -48,6 +52,28 @@ def load(bitstream):
     print("loaded", bitstream)
 
 
+def set_led(port, color):
+    """Set the color LED, (red, green, blue), with the command 'L'."""
+    port.write(b"L" + bytes(color))
+    answer = port.read(1)
+    if answer != b"K":
+        raise IOError("the color LED command got no answer: %r" % answer)
+
+
+def red_on_exit(port):
+    """For a tool that stops with an error: make the LED red if the link still
+    works. The FPGA ignores 'L' while it sends data, so first read until the link
+    is quiet, at most 3 s. Never raises: the caller's error message must stay."""
+    try:
+        port.timeout = port.write_timeout = 0.2
+        end = time.time() + 3
+        while port.read(4096) and time.time() < end:
+            pass
+        set_led(port, RED)
+    except BaseException:
+        print("the color LED could not be set to red", file=sys.stderr)
+
+
 class CpuTest:
     """The serial link of rtl/cputest_memory_bus.v."""
 
@@ -61,6 +87,7 @@ class CpuTest:
         self.port.write(b"?")
         answer = self.port.read(1)
         if answer != b"V":
+            red_on_exit(self.port)          # the single step build takes 'L' too
             sys.exit("the CPU test build does not answer: %r" % answer)
 
     def _get(self, count):
@@ -159,10 +186,9 @@ def ramtest_image(origin, mask, seed):
 ramtest_image.code = {}
 
 
-def ram(args):
+def ram(cpu, args):
     """Every address of the 64 KB: a write must change only its own byte. See
     asm/ramtest.asm."""
-    cpu = CpuTest(args.port)
     cpu.port.write(b"P\0")
     cpu._ok()
     errors = collections.Counter()
@@ -205,9 +231,8 @@ IRQ_MODES = ["6502", "65816", "65832 E8=1", "65832 E8=0"]
 IRQ_KINDS = ["IRQ", "NMI, I = 1", "IRQ, I = 1"]
 
 
-def irq(args):
+def irq(cpu, args):
     """asm/irqtest.asm: an interrupt at every clock of a program, in every mode."""
-    cpu = CpuTest(args.port)
     with open(os.path.join(build.HERE, "asm", "irqtest.asm")) as fp:
         code = assemble(fp.read(), 65536)
 
@@ -245,8 +270,7 @@ def show(end):
     return {None: "no end", "STP": "STP"}.get(end) or "%04X" % end
 
 
-def klaus(args):
-    cpu = CpuTest(args.port)
+def klaus(cpu, args):
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
         suites = klaus_images.build(args.dir, folder)
@@ -277,6 +301,19 @@ def klaus(args):
     return failed
 
 
+def with_led(port, test):
+    """Runs test(), which returns the number of failures, with the color LED as
+    the header says."""
+    try:
+        set_led(port, BLUE)
+        failed = test()
+        set_led(port, RED if failed else GREEN)
+    except BaseException:
+        red_on_exit(port)
+        raise
+    return failed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -293,7 +330,9 @@ def main():
     if args.command == "load":
         load(args.bitstream)
         return 0
-    return {"klaus": klaus, "ram": ram, "irq": irq}[args.command](args)
+    cpu = CpuTest(args.port)
+    test = {"klaus": klaus, "ram": ram, "irq": irq}[args.command]
+    return with_led(cpu.port, lambda: test(cpu, args))
 
 
 if __name__ == "__main__":

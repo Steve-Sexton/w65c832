@@ -37,6 +37,9 @@ module peripherals
   output uart_tx_0,
   input  uart_rx_0,
   input [7:0] load_count,
+`ifdef RGB_LED
+  output [23:0] rgb,   // color LED: red 23:16, green 15:8, blue 7:0
+`endif
   input reset
 );
 
@@ -59,6 +62,12 @@ assign ioport_1 = ioport_b[0];
 assign ioport_2 = ioport_b[1];
 assign ioport_3 = ioport_b[2];
 assign ioport_4 = ioport_b[3];
+
+`ifdef RGB_LED
+// Color LED registers 0x8014 (red), 0x8015 (green) and 0x8016 (blue).
+reg [23:0] rgb_value = 0;
+assign rgb = rgb_value;
+`endif
 
 // SPI 0.
 wire [7:0] spi_rx_buffer_0;
@@ -192,10 +201,29 @@ always @(posedge raw_clk) begin
         6'h11: data_out <= spi_cs_1;
         6'h12: data_out <= spi_divisor_1;
         6'h13: data_out <= load_count;
+`ifdef RGB_LED
+        6'h14: data_out <= rgb_value[23:16];
+        6'h15: data_out <= rgb_value[15:8];
+        6'h16: data_out <= rgb_value[7:0];
+`endif
       endcase
     end
   end
 end
+
+`ifdef RGB_LED
+// Writes to the color LED registers. Reset wins over a write: the CPU can keep
+// write_enable while it is in reset.
+always @(posedge raw_clk)
+  if (reset)
+    rgb_value <= 0;
+  else if (write_enable)
+    case (address[5:0])
+      6'h14: rgb_value[23:16] <= data_in;
+      6'h15: rgb_value[15:8]  <= data_in;
+      6'h16: rgb_value[7:0]   <= data_in;
+    endcase
+`endif
 
 spi spi_0
 (

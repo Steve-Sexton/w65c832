@@ -59,6 +59,10 @@ module w65c832
   input  nmi,
 `endif
 `endif
+`ifdef RGB_LED
+  // Color LED registers: red 23:16, green 15:8, blue 7:0.
+  output [23:0] rgb,
+`endif
   input  uart_rx_0
 );
 
@@ -2284,6 +2288,9 @@ memory_bus #(
   .sd_card_clk    (sd_card_clk),
   .sd_card_cs     (sd_card_cs),
   //.debug          (debug),
+`ifdef RGB_LED
+  .rgb            (rgb),
+`endif
   .reset          (mem_bus_reset)
 );
 

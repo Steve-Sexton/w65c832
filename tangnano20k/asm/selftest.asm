@@ -4,6 +4,8 @@
 ;; tests that need 32 bit registers, memory and math. The results go to the USB
 ;; serial port (115200 8N1). Then it counts on the LEDs, prints a line about
 ;; once a second with the state of button S2, and echoes received bytes.
+;; The color LED is blue while the tests run. After them it is green when all
+;; passed, and blinks red when one failed.
 ;; Ctrl-S reads the SD card. Ctrl-B receives up to 3072 bytes without an echo and
 ;; prints their number and a checksum.
 ;;
@@ -16,6 +18,10 @@ BUTTON        equ 0x8000
 PORT0         equ 0x8008
 PORT1         equ 0x800a
 LOAD_COUNT    equ 0x8013
+LED_RED       equ 0x8014
+LED_GREEN     equ 0x8015
+LED_BLUE      equ 0x8016
+LED_DIM       equ 0x10  ; the color LED is very bright
 UART_TX       equ 0x800b
 UART_RX       equ 0x800c
 UART_CTL      equ 0x800d
@@ -58,6 +64,9 @@ start:
   sep #0x20
   sta PORT0              ; LEDs off
   sta PORT1
+  lda.b #LED_DIM
+  sta LED_BLUE           ; the tests run
+  lda.b #0
   rep #0x20
 
   ldx.l #s_banner - strings
@@ -264,8 +273,16 @@ rt_next:
   jsr passfail
 
   ;; ---- Summary ----
+  sep #0x20
+  lda.b #0
+  sta LED_BLUE
+  rep #0x20
   lda FAILS
   bne summary_fail
+  sep #0x20
+  lda.b #LED_DIM
+  sta LED_GREEN
+  rep #0x20
   ldx.l #s_allpass - strings
   jsr puts
   jmp summary_done
@@ -302,6 +319,18 @@ led_set:
   lsr
   sta PORT1              ; bits 3:0: LEDs 1 to 4
   rep #0x20
+
+  lda FAILS
+  beq no_red
+  lda TICKS              ; color LED: red and off in turn
+  and.l #1
+  sep #0x20
+  beq red_off
+  lda.b #LED_DIM
+red_off:
+  sta LED_RED
+  rep #0x20
+no_red:
 
   lda TICKS
   and.l #3

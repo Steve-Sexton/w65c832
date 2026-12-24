@@ -36,6 +36,21 @@ spi_port f_port1 (.clk(raw_clk), .write(write_enable), .first(f_first), .start_r
   .tx(spi_1_data_tx), .divisor(spi_1_divisor), .waited(spi_1_s_wait), .last_div(spi_1_s_div), .age(spi_1_s_age),
   .f_tx(x_tx1), .f_known(x_known1), .f_div(x_div1), .must_be_busy(x_busy1), .must_be_idle(x_idle1));
 
+`ifdef RGB_LED
+// The color LED registers: red, green, blue. 0 at power-up and after a reset.
+reg [23:0] r_rgb = 0;
+reg f_was_reset = 0;
+always @(posedge raw_clk) begin
+  f_was_reset <= reset;
+  if (reset) r_rgb <= 0;
+  else if (write_enable) case (address)
+    6'h14: r_rgb[23:16] <= data_in;
+    6'h15: r_rgb[15:8]  <= data_in;
+    6'h16: r_rgb[7:0]   <= data_in;
+  endcase
+end
+`endif
+
 // ==== UART ====
 wire f_read_rx = f_read && address == 6'h0c;
 // The CPU takes data_out at the end of the second clock of a read. That is the
@@ -72,6 +87,11 @@ always @(posedge raw_clk) begin
     6'h11: begin f_want <= { 7'd0, r_cs1 }; f_ok <= r_cs1_known; end
     6'h12: f_want <= { 5'd0, x_div1 };
     6'h13: f_want <= load_count;
+`ifdef RGB_LED
+    6'h14: f_want <= r_rgb[23:16];
+    6'h15: f_want <= r_rgb[15:8];
+    6'h16: f_want <= r_rgb[7:0];
+`endif
     default: f_ok <= 0;                                        // no register to read
   endcase
 end
@@ -121,6 +141,18 @@ wire [17:0] f_two = 2 * f_run;          // two half periods, at a change
     6'h13: `PROVE(P_read_8013_load_count, f_good)
     default: ;
   endcase
+`ifdef RGB_LED
+  if (f_was_read) case (f_ra)
+    6'h14: `PROVE(P_read_8014_led_red, f_good)
+    6'h15: `PROVE(P_read_8015_led_green, f_good)
+    6'h16: `PROVE(P_read_8016_led_blue, f_good)
+    default: ;
+  endcase
+  `PROVE(P_pin_rgb, rgb == r_rgb)
+  if (f_was_reset) `PROVE(P_rgb_reset, rgb == 24'd0)
+  `COVER(io_rgb_set, rgb != 0 && f_was_read && f_ra == 6'h14)
+  `COVER(io_rgb_reset, reset && r_rgb != 0)
+`endif
   // ---- pins ----
   `PROVE(P_pin_port0, ioport_0 == r_port0[0])
   `PROVE(P_pin_port1, { ioport_4, ioport_3, ioport_2, ioport_1 } == r_port1[3:0])

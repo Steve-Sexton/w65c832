@@ -7,8 +7,11 @@
   tb_ramtest   asm/ramtest.asm, also with planted errors
   tb_irqtest   asm/irqtest.asm in the 4 CPU modes, IRQ, NMI and masked IRQ
   tb_sst       single step build with vectors from 28 files, and damaged ones
-  tb_iotest    whole design with SD card model, SPI, speaker; also with 14
-               defects, each of which must fail its own group and no other
+  test_led     color LED logic of the PC tools with a fake link; also with GREEN
+               and RED swapped, which must fail
+  tb_ws2812    color LED driver against the WS2812B times; also with 6 defects
+  tb_iotest    whole design with SD card model, SPI, speaker, color LED; also
+               with 18 defects, each of which must fail its own groups and no other
 
 Works in a temporary folder and deletes it.
 """
@@ -39,8 +42,8 @@ import singlestep_board  # noqa: E402
 def compile_bench(folder, bench, memory):
     out = os.path.join(folder, bench + ".vvp")
     files = [os.path.join(TB, bench + ".v")] + [os.path.join(HERE, "rtl", f) for f in
-                                                ("cputest_top.v", memory, "serial.v")]
-    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-I.", "-s", bench, "-o", out]
+                                                ("cputest_top.v", memory, "serial.v", "ws2812.v")]
+    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-I.", "-s", bench, "-o", out]
                    + files + run_cpu_tests.CPU, cwd=run_cpu_tests.SRC, check=True)
     return out
 
@@ -55,18 +58,72 @@ def hex_file(path, data):
         fp.write("".join("%02x\n" % b for b in data))
 
 
+def led_tools(swap):
+    """test_led.py, or the same with GREEN and RED swapped in the tools."""
+    result = subprocess.run([sys.executable, "-B", os.path.join(TB, "test_led.py")]
+                            + ["--swap"] * swap, capture_output=True, text=True)
+    bad = [x for x in result.stdout.splitlines() if x.startswith("FAIL")]
+    if swap:
+        ok = result.returncode == 1 and bool(bad)
+        return ok, "defect GREEN and RED swapped: %s" % ("found" if ok else "NOT found")
+    return result.returncode == 0, ("colors of board.py and singlestep_board.py" if not result.returncode
+                                    else " | ".join(bad) or result.stderr[-600:])
+
+
+# name, text in rtl/ws2812.v, damaged text
+LED_DEFECTS = [
+    ("short 0", "T0_HIGH = 11", "T0_HIGH = 5"),
+    ("long 1", "T1_HIGH = 22", "T1_HIGH = 28"),
+    ("short reset", "GAP_CLKS = 8192", "GAP_CLKS = 2048"),
+    ("low bit first", "shift <= shift << 1;", "shift <= shift >> 1;"),
+    ("red first", "{ rgb[15:8], rgb[23:16], rgb[7:0] }", "rgb"),
+    ("color not held", "out <= count < (shift[23] ?", "out <= count < (rgb[23 - bits] ?"),
+]
+
+
+def ws2812(folder, number):
+    """tb_ws2812 with the driver, or with a copy of it that has a defect."""
+    with open(os.path.join(HERE, "rtl", "ws2812.v")) as fp:
+        text = fp.read()
+    name = "none"
+    if number:
+        name, old, new = LED_DEFECTS[number - 1]
+        if text.count(old) != 1:
+            return False, "defect %d does not fit ws2812.v" % number
+        text = text.replace(old, new)
+    path = os.path.join(folder, "ws2812_%d.v" % number)
+    with open(path, "w") as fp:
+        fp.write(text)
+    vvp = os.path.join(folder, "ws2812_%d.vvp" % number)
+    subprocess.run(["iverilog", "-g2012", "-s", "tb_ws2812", "-o", vvp,
+                    os.path.join(TB, "tb_ws2812.v"), path], check=True)
+    out = simulate(folder, vvp)
+    passed = "tb_ws2812: ALL TESTS PASSED" in out
+    if number:
+        return not passed and "FAIL" in out, "defect %s: %s" % (name, "NOT found" if passed else "found")
+    return passed, "timing, bit order, color held in a frame" if passed else out[-600:]
+
+
 def sst(folder, vectors):
     tests = [t for t in singlestep_board.sst_tests(vectors, 1, 5) if t.op not in (0x44, 0x54)][::18]
     packets = [singlestep_board.packet(t) for t in tests]
+    def led(fp, color):             # the command 'L', then wait for its 'K'
+        fp.write("".join("%03x\n" % b for b in b"L" + bytes.fromhex(color)) + "101\n")
+
     with open(os.path.join(folder, "build", "sst_in.txt"), "w") as fp:
+        led(fp, "123456")
         for data, addresses in packets:
             fp.write("".join("%03x\n" % b for b in data))
             fp.write("%03x\n" % (0x100 | 22 + len(addresses)))     # wait for this many bytes
+        led(fp, "8001a5")           # also after tests
         fp.write("200\n")
-    simulate(folder, compile_bench(folder, "tb_sst", "sst_memory_bus.v"))
+    out = simulate(folder, compile_bench(folder, "tb_sst", "sst_memory_bus.v"))
     with open(os.path.join(folder, "build", "sst_out.txt")) as fp:
         # The log of a test that stops (WAI, STP) was never written: x.
         answer = bytes(int(x, 16) if "x" not in x else 0 for x in fp.read().split())
+    if answer[:1] != b"K" or answer[-1:] != b"K" or "LED 8001a5" not in out:
+        return False, "the command 'L' failed: %r" % out[-200:]
+    answer = answer[1:-1]
     good = caught = at = 0
     for t, (_, addresses) in zip(tests, packets):
         part = answer[at:at + 22 + len(addresses)]
@@ -84,9 +141,10 @@ def sst(folder, vectors):
         good, len(tests), caught, len(tests))
 
 
-# groups that must fail, file, text, damaged text
+# groups that must fail, file, text, damaged text. Group 11 also fails when the
+# program sees an SPI error (red LED) or does not get to the end.
 IO_DEFECTS = [
-    ([1], "peripherals.v", "(spi_tx_buffer_0),", "(spi_tx_buffer_0 & 8'h7f),"),
+    ([1, 11], "peripherals.v", "(spi_tx_buffer_0),", "(spi_tx_buffer_0 & 8'h7f),"),
     ([2], "peripherals.v", "speaker_value_m <= ~speaker_toggle", "speaker_value_m <= speaker_toggle"),
     ([2], "peripherals.v", "speaker_value_m <= ~speaker_toggle", "speaker_value_m <= 0"),
     ([3], "sd_card.v", "<= address[23:16]", "<= { 1'b0, address[22:16] }"),
@@ -95,11 +153,16 @@ IO_DEFECTS = [
     ([5], "iotest_top.v", "(a[7:0] & a[15:8])", "(a[7:0] & a[15:8]) + (a == 24'h123700)"),
     ([6], "w65c832.v", "16'hfffa, 16'hffea, 16'hffda", "16'hfffa, 16'hffe8, 16'hffda"),
     ([6], "w65c832.v", "flags[FLAG_E8] <= flag_c;", "flags[FLAG_E8] <= flag_c || (!flag_v && !is_emulation_8);"),
-    ([3, 4, 5, 6, 7, 9], "sd_card.v", "8'h95", "8'h00"),
+    ([3, 4, 5, 6, 7, 9, 11], "sd_card.v", "8'h95", "8'h00"),
     ([8], "peripherals.v", ".sclk     (spi_clk_0)", ".sclk     ()"),
     ([8], "spi.v", "assign step = divisor == 0 ||", "assign step = 1 ||"),
     ([9], "tang20k_top.v", "~{ ~sd_dat3, ioport }", "~{ ~sd_dat3, ioport[4:2], ioport[0], ioport[1] }"),
     ([9], "iotest_top.v", ".I(led_d),        .O(led_p),            .OEN(1'b0)", ".I(led_d), .O(led_p), .OEN(6'h20)"),
+    # color LED: red and green swapped, bit order, timing, a register that reads wrong
+    ([11], "ws2812.v", "{ rgb[15:8], rgb[23:16], rgb[7:0] }", "rgb"),
+    ([11], "ws2812.v", "shift <= shift << 1;", "shift <= shift >> 1;"),
+    ([11], "ws2812.v", "T0_HIGH = 11", "T0_HIGH = 5"),
+    ([11], "peripherals.v", "data_out <= rgb_value[15:8];", "data_out <= rgb_value[23:16];"),
 ]
 
 
@@ -107,10 +170,11 @@ def iotest(folder, number):
     """The iotest build, or a copy with a defect. A copy needs its own folder."""
     work = os.path.join(folder, "iotest%d" % number)
     os.makedirs(work)
-    names = ["iotest_top.v", "tang20k_top.v"] + run_cpu_tests.BOARD
+    rtl = ["iotest_top.v", "tang20k_top.v", "ws2812.v"]
+    names = rtl + run_cpu_tests.BOARD
     expected, *changed = IO_DEFECTS[number - 1] if number else ([], "", "", "")
     for name in names:
-        with open(os.path.join(HERE, "rtl", name) if name in names[:2]
+        with open(os.path.join(HERE, "rtl", name) if name in rtl
                   else os.path.join(run_cpu_tests.SRC, name)) as fp:
             text = fp.read()
         if name == changed[0]:
@@ -119,7 +183,7 @@ def iotest(folder, number):
             text = text.replace(*changed[1:])
         with open(os.path.join(work, name), "w") as fp:
             fp.write(text)
-    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
+    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
                     "-Ptb_iotest.ROM=\"../build/iotest.txt\"", "-o", "io.vvp",
                     os.path.join(TB, "tb_iotest.v")] + names, cwd=work, check=True)
     simulate(work, "io.vvp")
@@ -129,7 +193,7 @@ def iotest(folder, number):
     failed = iotest_board.judge(text, 95, 3, lines.append)
     if number:
         return failed == expected, "defect %d: groups %s fail" % (number, failed)
-    return not failed, "10 of 10 groups right" if not failed else " | ".join(lines)
+    return not failed, "11 of 11 groups right" if not failed else " | ".join(lines)
 
 
 def main():
@@ -157,6 +221,8 @@ def main():
         jobs = [("tb_cputest", lambda: bench("tb_cputest")),
                 ("tb_ramtest", lambda: bench("tb_ramtest")),
                 ("tb_sst", lambda: sst(folder, sys.argv[1]))]
+        jobs += [("test_led", lambda s=s: led_tools(s)) for s in (False, True)]
+        jobs += [("tb_ws2812", lambda n=n: ws2812(folder, n)) for n in range(len(LED_DEFECTS) + 1)]
         jobs += [("tb_iotest", lambda n=n: iotest(folder, n)) for n in range(len(IO_DEFECTS) + 1)]
         jobs += [("tb_irqtest", lambda m=m, k=k: bench("tb_irqtest", "+mode=%d" % m, "+kind=%d" % k,
                                                        "+first=300", "+last=301"))

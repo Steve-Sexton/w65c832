@@ -78,7 +78,11 @@ always @(posedge clk) begin
       if (stop) begin enable <= 0; we <= 0; reset <= 1; end
     end
     else if (enable) begin enable <= 0; we <= 0; end
+`ifdef RGB_LED
+    else if (r[15:0] == 7) reset <= 1;                  // more resets: the LED registers
+`else
     else if (r[17:0] == 7) reset <= 1;
+`endif
     else if (r[2:0] != 0) begin enable <= 1; we <= next_we; addr <= next; data <= r[31:24]; end
   end
 end
@@ -108,7 +112,11 @@ reg [31:0] r2 = 0; always @(posedge clk) r2 <= any(0);
 reg btn = 0; reg [7:0] count = 0;
 assign halt = 0;
 always @* begin
+`ifdef RGB_LED
+  next = { 18'h0, r2[7:6] == 0 ? r2[5:0] : { 1'b0, r2[4:0] % 5'd23 } };
+`else
   next = { 18'h0, r2[7:6] == 0 ? r2[5:0] : { 1'b0, r2[4:0] % 5'd20 } };
+`endif
   if (r2[8] && r2[15:9] < 60) next = r2[9] ? 24'h03 : r2[10] ? 24'h10 : r2[11] ? 24'h0c : 24'h0d;
   next_we = r2[16];
 end

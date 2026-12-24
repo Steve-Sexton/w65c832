@@ -6,6 +6,8 @@
 
 Each test sets every register, runs one instruction on the FPGA and compares
 A, X, Y, S, D, DBR, PBR, PC, P, E8, E16 and all memory bytes with the vector.
+The color LED is blue during the run, then green when all tests passed and red
+after a failure, an error or a run with no test. A run with no test is a failure.
 """
 import argparse
 import collections
@@ -196,7 +198,25 @@ def run(tests, port, show):
     link.reset_input_buffer()
     link.write(b"?")
     if link.read(1) != b"S":
+        board.red_on_exit(link)             # the CPU test build takes 'L' too
         sys.exit("the single step build does not answer")
+
+    count = wrong = 0
+
+    def all_tests():
+        nonlocal count, wrong
+        count, wrong = run_tests(link, tests, show)
+        return wrong or not count
+
+    board.with_led(link, all_tests)
+    if not count:
+        print("FAIL: no test was run. Check the folder or the file that you gave.")
+        return 1
+    return wrong
+
+
+def run_tests(link, tests, show):
+    """-> number of tests, number that failed."""
     total = collections.Counter()
     failed = collections.Counter()
     examples = {}
@@ -234,7 +254,7 @@ def run(tests, port, show):
     count, wrong = sum(total.values()), sum(failed.values())
     print("%d opcode/mode groups, %d tests, %d passed, %d failed, %.0f s" %
           (len(total), count, count - wrong, wrong, time.time() - begin))
-    return wrong
+    return count, wrong
 
 
 def main():

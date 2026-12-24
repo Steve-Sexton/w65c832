@@ -7,9 +7,11 @@
 //   led_n[5]                SD card selected
 //   uart_tx / uart_rx       USB serial port, 115200 baud, 8N1
 //   sd_*                    microSD slot in SPI mode (bank 3 and up)
+//   rgb_led           color LED (WS2812), registers 0x8014 to 0x8016
 //   irq_n / nmi_n           interrupt requests on header pins 27 and 28, low =
 //                           request. The vectors are in bank 3, on the SD card.
-// The SPI, speaker and I/O pins are the ones of ../tangnano20k.cst.
+// The SPI, speaker and I/O pins are the ones of ../tangnano20k.cst, but
+// spi_clk_1 is on pin 72: the color LED has pin 79.
 module tang20k_top
 #(
   parameter ROM_FILE = "build/rom.txt",
@@ -38,7 +40,8 @@ module tang20k_top
   output       spi_mosi_1,
   input        spi_miso_1,
   input        irq_n,
-  input        nmi_n
+  input        nmi_n,
+  output       rgb_led
 );
 
 // The buttons, interrupt pins and the serial input are not synchronous to clk.
@@ -57,6 +60,10 @@ always @(posedge clk) begin
 end
 
 assign led_n = ~{ ~sd_dat3, ioport };
+
+// Color LED (WS2812): the registers 0x8014 to 0x8016.
+wire [23:0] rgb;
+ws2812 ws2812_0(.clk(clk), .rgb(rgb), .out(rgb_led));
 
 w65c832 #(
   .ROM_FILE          (ROM_FILE),
@@ -89,6 +96,7 @@ w65c832 #(
   .uart_tx_0             (uart_tx),
   .irq                   (irq_sync[1]),
   .nmi                   (nmi_sync[1]),
+  .rgb                   (rgb),
   .uart_rx_0             (rx_sync[1])
 );
 

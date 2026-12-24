@@ -84,6 +84,13 @@ def judge(text, first_note=60, sectors=17, show=print):
     check("LED pins: on and off seen on all 6, and as the README says", values("leds") == [["00FFF000"]],
           "" if values("leds") == [["00FFF000"]] else " %s" % values("leds"))
     check("the program started once", text.count("iotest") == 1)
+    # Registers read back and the color on the pin. Different bytes and bits show
+    # swapped colors and a wrong bit order. At the end: green, the program passed.
+    want = [[c, "00" + c] for c in ("123456", "8001A5", "FFFE7F", "000000")]
+    got = [values("rgb"), values("rgbbad"), values("lit")]
+    ok = got == [want, [["00"]], [["00001000"]]]
+    check("color LED: 4 colors, registers and pin, timing, green at the end", ok,
+          "" if ok else " %s" % got)
     return failed
 
 

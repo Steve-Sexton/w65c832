@@ -559,6 +559,19 @@ The peripherals area contains the following:
 * 0x8012: SPI_DIVISOR1: 0 to 7
 * 0x8013: SD card load count (number of times a page was loaded)
 
+Color LED registers, 8 bits each, read and write:
+
+| Address | Register |
+|---|---|
+| 0x8014 | Red |
+| 0x8015 | Green |
+| 0x8016 | Blue |
+
+* These registers exist only in builds with the define `RGB_LED`. The Tang Nano
+  20K builds have it. The iceFUN build does not.
+* Power-up and reset set them to 0 (LED off).
+* The LED on the Tang Nano 20K is very bright. A value of 0x10 is enough.
+
 The UART speed is set at build time: raw_clk divided by UART_CLKS_PER_BIT.
 The default (1250) gives 9600 baud at 12 MHz (iceFUN). The Tang Nano 20K build
 uses 115200 baud (27 MHz, 234). Reading from UART RX clears rx_ready.

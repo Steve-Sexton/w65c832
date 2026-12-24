@@ -44,12 +44,15 @@ Designs are loaded into SRAM only. A power cycle brings back what was in flash.
 | LED 0 | PORT0 bit 0 (0x8008) |
 | LEDs 1 to 4 | PORT1 bits 0 to 3 (0x800a) |
 | LED 5 | SD card selected |
-| Color LED (WS2812, pin 79) | Not used. See below |
+| Color LED (WS2812, pin 79) | Registers 0x8014 to 0x8016. See below |
 | USB serial port | 115200 baud, 8N1 |
 | Pins 27, 28 | IRQ and NMI, low = request. See below |
 | Pin 53 | Program select. Low at reset = start from the SD card (0xC000), not from ROM (0x4000) |
 
 The pins for the SPI ports, the speaker and the I/O ports are in `tang20k.cst`.
+
+**The clock of SPI port 1 (`spi_clk_1`) is on pin 72.** It is not on pin 79, as
+in `../tangnano20k.cst`, because the color LED has pin 79.
 
 ### Interrupts
 
@@ -66,9 +69,43 @@ The pins for the SPI ports, the speaker and the I/O ports are in `tang20k.cst`.
 
 ### Color LED
 
-The core has no driver for the color LED (WS2812). Its pin, 79, is also the clock
-of SPI port 1 (`spi_clk_1`). The LED can show random colors while SPI port 1 is in
-use.
+All four designs drive the color LED (WS2812, pin 79). `rtl/ws2812.v` sends the
+color all the time, so a change shows at once.
+
+| Design | Who sets the color |
+|---|---|
+| `system`, `iotest` | Programs, with the registers 0x8014 (red), 0x8015 (green), 0x8016 (blue) |
+| `cputest`, `sst` | The PC, with the serial command `L` red green blue |
+
+| Color | Self test (`asm/selftest.asm`) | `board.py`, `singlestep_board.py` | `iotest_board.py` |
+|---|---|---|---|
+| Off | After reset | After load | After reset |
+| Blue | The tests run | The tests run | |
+| Green | All 5 tests passed | Passed | The program saw no error |
+| Red | Blinks: a test failed | Failed, or an error | The program saw an error |
+
+- In `iotest`, the colors change fast while the program checks the LED. The last
+  color is the result.
+- The `iotest` program checks only its own results (SPI data and the LED). The PC
+  checks the rest. So the LED can be green while `iotest_board.py` reports a failure.
+- **For `selftest_board.py` and `iotest_board.py`, the result of the PC tool
+  decides.** The LED shows only the part that the program on the CPU checks. The
+  self test turns the LED green after its 5 tests. `selftest_board.py` then still
+  checks the tick lines, the received bytes and the echoed bytes. The LED stays
+  green if these checks fail.
+
+The LED can show a wrong color in these cases. Read the output of the tool.
+
+| Case | LED |
+|---|---|
+| A tool cannot open the serial port (wrong `--port`, port in use, bad arguments) | Keeps the last color, also an old green |
+| A tool is killed, or its window is closed | Stays blue |
+| The serial link breaks while the board has power | Stays blue |
+| A tool stops while it sends data to the board | Can stay blue |
+
+If you pull the USB cable and it is the only supply, the board has no power and
+the LED goes off.
+- The LED is very bright. The programs and tools use 0x10 of 0xFF.
 
 ### Other limits
 

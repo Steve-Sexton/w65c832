@@ -56,6 +56,9 @@ module memory_bus
   output sd_card_clk,
   output sd_card_cs,
   //output [15:0] debug,
+`ifdef RGB_LED
+  output [23:0] rgb,
+`endif
   input  reset
 );
 
@@ -154,6 +157,9 @@ peripherals #(.UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)) peripherals_0(
   .spi_miso_1   (spi_miso_1),
   .uart_tx_0    (uart_tx_0),
   .uart_rx_0    (uart_rx_0),
+`ifdef RGB_LED
+  .rgb          (rgb),
+`endif
   .load_count   (load_count),
   .reset        (reset)
 );

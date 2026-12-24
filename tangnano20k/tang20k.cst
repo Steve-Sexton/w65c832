@@ -59,8 +59,11 @@ IO_LOC "spi_mosi_1" 49;
 IO_PORT "spi_mosi_1" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
 IO_LOC "spi_miso_1" 86;
 IO_PORT "spi_miso_1" IO_TYPE=LVCMOS33 PULL_MODE=UP;
-IO_LOC "spi_clk_1" 79;
+IO_LOC "spi_clk_1" 72;
 IO_PORT "spi_clk_1" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+// Color LED (WS2812).
+IO_LOC "rgb_led" 79;
+IO_PORT "rgb_led" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
 IO_LOC "irq_n" 27;
 IO_PORT "irq_n" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 IO_LOC "nmi_n" 28;

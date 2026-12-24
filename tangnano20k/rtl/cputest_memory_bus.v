@@ -18,6 +18,8 @@
 //                             number of clocks in 0xBFFE (low) and 0xBFFF.
 //                             0: off. Answers 'K'
 //   '?'                       answers 'V'
+//   'L' red green blue        set the color LED, answers 'K'. Also while the
+//                             CPU runs.
 //
 // The core starts at 0x4000 after reset. The first three reads there return
 // JMP addr16 in place of the RAM. CPU writes are blocked until the first of
@@ -57,6 +59,7 @@ module memory_bus
   input  sd_card_do,
   output sd_card_clk,
   output sd_card_cs,
+  output reg [23:0] rgb = 0,   // color LED: red, green, blue
   input  reset
 );
 
@@ -121,7 +124,7 @@ always @(posedge raw_clk) begin
         cmd <= rx_data;
         arg <= 0;
         case (rx_data)
-          "W", "R", "G", "P": cstate <= C_ARGS;
+          "W", "R", "G", "P", "L": cstate <= C_ARGS;
           "S": begin run <= 0; tx_data <= "K"; tx_start <= 1; end
           "?": begin tx_data <= "V"; tx_start <= 1; end
           "I":
@@ -136,12 +139,20 @@ always @(posedge raw_clk) begin
     C_ARGS:
       if (rx_valid) begin
         arg <= arg + 1;
-        case (arg)
-          0: haddr[7:0]  <= rx_data;
-          1: haddr[15:8] <= rx_data;
-          2: hlen[7:0]   <= rx_data;
-          3: hlen[15:8]  <= rx_data;
-        endcase
+        if (cmd == "L") begin
+          rgb <= { rgb[15:0], rx_data };
+          if (arg == 2) begin
+            tx_data  <= "K";
+            tx_start <= 1;
+            cstate   <= C_IDLE;
+          end
+        end else
+          case (arg)
+            0: haddr[7:0]  <= rx_data;
+            1: haddr[15:8] <= rx_data;
+            2: hlen[7:0]   <= rx_data;
+            3: hlen[15:8]  <= rx_data;
+          endcase
         if (cmd == "G" && arg == 1) cstate <= C_GO;
         if (cmd == "P") begin
           feedback <= rx_data[0];

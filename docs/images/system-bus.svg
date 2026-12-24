@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1140" height="1010" viewBox="0 0 1140 1010" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a">
 <title>Data bus and memory map of the W65C832 system</title>
-<desc>The CPU connects to memory_bus with a 24 bit address and 8 bit data. memory_bus connects RAM, ROM, the peripherals with two SPI ports and a UART, and the SD card reader. Each module connects to outside pins. A table shows the memory map.</desc>
+<desc>The CPU connects to memory_bus with a 24 bit address and 8 bit data. memory_bus connects RAM, ROM, the peripherals with two SPI ports, a UART and the color LED registers, and the SD card reader. Each module connects to outside pins. A table shows the memory map.</desc>
 <rect x="1" y="1" width="1138" height="1008" rx="8" fill="#ffffff" stroke="#475569" stroke-width="2"/>
 <text x="30" y="38" font-size="22" font-weight="700">Data bus and memory map</text>
 
@@ -70,17 +70,19 @@
 <text x="665" y="308" font-weight="700">peripherals (bank 2)</text>
 <text x="665" y="328" font-size="13">src/peripherals.v</text>
 <g fill="#ffffff" stroke="#7e22ce" stroke-width="1.5">
-<rect x="665" y="340" width="210" height="34" rx="5"/>
-<rect x="665" y="382" width="210" height="34" rx="5"/>
-<rect x="665" y="424" width="210" height="34" rx="5"/>
-<rect x="665" y="466" width="210" height="34" rx="5"/>
-<rect x="665" y="508" width="210" height="34" rx="5"/>
+<rect x="665" y="336" width="210" height="30" rx="5"/>
+<rect x="665" y="371" width="210" height="30" rx="5"/>
+<rect x="665" y="406" width="210" height="30" rx="5"/>
+<rect x="665" y="441" width="210" height="30" rx="5"/>
+<rect x="665" y="476" width="210" height="30" rx="5"/>
+<rect x="665" y="511" width="210" height="36" rx="5"/>
 </g>
-<text x="675" y="362">uart_0 (src/uart.v)</text>
-<text x="675" y="404">spi_0 (src/spi.v)</text>
-<text x="675" y="446">spi_1 (src/spi.v) + CS</text>
-<text x="675" y="488">Tone generator</text>
-<text x="675" y="530">Output ports, button</text>
+<text x="675" y="356">uart_0 (src/uart.v)</text>
+<text x="675" y="391">spi_0 (src/spi.v)</text>
+<text x="675" y="426">spi_1 (src/spi.v) + CS</text>
+<text x="675" y="461">Tone generator</text>
+<text x="675" y="496">Color LED registers</text>
+<text x="675" y="534">Output ports, button</text>
 
 <!-- bus to modules -->
 <g stroke="#334155" stroke-width="2" fill="none">
@@ -104,18 +106,20 @@
 
 <!-- outside pins -->
 <g fill="#f8fafc" stroke="#475569" stroke-width="2">
-<rect x="960" y="340" width="160" height="34" rx="5"/>
-<rect x="960" y="382" width="160" height="34" rx="5"/>
-<rect x="960" y="424" width="160" height="34" rx="5"/>
-<rect x="960" y="466" width="160" height="34" rx="5"/>
-<rect x="960" y="508" width="160" height="50" rx="5"/>
+<rect x="960" y="336" width="160" height="30" rx="5"/>
+<rect x="960" y="371" width="160" height="30" rx="5"/>
+<rect x="960" y="406" width="160" height="30" rx="5"/>
+<rect x="960" y="441" width="160" height="30" rx="5"/>
+<rect x="960" y="476" width="160" height="30" rx="5"/>
+<rect x="960" y="511" width="160" height="46" rx="5"/>
 <rect x="960" y="590" width="160" height="90" rx="5"/>
 </g>
 <g font-size="13">
-<text x="970" y="362">uart_tx_0, uart_rx_0</text>
-<text x="970" y="404">spi_*_0</text>
-<text x="970" y="446">spi_*_1, spi_cs_1</text>
-<text x="970" y="488">speaker_p, speaker_m</text>
+<text x="970" y="356">uart_tx_0, uart_rx_0</text>
+<text x="970" y="391">spi_*_0</text>
+<text x="970" y="426">spi_*_1, spi_cs_1</text>
+<text x="970" y="461">speaker_p, speaker_m</text>
+<text x="970" y="496">rgb[23:0] (color LED)</text>
 <text x="970" y="529">ioport_0 to ioport_4</text>
 <text x="970" y="548">button_0</text>
 <text x="970" y="610">sd_card_cs</text>
@@ -125,13 +129,15 @@
 </g>
 <text x="960" y="325" font-weight="700">Outside pins</text>
 <g stroke="#334155" stroke-width="2" fill="none">
-<path d="M888 357L947 357"/><path d="M875 357L889 350L889 364z" fill="#334155" stroke="none"/><path d="M960 357L946 364L946 350z" fill="#334155" stroke="none"/>
-<path d="M888 399L947 399"/><path d="M875 399L889 392L889 406z" fill="#334155" stroke="none"/><path d="M960 399L946 406L946 392z" fill="#334155" stroke="none"/>
-<path d="M888 441L947 441"/><path d="M875 441L889 434L889 448z" fill="#334155" stroke="none"/><path d="M960 441L946 448L946 434z" fill="#334155" stroke="none"/>
-<path d="M875 483L947 483"/><path d="M960 483L946 490L946 476z" fill="#334155" stroke="none"/>
-<path d="M888 525L947 525"/><path d="M875 525L889 518L889 532z" fill="#334155" stroke="none"/><path d="M960 525L946 532L946 518z" fill="#334155" stroke="none"/>
+<path d="M888 351L947 351"/><path d="M875 351L889 344L889 358z" fill="#334155" stroke="none"/><path d="M960 351L946 358L946 344z" fill="#334155" stroke="none"/>
+<path d="M888 386L947 386"/><path d="M875 386L889 379L889 393z" fill="#334155" stroke="none"/><path d="M960 386L946 393L946 379z" fill="#334155" stroke="none"/>
+<path d="M888 421L947 421"/><path d="M875 421L889 414L889 428z" fill="#334155" stroke="none"/><path d="M960 421L946 428L946 414z" fill="#334155" stroke="none"/>
+<path d="M875 456L947 456"/><path d="M960 456L946 463L946 449z" fill="#334155" stroke="none"/>
+<path d="M875 491L947 491"/><path d="M960 491L946 498L946 484z" fill="#334155" stroke="none"/>
+<path d="M888 529L947 529"/><path d="M875 529L889 522L889 536z" fill="#334155" stroke="none"/><path d="M960 529L946 536L946 522z" fill="#334155" stroke="none"/>
 <path d="M903 627L947 627"/><path d="M890 627L904 620L904 634z" fill="#334155" stroke="none"/><path d="M960 627L946 634L946 620z" fill="#334155" stroke="none"/>
 </g>
+<text x="960" y="575" font-size="12">Color LED: only with RGB_LED</text>
 
 <!-- memory map -->
 <text x="30" y="725" font-size="17" font-weight="700">Memory map</text>

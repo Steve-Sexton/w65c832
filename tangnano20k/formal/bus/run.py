@@ -39,10 +39,13 @@ D = {
     'sd_card': Design({'sd_card': 'fv_sd_card'}, ['bus_rules.v'], ['SIM_BUS'], clocks=600000),
     'peripherals': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'], ['SIM_BUS'],
                           cpb=[1250, 234], sim_cpb=15, clocks=800000),
+    # peripherals with the color LED registers
+    'peripherals_rgb': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'],
+                              ['SIM_BUS', 'SIM_peripherals', 'RGB_LED'], cpb=[234], sim_cpb=15, clocks=800000),
     'w65c832': Design({'w65c832': 'fv_w65c832', 'addressing_mode': None, 'reg_mode': None},
                       ['bus_rules.v', '../fv_memory_bus.v'], ['FV_CPU', 'FV_STALL', 'TANG_NANO'], clocks=400000),
 }
-MODULE = {'bus_ram': 'memory_bus'}                  # top module, if it is not the name
+MODULE = {'bus_ram': 'memory_bus', 'peripherals_rgb': 'peripherals'}                  # top module, if it is not the name
 
 
 def tool(name, args, cwd, ok=(0,)):
@@ -100,7 +103,7 @@ def prepare(name, work, defect=None):
         f = 'model_' + pathlib.Path(f).name
         (work / f).write_text(text)
         files.append(f)
-    if name == 'peripherals':
+    if 'peripherals' in d.src:
         (work / 'notes.vh').write_text(notes())
     if name == 'rom' or 'rom.v' in files:
         data = [(i * 167 + (i >> 5) * 29 + 91) & 255 for i in range(4096)]
@@ -183,7 +186,10 @@ def simulate(name, files, work, want=()):
 
 
 def covers(name, files, work):
-    return set(re.findall(r'`COVER\((\w+)', ''.join((work / f).read_text() for f in files[1:]))) | \
+    text = ''.join((work / f).read_text() for f in files[1:])
+    if 'RGB_LED' not in D[name].defines:    # the covers of the color LED registers do not exist then
+        text = re.sub(r'^`ifdef RGB_LED\n.*?^`endif\n', '', text, flags=re.M | re.S)
+    return set(re.findall(r'`COVER\((\w+)', text)) | \
         ({'rom_all_addresses'} if name == 'rom' else set())
 
 
@@ -238,6 +244,8 @@ Proven for runs of any length, from power-up (induction over one clock):
                256 and 15. Each bit edge can be early or late by half a bit less 6 clocks (4.7 % baud error).
   peripherals  each register reads and writes as in README.md, with the real spi.v and uart.v.
                A UART byte stays ready until a read returns it, or a newer byte replaces it.
+               With RGB_LED (design peripherals_rgb): the color LED registers 0x8014 to 0x8016 write,
+               read back and drive rgb, and a reset sets them to 0.
                All 37 notes: the period is right to 3 clocks at 12 MHz, and a new note starts within
                its half period. After reset the tone is off.
   sd_card      512 byte buffer, real shift register and delays. The CPU gets the byte of the card at

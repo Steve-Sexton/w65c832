@@ -96,6 +96,9 @@ The first load also starts the card. Without a card, the CPU waits and does not 
 
 See the [register table](../README.md#peripheral-registers).
 
+With the define `RGB_LED`, the peripherals also have the color LED registers
+0x8014 (red), 0x8015 (green) and 0x8016 (blue). They leave the core as `rgb[23:0]`.
+
 ## Modules
 
 | Module | File | Work |
@@ -106,10 +109,11 @@ See the [register table](../README.md#peripheral-registers).
 | `memory_bus` | `src/memory_bus.v` | Selects the device for each address |
 | `ram` | `src/ram.v` | 4096 bytes of RAM |
 | `rom` | `src/rom.v` | 4096 bytes of ROM, from `rom.txt` |
-| `peripherals` | `src/peripherals.v` | Registers, tone generator, ports, button |
+| `peripherals` | `src/peripherals.v` | Registers, tone generator, ports, button, color LED registers (`RGB_LED`) |
 | `uart` | `src/uart.v` | Serial port |
 | `spi` | `src/spi.v` | SPI controller, used 2 times |
 | `sd_card` | `src/sd_card.v` | SD card reader with a 512 byte page |
+| `ws2812` | `tangnano20k/rtl/ws2812.v` | Sends `rgb` to the color LED of the board. Not part of the core |
 
 Constants are in `src/addressing_mode.vinc` and `src/reg_mode.vinc`.
 

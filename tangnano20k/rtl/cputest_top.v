@@ -7,7 +7,8 @@ module cputest_top
   input        clk,
   output [5:0] led_n,
   output       uart_tx,
-  input        uart_rx
+  input        uart_rx,
+  output       rgb_led
 );
 
 wire run, busy, irq, nmi;
@@ -20,6 +21,10 @@ always @(posedge clk) begin
 end
 
 assign led_n = ~{ blink[24], 1'b0, nmi, irq, busy, run };
+
+// Color LED (WS2812): the command 'L' of the memory module sets it.
+wire [23:0] rgb;
+ws2812 ws2812_0(.clk(clk), .rgb(rgb), .out(rgb_led));
 
 w65c832 #(.UART_CLKS_PER_BIT (27)) w65c832_0
 (
@@ -38,6 +43,7 @@ w65c832 #(.UART_CLKS_PER_BIT (27)) w65c832_0
   .spi_miso_0            (1'b1),
   .spi_miso_1            (1'b1),
   .uart_tx_0             (uart_tx),
+  .rgb                   (rgb),
   .uart_rx_0             (rx_sync[1])
 );
 
