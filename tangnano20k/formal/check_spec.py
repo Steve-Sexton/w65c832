@@ -13,6 +13,24 @@ REG = ('pc', 's', 'p', 'a', 'x', 'y', 'dbr', 'd', 'pbr')
 BITS = 'read write PC S P A X Y DBR D PBR mem'.split()
 
 
+def same_page(t, op, e):
+    """The only exception. (dp,X) in 6502 emulation, DL not 0, pointer low byte at
+    $xxFF: the vectors read the high byte from the next page. Two test suites for real
+    chips want it from the same page (docs/research/12-judge2.md, check 2). Moves that
+    byte in the vector; all the rest must be equal. Returns True for such a vector."""
+    i, f = t['initial'], t['final']
+    if not e or op & 0x1f != 0x01 or i['d'] & 0xff == 0:
+        return False
+    low = i['d'] + dict(map(tuple, i['ram']))[i['pbr'] << 16 | i['pc'] + 1 & 0xffff] + (i['x'] & 0xff) & 0xffff
+    if low & 0xff != 0xff:
+        return False
+    old, new = low + 1 & 0xffff, low & 0xff00
+    for ram in (i['ram'], f['ram']):
+        assert [r[0] for r in ram].count(old) == 1 and new not in [r[0] for r in ram]
+        ram[[r[0] for r in ram].index(old)][0] = new
+    return True
+
+
 def line(t, op, e):
     i, f = t['initial'], t['final']
     if op == 0x42:
@@ -36,6 +54,7 @@ def main(count):
     subprocess.run([iv, '-g2012', '-I', str(run.BUILD), '-o', str(vvp), str(run.HERE / 'spec65832.v'),
                     str(run.HERE / 'spec_tb.v')], env=run.ENV, check=True)
     lines = []
+    moved = 0
     for op in range(256):
         if op in (0x44, 0x54):
             continue
@@ -44,7 +63,9 @@ def main(count):
                 for _, text in zip(range(count), f):
                     text = text.strip().lstrip('[').rstrip(']').rstrip(',').strip()
                     if text:
-                        lines.append(line(json.loads(text), op, e))
+                        t = json.loads(text)
+                        moved += same_page(t, op, e)
+                        lines.append(line(t, op, e))
     src = run.BUILD / 'spec_vectors.txt'
     src.write_text('\n'.join(lines) + '\n')
     p = subprocess.run([str(run.OSS / 'bin' / 'vvp.exe'), str(vvp), f'+in={src.as_posix()}'], env=run.ENV,
@@ -62,6 +83,7 @@ def main(count):
         else:
             diff[(f'{op:02x}.{"ne"[e]}', ' '.join(run.TABLE[op]), ' '.join(b for i, b in enumerate(BITS) if bad >> i & 1))] += 1
     print(f'specification against SingleStepTests: {len(lines)} vectors, {n} run, {good} equal')
+    print(f'  {moved} of them with the exception (dp,X): pointer high byte from the same page')
     for k, v in sorted(diff.items()):
         print(f'  DIFFERENT {v:5} {k}')
     return n == len(lines) and not diff

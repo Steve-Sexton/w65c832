@@ -7,9 +7,6 @@
   python run.py --zip snes-tests.zip --selftest        break COPIES of the core and
                                                        of the ROM; each must be caught
 
-"disputed" = this ROM and SingleStepTests want different results and the core
-agrees with SingleStepTests: (dp,X) in emulation mode, D low byte not 0, pointer
-at $xxFF. See snes_main.cpp.
 Exit 0 when no test is "fail" or "hang" and every test ran.
 
 Output: tests that did not pass and totals on the screen, all in build/results/.
@@ -43,12 +40,13 @@ MUTATIONS = [
     ('JSL stays in page 1', "wire stack_16 = instruction == 8'h22 ||", "wire stack_16 = 0 && instruction == 8'h22 ||", 'jsl'),
     ('PLD stays in page 1', "instruction == 8'h2b ||", "0 && instruction == 8'h2b ||", 'pld'),
     ('BVC/BVS never branch', "2'b01: do_branch <= flag_v == aaa[0];", "2'b01: do_branch <= 0;", 'bv'),
+    ('(dp,X) pointer crosses the page with DL not 0', *_SST['(dp,X) pointer crosses the page with DL not 0'], ',x)'),
     ('MVN steps X only', *_SST['MVN steps X only'], 'mvn'),
     ('decimal ADC adjusts a digit by 5', "(dec_adj ? dec_t[3:0] + 4'd6 : dec_t[3:0]);", "(dec_adj ? dec_t[3:0] + 4'd5 : dec_t[3:0]);", 'adc'),
     ('XCE also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', 'xce'),
     ('XCE does not set C', 'flags[FLAG_C]  <= flag_e8;', 'flags[FLAG_C]  <= flag_c;', 'xce'),
 ]
-# Faults that "disputed" must not hide, and faults at the edge of page 1: (name, old text, new text, test, its status
+# Faults at the edge of page 1: (name, old text, new text, test, its status
 # with the real core). The broken copy must give "fail" for that test.
 RULE_MUTATIONS = [
     ('BIT sets V in emulation mode', 'begin flags[FLAG_N] <= source[7];  flags[FLAG_V] <= source[6];  end',
@@ -58,8 +56,8 @@ RULE_MUTATIONS = [
     ('PLB sets a wrong DBR', 'OP_PLB: dbr <= source;', "OP_PLB: dbr <= source ^ 8'h01;", 0x03d9, 'pass'),
     ('LDA (dp,X) reads a wrong low byte', "mem_address <= { 8'h00, ea_indirect };",
      "mem_address <= { 8'h00, ea_indirect ^ { 15'd0, is_emulation_8 && instruction == 8'ha1 && indirect_count == 0 } };",
-     0x02cc, 'disputed'),
-    ('CMP carry inverted', *_SST['CMP carry inverted'], 0x015f, 'disputed'),
+     0x02cc, 'pass'),
+    ('CMP carry inverted', *_SST['CMP carry inverted'], 0x015f, 'pass'),
 ]
 
 Test = collections.namedtuple('Test', 'num name input expected start bra addrs')
@@ -204,7 +202,7 @@ def run(exe, rom, fail, success, first, tests):
 def verdict(tests, res, errors):
     """Counts and pass/fail of a run. A test without a result is "not run"."""
     n = collections.Counter(res[t.num][0] if t.num in res else 'notrun' for t in tests)
-    ok = not errors and len(tests) > 0 and n['pass'] + n['disputed'] == len(tests)
+    ok = not errors and len(tests) > 0 and n['pass'] == len(tests)
     return n, ok
 
 
@@ -235,7 +233,7 @@ def selftest(data):
         hit = next((t for t in new if ins in t.name), None)
         n = verdict(tests, res, err)[0]
         by = f'{hit.num:04x} {hit.name.split(";")[0].strip()}' if hit else '-'
-        print(f"{'CAUGHT' if hit else 'MISSED':7} {name:38} {by:34} {n['fail']} fail, {n['hang']} hang, {n['disputed']} disputed")
+        print(f"{'CAUGHT' if hit else 'MISSED':7} {name:38} {by:34} {n['fail']} fail, {n['hang']} hang")
         if not hit:
             bad.append(f'{name} not caught')
 
@@ -268,11 +266,7 @@ def selftest(data):
     flip('wrong expected A', adc, b'\xa6\x12\xe0', 0x01)
     flip('wrong expected V', adc, b'\xa6\x18\xe0', 0x40)
     flip('wrong expected A, JSL leaves page 1', tests[0x0274], b'\xa6\x12\xe0', 0x01)
-    other = next((t for t in tests if good.get(t.num, ('',))[0] == 'disputed'), None)
-    if other:
-        flip('wrong expected A in a "disputed" test', other, b'\xa6\x12\xe0', 0x01)
-    else:
-        bad.append('no "disputed" test')
+    flip('wrong expected A, (dp,X) pointer at $xxFF', tests[0x0027], b'\xa6\x12\xe0', 0x01)
     patched('test jumps past its compares', adc, offset(adc.start), b'\x5c' + (adc.bra + 6).to_bytes(3, 'little'), 'fail')
     patched('test jumps to the next test', adc, offset(adc.start), b'\x5c' + tests[adc.num + 1].start.to_bytes(3, 'little'), 'fail')
     patched('test stops the CPU', adc, offset(adc.start), b'\xdb', 'hang')
@@ -320,7 +314,7 @@ def main():
         end.append(f"XCE in 65816 mode: {totals['fb']} times, {totals['fb_v0']} of them with V = 0. The harness does not change V")
         end.append(f"longest test {totals['longest']} raw clocks, accesses outside the SNES model {totals['unmapped']}")
     end += ['ERROR ' + e for e in errors]
-    end.append(f"tests {len(tests)}: pass {n['pass']}, disputed {n['disputed']}, fail {n['fail']}, hang {n['hang']}, not run {n['notrun']}")
+    end.append(f"tests {len(tests)}: pass {n['pass']}, fail {n['fail']}, hang {n['hang']}, not run {n['notrun']}")
     end.append('RESULT: ' + ('PASS' if ok else 'FAIL'))
     out = os.path.join(BUILD, 'results')
     os.makedirs(out, exist_ok=True)

@@ -527,6 +527,31 @@ initial begin
   emit_end; run;
   check(at_end(0) && dut.reg_a[7:0] == 8'h5c, "F15/F16 LDA (dp,X) wraps in zero page", "expected A = $5C");
 
+  // (dp,X) in 6502 emulation with DL not 0: D = $0201, pointer at $02FF. The
+  // high byte comes from $0200, the same page ($0300 is wrong). (dp) and (dp),Y
+  // take it from $0300, and so does (dp,X) in 65816 mode.
+  for (xv = 0; xv < 5; xv = xv + 1) begin
+    clear_ram; pp = 16'h0400;
+    poke(16'h02ff, 8'h20); poke(16'h0200, 8'h15); poke(16'h0300, 8'h16);
+    poke(16'h1520, 8'ha5); poke(16'h1620, 8'ha6);
+    if (xv == 4) emit_native16;
+    emit3(8'ha9, 8'h02, 8'heb); emit2(8'ha9, 8'h01); emit(8'h5b);  // lda #2, xba, lda #1, tcd
+    emit2(8'ha2, 8'h0e); emit2(8'ha0, 8'h00);      // ldx #$0e, ldy #0
+    emit2(8'ha9, 8'h77);                           // lda #$77
+    case (xv)
+      0, 4: emit2(8'ha1, 8'hf0);                   // lda ($f0,x)
+      1: emit2(8'h81, 8'hf0);                      // sta ($f0,x)
+      2: emit2(8'hb2, 8'hfe);                      // lda ($fe)
+      default: emit2(8'hb1, 8'hfe);                // lda ($fe),y
+    endcase
+    emit_end; run;
+    $sformat(t46_name, "%0s DL not 0, pointer at $02FF", xv == 0 ? "Emulation LDA (dp,X)" : xv == 1 ? "Emulation STA (dp,X)" :
+             xv == 2 ? "Emulation LDA (dp)" : xv == 3 ? "Emulation LDA (dp),Y" : "65816 LDA (dp,X)");
+    check(at_end(0) && dut.reg_a[7:0] == (xv == 0 ? 8'ha5 : xv == 1 ? 8'h77 : 8'ha6) &&
+          peek(16'h1520) == (xv == 1 ? 8'h77 : 8'ha5) && peek(16'h1620) == 8'ha6, t46_name,
+          "expected $1520 for (dp,X) in emulation, else $1620");
+  end
+
   // F12: zp,X wraps in zero page: LDA $F0,X with X = $20 reads $10.
   clear_ram; pp = 16'h0400;
   poke(16'h0010, 8'h3c); poke(16'h0110, 8'hee);

@@ -189,7 +189,11 @@ always @* begin
     AM_al: ea = o;
     AM_alx: ea = o + xi[23:0];
     AM_di, AM_diy: begin np = 2; pp = d + { 8'd0, o[7:0] }; end
-    AM_dix: begin np = 2; pp = page ? { d[15:8], o[7:0] + x[7:0] } : d + { 8'd0, o[7:0] } + xi[15:0]; end
+    // (dp,X) in emulation: the high byte of the pointer comes from the page of the
+    // low byte, for any D. Two test suites for real chips ask for this (Acid800,
+    // gilyon/snes-tests); the data sheet does not say it (docs/research/12-judge2.md,
+    // check 2).
+    AM_dix: begin np = 2; pp = page ? { d[15:8], o[7:0] + x[7:0] } : d + { 8'd0, o[7:0] } + xi[15:0]; page = emu; end
     AM_dl, AM_dly: begin np = 3; pp = d + { 8'd0, o[7:0] }; page = 0; end
     AM_siy: begin np = 2; pp = s + { 8'd0, o[7:0] }; page = 0; end
     default: ;

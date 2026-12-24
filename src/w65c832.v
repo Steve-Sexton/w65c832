@@ -1261,8 +1261,11 @@ always @(posedge raw_clk) if (cpu_enable) begin
           mem_address <= { 8'h00, ea_indirect };
           // in emulation mode with DL = 0 the 16-bit pointer of (dp),
           // (dp,X) and (dp),Y wraps within the direct page (6502: ($FF),Y
-          // takes its high byte from $00).
-          if (is_emulation_8 && dr[7:0] == 0 && indirect_total == 1 &&
+          // takes its high byte from $00). (dp,X) does this for any DL: two
+          // test suites for real chips ask for it (Acid800, gilyon/snes-tests),
+          // the datasheet does not say it.
+          if (is_emulation_8 && indirect_total == 1 &&
+              (addressing_mode == MODE_INDIRECT_X || dr[7:0] == 0) &&
               addressing_mode != MODE_INDIRECT_S_Y)
             ea_indirect <= { ea_indirect[15:8], ea_indirect[7:0] + 8'd1 };
           else

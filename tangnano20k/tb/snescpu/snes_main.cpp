@@ -4,8 +4,7 @@
 //   fail success first                  addresses in the ROM (hex), first = test 0
 //   num start bra n addr*n              one line per test to run (hex)
 // Output, tab separated:
-//   T num status why actual             one line per test (pass, disputed, fail,
-//                                       hang)
+//   T num status why actual             one line per test (pass, fail, hang)
 //   S fb fb_v0 longest unmapped         totals
 //   E text                              the ROM did not reach test 0
 //
@@ -18,12 +17,6 @@
 // that state (registers and RAM) with a new model, so a failed or hung test
 // cannot change the next one. A test passes only if the core runs the last
 // "bra" behind the compares of the test and arrives behind the "jml fail".
-//
-// "disputed": the two test sources disagree. In emulation mode with D low byte
-// not 0 and the (dp,X) pointer at $xxFF, this core reads the pointer high byte
-// from the next page, as SingleStepTests does. This ROM wants it from the start
-// of the same page. A failed test runs again with only that read moved. Only if
-// the test passes then, the result is "disputed".
 #include "Vsnes_top.h"
 #include "verilated.h"
 #include <cstdint>
@@ -42,18 +35,6 @@ static std::vector<uint8_t> rom, ram(0x20000, 0x55);
 static uint32_t unmapped;
 static long now;                          // raw clocks of the current run
 
-// "disputed" (see the top). dp_read: this raw clock reads a (dp,X) pointer byte
-// in the case above, in a second run. dp_low is the address of the low byte.
-static bool dp_read;
-static int32_t dp_low;
-static uint32_t same_page(uint32_t a) {
-  if (!dp_read) return a;
-  if (dp_low < 0) dp_low = a;                // the first pointer read: low byte
-  return (dp_low & 0xff) == 0xff && a == ((dp_low + 1) & 0xffff) ? dp_low & 0xff00 : a;
-}
-// ORA AND EOR ADC STA LDA CMP SBC (dp,X)
-static bool dpx_op(uint32_t op) { return (op & 0x1f) == 0x01; }
-
 // RAM or ROM byte at a 24-bit address, or null.
 static uint8_t* mem(uint32_t a, bool& is_rom) {
   uint32_t bank = a >> 16, off = a & 0xffff;
@@ -70,7 +51,7 @@ static bool is_io(uint32_t a) {
 static uint8_t peek(uint32_t a) { bool r; uint8_t* m = mem(a, r); return m ? *m : 0; }
 
 extern "C" int sst_read(int address) {
-  uint32_t a = same_page(address & 0xffffff); bool r;
+  uint32_t a = address & 0xffffff; bool r;
   if (uint8_t* m = mem(a, r)) return *m;
   if (!is_io(a)) unmapped++;
   else if ((a & 0xffff) == 0x4210) return now & 128 ? 0x80 : 0;
@@ -83,7 +64,7 @@ extern "C" void sst_write(int address, int data) {
 }
 
 // ---------------------------------------------------------------- run
-static const int ST_FETCH1 = 3, ST_DECODE = 4, ST_INDIRECT3 = 8, ST_HALTED = 63;
+static const int ST_FETCH1 = 3, ST_DECODE = 4, ST_HALTED = 63;
 // Raw clocks (2 per CPU state) for one test or for the start code. The longest
 // test of the ROM needs about 7000 (line S, "longest").
 static const long LIMIT = 20000, BOOT_LIMIT = 2000000;
@@ -92,7 +73,6 @@ struct Regs { uint32_t pc, s, p, e, a, x, y, dbr, d, pbr; };
 struct Model {
   VerilatedContext ctx;
   std::unique_ptr<Vsnes_top> top;
-  bool dp_rule = false;
   Model(const Regs& r) {
     now = 0;
     ctx.randReset(2); ctx.randSeed(1);
@@ -105,9 +85,6 @@ struct Model {
   }
   ~Model() { top->final(); }
   void clock() {
-    int st = top->o_state;                  // the state that the memory sees
-    if (st == ST_DECODE) dp_low = -1;
-    dp_read = dp_rule && st == ST_INDIRECT3 && (top->o_flags >> 8 & 3) == 3 && (top->o_d & 0xff) && dpx_op(top->o_ir);
     now++; top->raw_clk = 1; top->eval(); top->raw_clk = 0; top->eval();
   }
   uint32_t here() { return (uint32_t)top->o_pbr << 16 | top->o_pc; }
@@ -205,24 +182,18 @@ int main() {
 
   long longest = 0;
   for (auto& x : tests) {
-    auto go = [&](std::string& act, bool dp_rule) {
+    auto go = [&](std::string& act) {
       ram = snapshot;
       ram[0x10] = (x.num - 1) & 0xff; ram[0x11] = (x.num - 1) >> 8 & 0xff;   // test_num
       Regs s = r; s.pc = x.start & 0xffff; s.pbr = x.start >> 16;
       Model m(s);
-      m.dp_rule = dp_rule;
       Out o = run_test(m, x, ends, fail);
       if (o.status != "pass") act = actual(m, x);
       if (o.clocks > longest) longest = o.clocks;
       return o;
     };
-    std::string act, act2;
-    Out o = go(act, false);
-    uint32_t f = fb_native, c = fb_v0;    // count the first run only
-    if (o.status == "fail" && go(act2, true).status == "pass") {
-      o.status = "disputed"; o.why = "(dp,X) pointer at $xxFF: ROM and SingleStepTests disagree on the high byte";
-    }
-    fb_native = f; fb_v0 = c;
+    std::string act;
+    Out o = go(act);
     printf("T\t%x\t%s\t%s\t%s\n", x.num, o.status.c_str(), o.why.c_str(), act.c_str());
   }
   printf("S\t%u\t%u\t%ld\t%u\n", fb_native, fb_v0, longest, unmapped);

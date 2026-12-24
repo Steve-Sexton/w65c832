@@ -26,7 +26,7 @@
 // (The 65832 has no 16-bit index in native mode: Table 1-1.) Every one of the
 // 256 opcodes runs NIT random tests in every configuration, a quarter of them
 // biased to the edge cases of their addressing mode (16-bit wrap in bank 0,
-// carry into the next bank, stack wrap), plus the directed tests D01-D79.
+// carry into the next bank, stack wrap), plus the directed tests D01-D80.
 //
 // Checks that hit F40 (MVN/MVP with an 8-bit index crossing a page) or F42
 // (65832 one-byte MVN/MVP stepping only X/Y[15:0] and testing A[15:0]) are
@@ -873,7 +873,11 @@ task calc_ea;
       AM_DPI:   begin p = md + { 8'h00, o0 };
                       ea = { mdbr, rd({ 8'h00, p + 16'd1 }), rd({ 8'h00, p }) }; len = 2; end
       AM_DPIX:  begin t = idxv(mx, mwx); p = md + { 8'h00, o0 } + t[15:0];
-                      ea = { mdbr, rd({ 8'h00, p + 16'd1 }), rd({ 8'h00, p }) }; len = 2; end
+                      // Emulation: with DL = 0 the sum stays in the page. The high
+                      // byte of the pointer comes from the page of the low byte, for any D.
+                      if (emu(0) && md[7:0] == 0) p[15:8] = md[15:8];
+                      ea = { mdbr, rd({ 8'h00, emu(0) ? { p[15:8], p[7:0] + 8'd1 } : p + 16'd1 }), rd({ 8'h00, p }) };
+                      len = 2; end
       AM_DPIY:  begin t = idxv(my, mwx); p = md + { 8'h00, o0 };
                       ea = { mdbr, rd({ 8'h00, p + 16'd1 }), rd({ 8'h00, p }) } + t[23:0]; len = 2; end
       AM_DPIL:  begin p = md + { 8'h00, o0 };
@@ -1695,6 +1699,17 @@ task directed_suite;
           dtest(dlabel, 0);
         end
     end
+
+    // ---- D80 (dp,X) in emulation: the pointer stays in one page (R14) ----
+    for (dop = 8'h01; dop < 256; dop = dop + 8'h20)
+      for (dk = 0; dk < 4; dk = dk + 1) begin
+        dbase(5); id = dk[0] ? 16'h1D37 : 16'h1D00; idbr = 8'h07; ia = 32'h0000C3A1; ip[0] = 1;
+        ix = dk[1] ? 32'h000000F0 : 32'h00000003;        // the sum with and without a carry
+        o0 = 8'hFF - ix[7:0] - id[7:0];                  // pointer low byte at $xxFF
+        prog(dop[7:0], o0, 0, 0, 0);
+        $sformat(dlabel, "D80 %0s in emulation, D = $%04x, dp = $%02x, X = $%02x", opname(dop[7:0]), id, o0, ix[7:0]);
+        dtest(dlabel, 0);
+      end
 
     // ---- D06 X = 1 clears X/Y[31:8] (R4) ----
     dbase(0); ix = 32'h12345678; iy = 32'h87654321; prog(8'hE2, 8'h10, 0, 0, 0);

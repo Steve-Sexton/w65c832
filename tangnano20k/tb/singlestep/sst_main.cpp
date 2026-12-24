@@ -1,7 +1,8 @@
 // Runs SingleStepTests 65816 JSON files on the Verilated W65C832 core.
 //   sst [-n LIMIT] [-ex COUNT] file.json ...     (or  @listfile)
 // One line of output per record, tab separated, read by run.py:
-//   F file tests names pass fail snorm target beyond  totals of one file
+//   F file tests names pass except fail snorm target beyond  totals of one file
+//                                                 (pass has no exceptions)
 //   G file mask count                             failing group (mask = fields)
 //   X file mask text                              example of a group
 //   E file text                                   file could not be run
@@ -246,6 +247,31 @@ static Result exec(Vsst_top* top, const State& in, const State& fi) {
   return r;
 }
 
+// The only exception: (dp,X) in 6502 emulation, DL not 0, pointer low byte at
+// $xxFF. The vectors read the pointer high byte from the next page. Two test
+// suites for real chips (Acid800, gilyon/snes-tests) want it from the page of the
+// low byte, and this core does that (docs/research/12-judge2.md, check 2). This moves that byte to the address that the core must read. All
+// registers, the memory and the list of addresses must then be equal.
+static bool same_page(State& in, State& fi, std::string& err) {
+  uint8_t op = 0, dp = 0; uint32_t bank = in.pbr << 16;
+  for (auto& r : in.ram) {
+    if (r.first == (bank | in.pc)) op = r.second;
+    if (r.first == (bank | ((in.pc + 1) & 0xffff))) dp = r.second;
+  }
+  uint32_t low = (in.d + dp + (in.x & 0xff)) & 0xffff;
+  if (!in.e || (op & 0x1f) != 0x01 || !(in.d & 0xff) || (low & 0xff) != 0xff) return false;
+  uint32_t from = (low + 1) & 0xffff, to = low & 0xff00;
+  for (State* st : {&in, &fi}) {
+    int n = 0;
+    for (auto& r : st->ram) {
+      if (r.first == to) err = "(dp,X) exception: two values for one address";
+      if (r.first == from) { r.first = to; n++; }
+    }
+    if (n != 1) err = "(dp,X) exception: pointer high byte not in the vector";
+  }
+  return true;
+}
+
 static bool run_file(const char* path, long limit, int nex) {
   const char* base = path;
   for (const char* q = path; *q; q++) if (*q == '/' || *q == '\\') base = q + 1;
@@ -265,7 +291,7 @@ static bool run_file(const char* path, long limit, int nex) {
   top->raw_clk = 0; top->load = 0; top->eval();
 
   Parser ps{buf.data(), buf.data() + buf.size(), ""};
-  long tests = 0, pass = 0, failed = 0, snorm = 0, target = 0, beyond = 0;
+  long tests = 0, pass = 0, except = 0, failed = 0, snorm = 0, target = 0, beyond = 0;
   struct Group { long n = 0; std::vector<std::string> ex; };
   std::map<std::string, Group> groups;
   State in, fi; std::string name;
@@ -276,11 +302,13 @@ static bool run_file(const char* path, long limit, int nex) {
     if (!ps.test(name, in, fi)) { ok = false; break; }
     tests++;
     if (in.e && (in.s >> 8) != 1) snorm++;
+    bool moved = same_page(in, fi, ps.err);
+    if (!ps.err.empty()) { ok = false; break; }
     Result r = exec(top.get(), in, fi);
     if (r.target_read) target++;
     if (r.beyond) beyond++;
-    if (!r.mask) { pass++; continue; }
-    std::string key = mask_str(r.mask, r.pdiff);
+    if (!r.mask) { (moved ? except : pass)++; continue; }
+    std::string key = (moved ? "(dp,X) exception: " : "") + mask_str(r.mask, r.pdiff);
     failed++;
     Group& g = groups[key];
     g.n++;
@@ -290,7 +318,7 @@ static bool run_file(const char* path, long limit, int nex) {
   }
   if (ok && limit <= 0) { ps.ws(); if (ps.p != ps.end) ok = ps.fail("text after the last test"); }
   if (!ok) printf("E\t%s\tparse error after %ld tests: %s\n", base, tests, ps.err.c_str());
-  printf("F\t%s\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\n", base, tests, names, pass, failed, snorm, target, beyond);
+  printf("F\t%s\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\n", base, tests, names, pass, except, failed, snorm, target, beyond);
   for (auto& g : groups) {
     printf("G\t%s\t%s\t%ld\n", base, g.first.c_str(), g.second.n);
     for (auto& x : g.second.ex) printf("X\t%s\t%s\t%s\n", base, g.first.c_str(), x.c_str());

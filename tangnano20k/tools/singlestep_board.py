@@ -86,10 +86,28 @@ def judge(t, addresses, answer):
     return bad
 
 
+def same_page(t):
+    """The only exception. (dp,X) in 6502 emulation, DL not 0, pointer low byte at $xxFF: the vectors
+    read the high byte from the next page, this core from the same page, as two test suites for real
+    chips want (docs/research/12-judge2.md, check 2). Moves that byte in the vector; True for such a vector."""
+    r = t.before
+    if t.mode != "e" or t.op & 0x1f != 0x01 or r["d"] & 0xff == 0:
+        return False
+    low = r["d"] + t.memory[r["pbr"] << 16 | r["pc"] + 1 & 0xffff] + (r["x"] & 0xff) & 0xffff
+    if low & 0xff != 0xff:
+        return False
+    old, new = low + 1 & 0xffff, low & 0xff00
+    for ram in (t.memory, t.expect):
+        assert old in ram and new not in ram
+        ram[new] = ram.pop(old)
+    return True
+
+
 def sst_tests(folder, count, seed):
     """count tests from random places in each file."""
     rng = random.Random(seed)
     skipped = collections.Counter()
+    moved = 0
     for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
         name = os.path.basename(path)[:4]
         op = int(name[:2], 16)
@@ -127,6 +145,7 @@ def sst_tests(folder, count, seed):
                     # The vectors give no value (null) for the second byte of WDM: a 65816 does
                     # not use it. Here 42 FB is XFE, so give a byte that is not FB.
                     t.memory[t.before["pbr"] << 16 | t.before["pc"] + 1 & 0xffff] = 0xea
+                moved += same_page(t)
                 t.stops = op in (0xcb, 0xdb)
                 if len(set(t.memory) | set(t.expect)) > ENTRIES:
                     skipped["block moves of more than %d memory bytes" % ENTRIES] += 1
@@ -135,6 +154,7 @@ def sst_tests(folder, count, seed):
                     skipped["the next instruction address is also data of the test"] += 1
                     continue
                 yield t
+    print("%d tests with the exception (dp,X): pointer high byte from the same page" % moved)
     for reason, n in skipped.items():
         print("not run on the board: %d (%s)" % (n, reason))
 
