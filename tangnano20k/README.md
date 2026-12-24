@@ -55,6 +55,12 @@ Limits of `../src/sd_card.v`, not changed here:
     python tb/run_cpu_tests.py
     python tb/run_board_tb.py <SingleStepTests/65816/v1>
     python tb/singlestep/run.py --vectors <SingleStepTests/65816/v1>
+    python tb/snescpu/run.py --zip <snes-tests.zip>
+
+The last one runs the 1610 CPU tests of gilyon/snes-tests (MIT) from their SNES
+ROM. Get the zip with `gh release download v1.4 -R gilyon/snes-tests`.
+"disputed" means that this ROM and SingleStepTests want different results and the
+core agrees with SingleStepTests: 13 `(dp,X)` tests with the pointer at the end of a page.
 
 ## Formal proof
 
