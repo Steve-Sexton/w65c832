@@ -92,7 +92,6 @@ assign flash_rom_enable = (bank == 3 || upper_page != 0) && bus_enable;
 wire peripherals_enable;
 assign peripherals_enable = (bank == 2 && upper_page == 0) && bus_enable;
 
-// FIXME: This probably shouldn't depend on flash_rom being enabled.
 wire flash_rom_busy;
 assign bus_halt = flash_rom_enable && flash_rom_busy;
 
