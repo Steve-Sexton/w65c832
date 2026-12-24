@@ -2,11 +2,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1170" viewBox="0 0 1200 1170" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#0f172a" role="img">
   <title>Test setup of the W65C832 core</title>
   <desc>The CPU core is in the middle. Three ways test it. Simulation and formal proof are above it. The Tang Nano 20K board is below it. Each way shows its runner script, the module that takes the place of the memory bus, the tools and the test sources. A PC loads a test design into the FPGA with JTAG and talks to it on a USB serial port.</desc>
-  <defs>
-    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse">
-      <path d="M0 0 L10 5 L0 10 z" fill="#0f172a"/>
-    </marker>
-  </defs>
 
   <rect x="1" y="1" width="1198" height="1168" rx="10" fill="#ffffff" stroke="#475569" stroke-width="2"/>
   <text x="600" y="34" font-size="22" font-weight="bold" text-anchor="middle">How the W65C832 core is tested</text>
@@ -89,11 +84,11 @@
     <text x="488" y="458">rtl/sst_memory_bus.v</text>
     <text x="488" y="478">real src/memory_bus.v</text>
   </g>
-  <g stroke="#0f172a" stroke-width="1.5" marker-end="url(#a)">
-    <path d="M182 175 H198"/><path d="M380 175 H396"/>
-    <path d="M182 267 H198"/><path d="M380 267 H396"/>
-    <path d="M182 359 H198"/><path d="M380 359 H396"/>
-    <path d="M182 451 H198"/><path d="M380 451 H396"/>
+  <g stroke="#0f172a" stroke-width="1.5">
+    <path d="M182 175L186 175"/><path d="M198 175L185 181.5L185 168.5z" fill="#0f172a" stroke="none"/><path d="M380 175L384 175"/><path d="M396 175L383 181.5L383 168.5z" fill="#0f172a" stroke="none"/>
+    <path d="M182 267L186 267"/><path d="M198 267L185 273.5L185 260.5z" fill="#0f172a" stroke="none"/><path d="M380 267L384 267"/><path d="M396 267L383 273.5L383 260.5z" fill="#0f172a" stroke="none"/>
+    <path d="M182 359L186 359"/><path d="M198 359L185 365.5L185 352.5z" fill="#0f172a" stroke="none"/><path d="M380 359L384 359"/><path d="M396 359L383 365.5L383 352.5z" fill="#0f172a" stroke="none"/>
+    <path d="M182 451L186 451"/><path d="M198 451L185 457.5L185 444.5z" fill="#0f172a" stroke="none"/><path d="M380 451L384 451"/><path d="M396 451L383 457.5L383 444.5z" fill="#0f172a" stroke="none"/>
   </g>
   <text x="305" y="512" text-anchor="middle">Runs programs and test vectors on the core.</text>
 
@@ -143,10 +138,10 @@
     <text x="1078" y="452">checks spec65832.v</text>
     <text x="1078" y="472">(no core here)</text>
   </g>
-  <g stroke="#0f172a" stroke-width="1.5" marker-end="url(#a)">
-    <path d="M772 199 H788"/><path d="M970 199 H986"/>
-    <path d="M772 343 H788"/><path d="M970 343 H986"/>
-    <path d="M772 457 H788"/><path d="M970 457 H986"/>
+  <g stroke="#0f172a" stroke-width="1.5">
+    <path d="M772 199L776 199"/><path d="M788 199L775 205.5L775 192.5z" fill="#0f172a" stroke="none"/><path d="M970 199L974 199"/><path d="M986 199L973 205.5L973 192.5z" fill="#0f172a" stroke="none"/>
+    <path d="M772 343L776 343"/><path d="M788 343L775 349.5L775 336.5z" fill="#0f172a" stroke="none"/><path d="M970 343L974 343"/><path d="M986 343L973 349.5L973 336.5z" fill="#0f172a" stroke="none"/>
+    <path d="M772 457L776 457"/><path d="M788 457L775 463.5L775 450.5z" fill="#0f172a" stroke="none"/><path d="M970 457L974 457"/><path d="M986 457L973 463.5L973 450.5z" fill="#0f172a" stroke="none"/>
   </g>
   <text x="895" y="512" text-anchor="middle">Proves rules for all values, not only for test values.</text>
 
@@ -157,10 +152,10 @@
     <text x="600" y="624">src/w65c832.v</text>
     <text x="600" y="644">src/addressing_mode.v, src/reg_mode.v</text>
   </g>
-  <g fill="none" stroke="#b45309" stroke-width="3" marker-start="url(#a)" marker-end="url(#a)">
-    <path d="M305 524 V614 H388"/>
-    <path d="M895 524 V614 H812"/>
-    <path d="M600 664 V710"/>
+  <g fill="none" stroke="#b45309" stroke-width="3">
+    <path d="M305 536L305 614L376 614"/><path d="M305 524L311.5 537L298.5 537z" fill="#0f172a" stroke="none"/><path d="M388 614L375 620.5L375 607.5z" fill="#0f172a" stroke="none"/>
+    <path d="M895 536L895 614L824 614"/><path d="M895 524L901.5 537L888.5 537z" fill="#0f172a" stroke="none"/><path d="M812 614L825 607.5L825 620.5z" fill="#0f172a" stroke="none"/>
+    <path d="M600 676L600 698"/><path d="M600 664L606.5 677L593.5 677z" fill="#0f172a" stroke="none"/><path d="M600 710L593.5 697L606.5 697z" fill="#0f172a" stroke="none"/>
   </g>
   <text x="293" y="565" text-anchor="end">address and data</text>
   <text x="907" y="565">address and data</text>
@@ -188,8 +183,8 @@
 
   <!-- board: links -->
   <g stroke="#0f172a" stroke-width="2" fill="none">
-    <path d="M386 884 H614" marker-end="url(#a)"/>
-    <path d="M386 988 H614" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M386 884L602 884"/><path d="M614 884L601 890.5L601 877.5z" fill="#0f172a" stroke="none"/>
+    <path d="M398 988L602 988"/><path d="M386 988L399 981.5L399 994.5z" fill="#0f172a" stroke="none"/><path d="M614 988L601 994.5L601 981.5z" fill="#0f172a" stroke="none"/>
   </g>
   <g text-anchor="middle">
     <text x="500" y="854" font-weight="bold">USB: JTAG</text>

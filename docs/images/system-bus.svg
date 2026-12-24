@@ -1,9 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1140" height="1010" viewBox="0 0 1140 1010" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a">
 <title>Data bus and memory map of the W65C832 system</title>
 <desc>The CPU connects to memory_bus with a 24 bit address and 8 bit data. memory_bus connects RAM, ROM, the peripherals with two SPI ports and a UART, and the SD card reader. Each module connects to outside pins. A table shows the memory map.</desc>
-<defs>
-<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#334155"/></marker>
-</defs>
 <rect x="1" y="1" width="1138" height="1008" rx="8" fill="#ffffff" stroke="#475569" stroke-width="2"/>
 <text x="30" y="38" font-size="22" font-weight="700">Data bus and memory map</text>
 
@@ -31,14 +28,14 @@
 </g>
 
 <g stroke="#334155" stroke-width="2" fill="none">
-<path d="M200 185H360" marker-end="url(#a)"/>
-<path d="M200 245H360" marker-end="url(#a)"/>
-<path d="M360 305H200" marker-end="url(#a)"/>
-<path d="M200 365H360" marker-end="url(#a)"/>
-<path d="M200 425H360" marker-end="url(#a)"/>
-<path d="M360 485H200" marker-end="url(#a)"/>
-<path d="M200 545H360" marker-end="url(#a)"/>
-<path d="M200 605H360" marker-end="url(#a)"/>
+<path d="M200 185L347 185"/><path d="M360 185L346 192L346 178z" fill="#334155" stroke="none"/>
+<path d="M200 245L347 245"/><path d="M360 245L346 252L346 238z" fill="#334155" stroke="none"/>
+<path d="M360 305L213 305"/><path d="M200 305L214 298L214 312z" fill="#334155" stroke="none"/>
+<path d="M200 365L347 365"/><path d="M360 365L346 372L346 358z" fill="#334155" stroke="none"/>
+<path d="M200 425L347 425"/><path d="M360 425L346 432L346 418z" fill="#334155" stroke="none"/>
+<path d="M360 485L213 485"/><path d="M200 485L214 478L214 492z" fill="#334155" stroke="none"/>
+<path d="M200 545L347 545"/><path d="M360 545L346 552L346 538z" fill="#334155" stroke="none"/>
+<path d="M200 605L347 605"/><path d="M360 605L346 612L346 598z" fill="#334155" stroke="none"/>
 </g>
 <g font-size="13" text-anchor="middle">
 <text x="280" y="177">address[23:0]</text>
@@ -87,11 +84,11 @@
 
 <!-- bus to modules -->
 <g stroke="#334155" stroke-width="2" fill="none">
-<path d="M540 115H650" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M540 220H650" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M540 420H650" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M540 627H650" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M770 575V555" marker-end="url(#a)"/>
+<path d="M553 115L637 115"/><path d="M540 115L554 108L554 122z" fill="#334155" stroke="none"/><path d="M650 115L636 122L636 108z" fill="#334155" stroke="none"/>
+<path d="M553 220L637 220"/><path d="M540 220L554 213L554 227z" fill="#334155" stroke="none"/><path d="M650 220L636 227L636 213z" fill="#334155" stroke="none"/>
+<path d="M553 420L637 420"/><path d="M540 420L554 413L554 427z" fill="#334155" stroke="none"/><path d="M650 420L636 427L636 413z" fill="#334155" stroke="none"/>
+<path d="M553 627L637 627"/><path d="M540 627L554 620L554 634z" fill="#334155" stroke="none"/><path d="M650 627L636 634L636 620z" fill="#334155" stroke="none"/>
+<path d="M770 575L770 568"/><path d="M770 555L777 569L763 569z" fill="#334155" stroke="none"/>
 </g>
 <g font-size="13" text-anchor="middle">
 <text x="595" y="107">addr[11:0]</text>
@@ -128,12 +125,12 @@
 </g>
 <text x="960" y="325" font-weight="700">Outside pins</text>
 <g stroke="#334155" stroke-width="2" fill="none">
-<path d="M875 357H960" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M875 399H960" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M875 441H960" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M875 483H960" marker-end="url(#a)"/>
-<path d="M875 525H960" marker-start="url(#a)" marker-end="url(#a)"/>
-<path d="M890 627H960" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M888 357L947 357"/><path d="M875 357L889 350L889 364z" fill="#334155" stroke="none"/><path d="M960 357L946 364L946 350z" fill="#334155" stroke="none"/>
+<path d="M888 399L947 399"/><path d="M875 399L889 392L889 406z" fill="#334155" stroke="none"/><path d="M960 399L946 406L946 392z" fill="#334155" stroke="none"/>
+<path d="M888 441L947 441"/><path d="M875 441L889 434L889 448z" fill="#334155" stroke="none"/><path d="M960 441L946 448L946 434z" fill="#334155" stroke="none"/>
+<path d="M875 483L947 483"/><path d="M960 483L946 490L946 476z" fill="#334155" stroke="none"/>
+<path d="M888 525L947 525"/><path d="M875 525L889 518L889 532z" fill="#334155" stroke="none"/><path d="M960 525L946 532L946 518z" fill="#334155" stroke="none"/>
+<path d="M903 627L947 627"/><path d="M890 627L904 620L904 634z" fill="#334155" stroke="none"/><path d="M960 627L946 634L946 620z" fill="#334155" stroke="none"/>
 </g>
 
 <!-- memory map -->
@@ -158,7 +155,7 @@
 <rect x="210" y="955" width="20" height="16" fill="#dcfce7" stroke="#15803d"/>
 <rect x="330" y="955" width="20" height="16" fill="#f3e8ff" stroke="#7e22ce"/>
 <rect x="480" y="955" width="20" height="16" fill="#f8fafc" stroke="#475569"/>
-<path d="M620 963H665" stroke="#334155" fill="none" marker-end="url(#a)"/>
+<path d="M620 963L652 963" stroke="#334155" fill="none"/><path d="M665 963L651 970L651 956z" fill="#334155" stroke="none"/>
 </g>
 <g font-size="13">
 <text x="58" y="968">CPU</text>

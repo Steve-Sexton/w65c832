@@ -1,9 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1092" viewBox="0 0 1200 1092" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a">
 <title>Layout of the W65C832 CPU in src/w65c832.v</title>
 <desc>The blocks of the CPU core: clock divider, state machine, interrupt logic, registers, ALU with decimal adjust, flags, register size decoder, addressing mode decoder, instruction register, program counter, effective address, and the bus port to memory_bus. The effective address is built from registers, address bytes from the bus, and the program counter. The memory address comes from the effective address, from ea_indirect for pointers, from PBR and pc, or from SP, X and Y. Arrows show the direction of data.</desc>
-<defs>
-<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#334155"/></marker>
-</defs>
 <rect x="1" y="1" width="1198" height="1090" rx="8" fill="#ffffff" stroke="#475569" stroke-width="2"/>
 <text x="30" y="38" font-size="22" font-weight="700">W65C832 CPU layout (src/w65c832.v)</text>
 
@@ -94,32 +91,32 @@
 
 <!-- arrows -->
 <g stroke="#334155" stroke-width="2" fill="none">
-<path d="M165 56V80" marker-end="url(#a)"/>
-<path d="M640 56V80" marker-end="url(#a)"/>
-<path d="M1050 56V80" marker-end="url(#a)"/>
-<path d="M310 145H490" marker-end="url(#a)"/>
-<path d="M920 145H830" marker-end="url(#a)"/>
+<path d="M165 56L165 67"/><path d="M165 80L158 66L172 66z" fill="#334155" stroke="none"/>
+<path d="M640 56L640 67"/><path d="M640 80L633 66L647 66z" fill="#334155" stroke="none"/>
+<path d="M1050 56L1050 67"/><path d="M1050 80L1043 66L1057 66z" fill="#334155" stroke="none"/>
+<path d="M310 145L477 145"/><path d="M490 145L476 152L476 138z" fill="#334155" stroke="none"/>
+<path d="M920 145L843 145"/><path d="M830 145L844 138L844 152z" fill="#334155" stroke="none"/>
 
 <!-- registers to effective address and to the bus -->
-<path d="M570 330H375V470" marker-end="url(#a)"/>
-<path d="M570 395H540V940" marker-end="url(#a)"/>
+<path d="M570 330L375 330L375 457"/><path d="M375 470L368 456L382 456z" fill="#334155" stroke="none"/>
+<path d="M570 395L540 395L540 927"/><path d="M540 940L533 926L547 926z" fill="#334155" stroke="none"/>
 <!-- program counter -->
-<path d="M220 550H250" marker-end="url(#a)"/>
-<path d="M120 630V940" marker-end="url(#a)"/>
+<path d="M220 550L237 550"/><path d="M250 550L236 557L236 543z" fill="#334155" stroke="none"/>
+<path d="M120 630L120 927"/><path d="M120 940L113 926L127 926z" fill="#334155" stroke="none"/>
 <!-- effective address -->
-<path d="M320 630V940" marker-end="url(#a)"/>
-<path d="M400 940V630" marker-end="url(#a)"/>
+<path d="M320 630L320 927"/><path d="M320 940L313 926L327 926z" fill="#334155" stroke="none"/>
+<path d="M400 940L400 643"/><path d="M400 630L407 644L393 644z" fill="#334155" stroke="none"/>
 <!-- registers and ALU -->
-<path d="M650 420V470" marker-end="url(#a)"/>
-<path d="M760 470V420" marker-end="url(#a)"/>
-<path d="M650 940V630" marker-end="url(#a)"/>
-<path d="M760 630V940" marker-end="url(#a)"/>
+<path d="M650 420L650 457"/><path d="M650 470L643 456L657 456z" fill="#334155" stroke="none"/>
+<path d="M760 470L760 433"/><path d="M760 420L767 434L753 434z" fill="#334155" stroke="none"/>
+<path d="M650 940L650 643"/><path d="M650 630L657 644L643 644z" fill="#334155" stroke="none"/>
+<path d="M760 630L760 927"/><path d="M760 940L753 926L767 926z" fill="#334155" stroke="none"/>
 <!-- flags and decoders -->
-<path d="M840 550H950" marker-end="url(#a)"/>
-<path d="M1065 470V420" marker-end="url(#a)"/>
-<path d="M950 335H840" marker-end="url(#a)"/>
-<path d="M1065 805V775" marker-end="url(#a)"/>
-<path d="M1065 940V895" marker-end="url(#a)"/>
+<path d="M840 550L937 550"/><path d="M950 550L936 557L936 543z" fill="#334155" stroke="none"/>
+<path d="M1065 470L1065 433"/><path d="M1065 420L1072 434L1058 434z" fill="#334155" stroke="none"/>
+<path d="M950 335L853 335"/><path d="M840 335L854 328L854 342z" fill="#334155" stroke="none"/>
+<path d="M1065 805L1065 788"/><path d="M1065 775L1072 789L1058 789z" fill="#334155" stroke="none"/>
+<path d="M1065 940L1065 908"/><path d="M1065 895L1072 909L1058 909z" fill="#334155" stroke="none"/>
 </g>
 <g font-size="13">
 <text x="175" y="70">raw_clk</text>
@@ -149,7 +146,7 @@
 <text x="35" y="963" font-weight="700">Bus port of the CPU. mem_address is ea, ea_indirect (pointers), {PBR, pc}, SP, or X and Y (block move).</text>
 <text x="35" y="985">mem_address[23:0], mem_write[7:0], mem_read[7:0], mem_bus_enable, mem_write_enable, mem_bus_halted, mem_bus_reset</text>
 
-<path d="M600 996V1036" stroke="#334155" stroke-width="2" fill="none" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M600 1009L600 1023" stroke="#334155" stroke-width="2" fill="none"/><path d="M600 996L607 1010L593 1010z" fill="#334155" stroke="none"/><path d="M600 1036L593 1022L607 1022z" fill="#334155" stroke="none"/>
 <rect x="450" y="1036" width="300" height="40" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
 <text x="600" y="1061" text-anchor="middle" font-weight="700">memory_bus (see system-bus.svg)</text>
 
@@ -157,7 +154,7 @@
 <g stroke-width="2">
 <rect x="30" y="1014" width="20" height="16" fill="#dbeafe" stroke="#1d4ed8"/>
 <rect x="30" y="1040" width="20" height="16" fill="#fef3c7" stroke="#b45309"/>
-<path d="M140 1022H180" stroke="#334155" fill="none" marker-end="url(#a)"/>
+<path d="M140 1022L167 1022" stroke="#334155" fill="none"/><path d="M180 1022L166 1029L166 1015z" fill="#334155" stroke="none"/>
 </g>
 <g font-size="13">
 <text x="58" y="1027">CPU</text>
