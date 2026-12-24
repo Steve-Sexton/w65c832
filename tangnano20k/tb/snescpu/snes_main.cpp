@@ -4,8 +4,8 @@
 //   fail success first                  addresses in the ROM (hex), first = test 0
 //   num start bra n addr*n              one line per test to run (hex)
 // Output, tab separated:
-//   T num status why actual             one line per test (pass, rule, disputed,
-//                                       fail, hang)
+//   T num status why actual             one line per test (pass, disputed, fail,
+//                                       hang)
 //   S fb fb_v0 longest unmapped         totals
 //   E text                              the ROM did not reach test 0
 //
@@ -18,13 +18,6 @@
 // that state (registers and RAM) with a new model, so a failed or hung test
 // cannot change the next one. A test passes only if the core runs the last
 // "bra" behind the compares of the test and arrives behind the "jml fail".
-//
-// STACK rule (README "SP ... stays in 0x0100-0x01ff in W65C02 emulation"): the
-// instructions that are new on the 65816 can push and pull outside page 1. A
-// failed test runs again with a memory model that, only for the stack accesses
-// of these instructions in emulation mode, sends an access that the core wrapped
-// in page 1 to the address that a 65816 uses. Only if the test passes then, the
-// result is "rule".
 //
 // "disputed": the two test sources disagree. In emulation mode with D low byte
 // not 0 and the (dp,X) pointer at $xxFF, this core reads the pointer high byte
@@ -49,20 +42,8 @@ static std::vector<uint8_t> rom, ram(0x20000, 0x55);
 static uint32_t unmapped;
 static long now;                          // raw clocks of the current run
 
-// STACK rule. stack_dir: 1 = this raw clock is a push, -1 = a pull, of an
-// instruction new on the 65816, in emulation mode, in a second run. stack_s is S
-// at the start of the instruction.
-static int stack_dir;
-static uint32_t stack_s;
-// The 65816 address of a push (dir 1) or pull (dir -1) that the core made at a.
-static uint32_t unwrap(uint32_t a, int dir) {
-  if (stack_dir != dir || (a >> 8) != 1) return a;
-  if (dir > 0) { uint32_t k = (stack_s - a) & 0xff; return k < 4 ? (stack_s - k) & 0xffff : a; }
-  uint32_t k = (a - stack_s) & 0xff;
-  return k >= 1 && k <= 4 ? (stack_s + k) & 0xffff : a;
-}
 // "disputed" (see the top). dp_read: this raw clock reads a (dp,X) pointer byte
-// in the case above, in a third run. dp_low is the address of the low byte.
+// in the case above, in a second run. dp_low is the address of the low byte.
 static bool dp_read;
 static int32_t dp_low;
 static uint32_t same_page(uint32_t a) {
@@ -72,12 +53,6 @@ static uint32_t same_page(uint32_t a) {
 }
 // ORA AND EOR ADC STA LDA CMP SBC (dp,X)
 static bool dpx_op(uint32_t op) { return (op & 0x1f) == 0x01; }
-// PEA PEI PER PHB PHD PHK PLB PLD JSL RTL JSR (a,x)
-static bool new_stack_op(uint32_t op) {
-  static const uint8_t ops[] = {0xf4, 0xd4, 0x62, 0x8b, 0x0b, 0x4b, 0xab, 0x2b, 0x22, 0x6b, 0xfc};
-  for (uint8_t o : ops) if (o == op) return true;
-  return false;
-}
 
 // RAM or ROM byte at a 24-bit address, or null.
 static uint8_t* mem(uint32_t a, bool& is_rom) {
@@ -95,20 +70,20 @@ static bool is_io(uint32_t a) {
 static uint8_t peek(uint32_t a) { bool r; uint8_t* m = mem(a, r); return m ? *m : 0; }
 
 extern "C" int sst_read(int address) {
-  uint32_t a = same_page(unwrap(address & 0xffffff, -1)); bool r;
+  uint32_t a = same_page(address & 0xffffff); bool r;
   if (uint8_t* m = mem(a, r)) return *m;
   if (!is_io(a)) unmapped++;
   else if ((a & 0xffff) == 0x4210) return now & 128 ? 0x80 : 0;
   return 0;
 }
 extern "C" void sst_write(int address, int data) {
-  uint32_t a = unwrap(address & 0xffffff, 1); bool r;
+  uint32_t a = address & 0xffffff; bool r;
   if (uint8_t* m = mem(a, r)) { if (!r) *m = (uint8_t)data; }
   else if (!is_io(a)) unmapped++;
 }
 
 // ---------------------------------------------------------------- run
-static const int ST_FETCH1 = 3, ST_DECODE = 4, ST_INDIRECT3 = 8, ST_PUSH2 = 35, ST_POP1 = 37, ST_HALTED = 63;
+static const int ST_FETCH1 = 3, ST_DECODE = 4, ST_INDIRECT3 = 8, ST_HALTED = 63;
 // Raw clocks (2 per CPU state) for one test or for the start code. The longest
 // test of the ROM needs about 7000 (line S, "longest").
 static const long LIMIT = 20000, BOOT_LIMIT = 2000000;
@@ -117,7 +92,7 @@ struct Regs { uint32_t pc, s, p, e, a, x, y, dbr, d, pbr; };
 struct Model {
   VerilatedContext ctx;
   std::unique_ptr<Vsnes_top> top;
-  bool stack_rule = false, dp_rule = false;
+  bool dp_rule = false;
   Model(const Regs& r) {
     now = 0;
     ctx.randReset(2); ctx.randSeed(1);
@@ -131,11 +106,8 @@ struct Model {
   ~Model() { top->final(); }
   void clock() {
     int st = top->o_state;                  // the state that the memory sees
-    if (st == ST_DECODE) { stack_s = top->o_s; dp_low = -1; }
+    if (st == ST_DECODE) dp_low = -1;
     dp_read = dp_rule && st == ST_INDIRECT3 && (top->o_flags >> 8 & 3) == 3 && (top->o_d & 0xff) && dpx_op(top->o_ir);
-    stack_dir = 0;
-    if (stack_rule && (top->o_flags >> 8 & 3) == 3 && new_stack_op(top->o_ir))
-      stack_dir = st == ST_PUSH2 ? 1 : st == ST_POP1 ? -1 : 0;
     now++; top->raw_clk = 1; top->eval(); top->raw_clk = 0; top->eval();
   }
   uint32_t here() { return (uint32_t)top->o_pbr << 16 | top->o_pc; }
@@ -233,12 +205,11 @@ int main() {
 
   long longest = 0;
   for (auto& x : tests) {
-    auto go = [&](std::string& act, bool stack_rule, bool dp_rule = false) {
+    auto go = [&](std::string& act, bool dp_rule) {
       ram = snapshot;
       ram[0x10] = (x.num - 1) & 0xff; ram[0x11] = (x.num - 1) >> 8 & 0xff;   // test_num
       Regs s = r; s.pc = x.start & 0xffff; s.pbr = x.start >> 16;
       Model m(s);
-      m.stack_rule = stack_rule;
       m.dp_rule = dp_rule;
       Out o = run_test(m, x, ends, fail);
       if (o.status != "pass") act = actual(m, x);
@@ -249,9 +220,6 @@ int main() {
     Out o = go(act, false);
     uint32_t f = fb_native, c = fb_v0;    // count the first run only
     if (o.status == "fail" && go(act2, true).status == "pass") {
-      o.status = "rule"; o.why = "STACK: a 65816 leaves page 1 here";
-    }
-    if (o.status == "fail" && go(act2, false, true).status == "pass") {
       o.status = "disputed"; o.why = "(dp,X) pointer at $xxFF: ROM and SingleStepTests disagree on the high byte";
     }
     fb_native = f; fb_v0 = c;

@@ -131,15 +131,16 @@ reg [31:0] r;
 reg [32:0] sum;
 reg [33:0] dsum;
 reg        taken, link;
+reg        wide;                   // S counts in 16 bits, in emulation too
 reg [2:0]  npush, npull;
 reg [31:0] pushv, pullv;
 integer i;
 
 function [15:0] pushaddr(input [15:0] sp, input [2:0] k);
-  pushaddr = emu ? { 8'h01, sp[7:0] - { 5'd0, k } } : sp - { 13'd0, k };
+  pushaddr = emu && !wide ? { 8'h01, sp[7:0] - { 5'd0, k } } : sp - { 13'd0, k };
 endfunction
 function [15:0] pulladdr(input [15:0] sp, input [2:0] k);
-  pulladdr = emu ? { 8'h01, sp[7:0] + { 5'd0, k } } : sp + { 13'd0, k };
+  pulladdr = emu && !wide ? { 8'h01, sp[7:0] + { 5'd0, k } } : sp + { 13'd0, k };
 endfunction
 
 always @* begin
@@ -389,6 +390,11 @@ always @* begin
   end
 
   // ---- stack traffic ----
+  // In emulation the 6502 instructions and the interrupts stay in page 1. The
+  // instructions that are new on the 65816 leave it (data sheet 8.1), and S is
+  // in page 1 again at the end.
+  wide = kind == 0 && (mn == MN_JSL || mn == MN_RTL || mn == MN_PHD || mn == MN_PLD || mn == MN_PLB ||
+                       mn == MN_PEA || mn == MN_PEI || mn == MN_PER || (mn == MN_JSR && am == AM_aix));
   for (i = 0; i < 4; i = i + 1)
     if (i < npush) begin                                        // high byte first
       wa[24 * i +: 24] = { 8'd0, pushaddr(s, i[2:0]) };
@@ -418,6 +424,8 @@ always @* begin
         end
     endcase
   end
+
+  if ((npush != 0 || npull != 0) && emu) o_s[15:8] = 8'h01;
 
   // ---- writes to the operand, low byte first ----
   if (kind == 0 && writes) begin

@@ -86,30 +86,10 @@ def judge(t, addresses, answer):
     return bad
 
 
-def core_rules(t):
-    """The place where the README.md in the root folder differs from the 65816 of the vectors.
-    Changes the expected result to the documented one; returns its name."""
-    r = t.before
-    if t.mode == "e" and t.op in (0x0b, 0x22, 0x2b, 0x62, 0x6b, 0xab, 0xd4, 0xf4, 0xfc):
-        # In 6502 mode S stays in page 1, for the new 65816 instructions too.
-        low = r["s"] & 0xff
-        if t.op in (0x2b, 0x6b, 0xab):
-            move = {a: a - 0x100 for a in t.memory if low >= 0xfd and 0x200 <= a <= 0x202}
-        else:
-            move = {a: a + 0x100 for a in t.expect
-                    if low <= 2 and 0xfd <= a <= 0xff and a not in t.memory}
-        if move:
-            t.memory = {move.get(a, a): v for a, v in t.memory.items()}
-            t.expect = {move.get(a, a): v for a, v in t.expect.items()}
-            return "stack stays in page 1"
-    return None
-
-
 def sst_tests(folder, count, seed):
     """count tests from random places in each file."""
     rng = random.Random(seed)
     skipped = collections.Counter()
-    rules = collections.Counter()
     for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
         name = os.path.basename(path)[:4]
         op = int(name[:2], 16)
@@ -151,14 +131,10 @@ def sst_tests(folder, count, seed):
                 if len(set(t.memory) | set(t.expect)) > ENTRIES:
                     skipped["block moves of more than %d memory bytes" % ENTRIES] += 1
                     continue
-                rules[core_rules(t)] += 1
                 if not t.stops and (t.after["pbr"] << 16 | t.after["pc"]) in t.memory:
                     skipped["the next instruction address is also data of the test"] += 1
                     continue
                 yield t
-    del rules[None]
-    for reason, n in rules.items():
-        print("%d tests with the result of the root README.md: %s" % (n, reason))
     for reason, n in skipped.items():
         print("not run on the board: %d (%s)" % (n, reason))
 

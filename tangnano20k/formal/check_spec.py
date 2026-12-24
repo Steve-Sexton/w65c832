@@ -28,13 +28,6 @@ def line(t, op, e):
     return ' '.join('%x' % v for v in out)
 
 
-def documented(op, e):
-    """The documented difference from a real 65816 (README, task text)."""
-    if e and run.TABLE[op][0] in ('PEA', 'PEI', 'PER', 'PHD', 'PLD', 'JSL', 'RTL', 'PLB', 'PHB', 'PHK') or \
-            e and run.TABLE[op] == ('JSR', 'aix'):
-        return 'stack stays in page 1'
-
-
 def main(count):
     run.BUILD.mkdir(exist_ok=True)
     run.build_spec()
@@ -57,7 +50,7 @@ def main(count):
     p = subprocess.run([str(run.OSS / 'bin' / 'vvp.exe'), str(vvp), f'+in={src.as_posix()}'], env=run.ENV,
                        capture_output=True, text=True)
     n = good = 0
-    diff, rule = collections.Counter(), collections.Counter()
+    diff = collections.Counter()
     for r in p.stdout.splitlines():
         w = r.split()
         if len(w) != 3 or len(w[0]) != 2:
@@ -66,13 +59,9 @@ def main(count):
         op, e, bad = int(w[0], 16), int(w[1]), int(w[2], 16)
         if not bad:
             good += 1
-        elif documented(op, e):
-            rule[documented(op, e)] += 1
         else:
             diff[(f'{op:02x}.{"ne"[e]}', ' '.join(run.TABLE[op]), ' '.join(b for i, b in enumerate(BITS) if bad >> i & 1))] += 1
     print(f'specification against SingleStepTests: {len(lines)} vectors, {n} run, {good} equal')
-    for k, v in rule.items():
-        print(f'  {v} differ by a documented rule: {k}')
     for k, v in sorted(diff.items()):
         print(f'  DIFFERENT {v:5} {k}')
     return n == len(lines) and not diff

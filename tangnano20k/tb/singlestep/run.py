@@ -6,8 +6,6 @@
   python run.py --files 6?.n    only files that match (glob, no .json)
   python run.py --selftest      break COPIES of the core; each must be caught
 
-"rule" = the vector differs, but the result is exactly what a documented rule of
-this core asks for (see rule_stack in sst_main.cpp).
 Exit 0 when nothing is in the "fail" column and every test ran.
 
 Output: per-opcode table and totals on the screen, details in build/results/.
@@ -45,6 +43,8 @@ MUTATIONS = [
     ('direct page does not wrap in bank 0', 'ea_wrap <= extra_bytes == 1;', 'ea_wrap <= 0;', ['64.n', 'c4.n']),  # one vector in each file
     ('PEI ignores D', "ea <= { 8'h00, dr + { 8'h00, mem_read } };", "ea <= { 16'h0000, mem_read };", ['d4.n']),
     ('MVN steps X only', "reg_y[15:0] <= reg_y[15:0] + 1;", "reg_y[15:0] <= reg_y[15:0];", ['54.n']),
+    ('the 65816 stack instructions stay in page 1', "wire stack_16 = instruction == 8'h22 ||", "wire stack_16 = 0;\nwire broken = instruction == 8'h22 ||",
+     ['0b.e', '22.e', '2b.e', '62.e', '6b.e', 'ab.e', 'd4.e', 'f4.e', 'fc.e']),
     ('STP is a NOP', 'state <= STATE_HALTED; // was', 'state <= STATE_FETCH_OP_0; // was', ['db.n']),
     ('XBA keeps the N flag', 'flags[FLAG_N] <= reg_a[15];\n                          state', 'flags[FLAG_N] <= flags[FLAG_N];\n                          state', ['eb.e']),
     ('FB also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', ['fb.n', 'fb.e']),
@@ -131,7 +131,7 @@ def run(exe, files, limit, jobs, nex=1):
             for line in r.stdout.splitlines():
                 t = line.split('\t')
                 if t[0] == 'F':
-                    stats[base] = dict(zip(('tests', 'names', 'pass', 'rule', 'fail', 'snorm', 'target', 'beyond'), map(int, t[2:])))
+                    stats[base] = dict(zip(('tests', 'names', 'pass', 'fail', 'snorm', 'target', 'beyond'), map(int, t[2:])))
                 elif t[0] == 'G':
                     groups[(base, t[2])] = int(t[3])
                 elif t[0] == 'X':
@@ -206,24 +206,24 @@ def main():
     errors += [f'{m}: file missing' for m in missing]
 
     lines = [f'src/w65c832.v sha256 (LF line ends) {read(os.path.join(os.path.dirname(exe), "src_sha.txt"))}  build {t1 - t0:.1f} s, run {t2 - t1:.1f} s, {jobs} workers', '',
-             'opcode   native: tests   pass   rule   fail   emulation: tests   pass   rule   fail']
+             'opcode   native: tests   pass   fail   emulation: tests   pass   fail']
     for op in range(256):
         c = [stats.get(f'{op:02x}.{m}') for m in 'ne']
         if any(c):
-            f = lambda s: ' '.join(f'{s[k]:6}' if s else '     -' for k in ('tests', 'pass', 'rule', 'fail'))
-            word = 'FAIL' if any(s and s['fail'] for s in c) else 'rule' if any(s and s['rule'] for s in c) else 'pass'
+            f = lambda s: ' '.join(f'{s[k]:6}' if s else '     -' for k in ('tests', 'pass', 'fail'))
+            word = 'FAIL' if any(s and s['fail'] for s in c) else 'pass'
             lines.append(f"{op:02X} {MNEM[op]}           {f(c[0])}              {f(c[1])}   {word}")
     lines += ['', 'groups that differ from the vectors (file, tests, fields):']
     for (b, m), n in groups.items():
         lines.append(f"  {b}  {n:6}  {m}")
-    tot = {k: sum(s[k] for s in stats.values()) for k in ('tests', 'names', 'pass', 'rule', 'fail', 'snorm', 'target', 'beyond')}
+    tot = {k: sum(s[k] for s in stats.values()) for k in ('tests', 'names', 'pass', 'fail', 'snorm', 'target', 'beyond')}
     notrun = tot['names'] - tot['tests']
-    lines += ['', f"files {len(stats)} of {len(sel)}, tests in files {tot['names']}, run {tot['tests']}, pass {tot['pass']}, rule {tot['rule']}, fail {tot['fail']}, not run {notrun}{' (-n limit)' if a.n else ''}",
+    lines += ['', f"files {len(stats)} of {len(sel)}, tests in files {tot['names']}, run {tot['tests']}, pass {tot['pass']}, fail {tot['fail']}, not run {notrun}{' (-n limit)' if a.n else ''}",
               f"S set to page 1 before the run (.e vectors with S outside page 1): {tot['snorm']}"]
     lines.append(f"tests where a store also read its target address first: {tot['target']}, also read the byte after it: {tot['beyond']}")
     lines += ['ERROR ' + e for e in errors]
     ok = not errors and len(stats) == len(sel) and (notrun == 0 or a.n) and \
-        tot['pass'] + tot['rule'] == tot['tests'] and tot['fail'] == 0
+        tot['pass'] == tot['tests'] and tot['fail'] == 0
     lines.append('RESULT: ' + ('PASS' if ok else 'FAIL'))
     res = os.path.join(BUILD, 'results')
     os.makedirs(res, exist_ok=True)

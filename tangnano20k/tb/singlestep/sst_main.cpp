@@ -1,7 +1,7 @@
 // Runs SingleStepTests 65816 JSON files on the Verilated W65C832 core.
 //   sst [-n LIMIT] [-ex COUNT] file.json ...     (or  @listfile)
 // One line of output per record, tab separated, read by run.py:
-//   F file tests names pass rule fail snorm target beyond  totals of one file
+//   F file tests names pass fail snorm target beyond  totals of one file
 //   G file mask count                             failing group (mask = fields)
 //   X file mask text                              example of a group
 //   E file text                                   file could not be run
@@ -246,27 +246,6 @@ static Result exec(Vsst_top* top, const State& in, const State& fi) {
   return r;
 }
 
-// One documented rule of this core differs from the 65816. When a vector fails,
-// this function makes the result that the rule asks for; the test is run
-// again and must match it exactly. Then it counts as "rule", not as pass.
-//
-// Stack (README "SP ... stays in 0x0100-0x01ff in W65C02 emulation"): the vectors
-// let the instructions that are new on the 65816 push and pull outside page 1.
-static bool rule_stack(State& in, State& fi) {
-  if (!in.e) return false;
-  uint32_t s0 = 0x100 | (in.s & 0xff); bool moved = false;
-  auto fix = [&](State& st) {
-    for (auto& r : st.ram) {
-      uint32_t a = r.first, to = 0x100 | (a & 0xff);
-      if (!((a < 0x100 && a + 4 > s0) || (a >= 0x200 && a <= s0 + 4))) continue;
-      for (auto& q : st.ram) if (q.first == to) return false;   // two values for one address
-      r.first = to; moved = true;
-    }
-    return true;
-  };
-  return fix(in) && fix(fi) && moved;
-}
-
 static bool run_file(const char* path, long limit, int nex) {
   const char* base = path;
   for (const char* q = path; *q; q++) if (*q == '/' || *q == '\\') base = q + 1;
@@ -286,7 +265,7 @@ static bool run_file(const char* path, long limit, int nex) {
   top->raw_clk = 0; top->load = 0; top->eval();
 
   Parser ps{buf.data(), buf.data() + buf.size(), ""};
-  long tests = 0, pass = 0, failed = 0, snorm = 0, rule = 0, target = 0, beyond = 0;
+  long tests = 0, pass = 0, failed = 0, snorm = 0, target = 0, beyond = 0;
   struct Group { long n = 0; std::vector<std::string> ex; };
   std::map<std::string, Group> groups;
   State in, fi; std::string name;
@@ -302,9 +281,7 @@ static bool run_file(const char* path, long limit, int nex) {
     if (r.beyond) beyond++;
     if (!r.mask) { pass++; continue; }
     std::string key = mask_str(r.mask, r.pdiff);
-    State in2 = in, fi2 = fi;
-    if (rule_stack(in2, fi2) && !exec(top.get(), in2, fi2).mask) { rule++; key = "rule STACK: " + key; }
-    else failed++;
+    failed++;
     Group& g = groups[key];
     g.n++;
     if ((int)g.ex.size() < nex)
@@ -313,7 +290,7 @@ static bool run_file(const char* path, long limit, int nex) {
   }
   if (ok && limit <= 0) { ps.ws(); if (ps.p != ps.end) ok = ps.fail("text after the last test"); }
   if (!ok) printf("E\t%s\tparse error after %ld tests: %s\n", base, tests, ps.err.c_str());
-  printf("F\t%s\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\n", base, tests, names, pass, rule, failed, snorm, target, beyond);
+  printf("F\t%s\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\n", base, tests, names, pass, failed, snorm, target, beyond);
   for (auto& g : groups) {
     printf("G\t%s\t%s\t%ld\n", base, g.first.c_str(), g.second.n);
     for (auto& x : g.second.ex) printf("X\t%s\t%s\t%s\n", base, g.first.c_str(), x.c_str());

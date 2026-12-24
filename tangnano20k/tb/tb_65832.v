@@ -26,7 +26,7 @@
 // (The 65832 has no 16-bit index in native mode: Table 1-1.) Every one of the
 // 256 opcodes runs NIT random tests in every configuration, a quarter of them
 // biased to the edge cases of their addressing mode (16-bit wrap in bank 0,
-// carry into the next bank, stack wrap), plus the directed tests D01-D78.
+// carry into the next bank, stack wrap), plus the directed tests D01-D79.
 //
 // Checks that hit F40 (MVN/MVP with an 8-bit index crossing a page) or F42
 // (65832 one-byte MVN/MVP stepping only X/Y[15:0] and testing A[15:0]) are
@@ -838,16 +838,19 @@ endtask
 function emu(input dummy);
   emu = me16 && me8;
 endfunction
-// R15: stack in bank 0, S 16 bits in native mode (page 1 in emulation).
+// R15: stack in bank 0, S 16 bits in native mode. In emulation the 6502 stack
+// instructions stay in page 1. The instructions that are new on the 65816 count
+// S in 16 bits (datasheet 8.1) and set S to page 1 at the end.
+reg s_wide;
 task push8(input [7:0] d);
   begin
     model_write({ 8'h00, ms }, d);
-    ms = emu(0) ? { 8'h01, ms[7:0] - 8'd1 } : ms - 16'd1;
+    ms = emu(0) && !s_wide ? { 8'h01, ms[7:0] - 8'd1 } : ms - 16'd1;
   end
 endtask
 task pull8(output [7:0] d);
   begin
-    ms = emu(0) ? { 8'h01, ms[7:0] + 8'd1 } : ms + 16'd1;
+    ms = emu(0) && !s_wide ? { 8'h01, ms[7:0] + 8'd1 } : ms + 16'd1;
     d = rd({ 8'h00, ms });
   end
 endtask
@@ -982,6 +985,8 @@ task model_exec;
     decode(op, mn, am);
     mwa = wa_of(me16, me8, mp[5]); mwx = wx_of(me16, me8, mp[4]);
     calc_ea;
+    s_wide = mn == MN_JSL || mn == MN_RTL || mn == MN_PHD || mn == MN_PLD || mn == MN_PLB || mn == MN_PEA ||
+             mn == MN_PEI || mn == MN_PER || (mn == MN_JSR && am == AM_ABSXI);
     case (mn)
       // ---- accumulator group, width mwa (R5, R6, R7, R8) ----
       MN_ORA: begin rdw(v, mwa); r = ma | v; seta(r); setnz(r, mwa); end
@@ -1178,6 +1183,7 @@ task model_exec;
         end
       default: ;
     endcase
+    if (me16 && me8) ms[15:8] = 8'h01;
     // R2/R4: with X = 1 the index high bytes are 0 (any instruction that set X).
     if (me16 && me8) begin mp[5] = 1; mp[4] = 1; end
     if (wx_of(me16, me8, mp[4]) == 1) begin mx[31:8] = 0; my[31:8] = 0; end
@@ -1675,6 +1681,20 @@ task directed_suite;
     dnext; prog(8'hB8, 0, 0, 0, 0); dtest("D78d CLV", 0);
     dnext; prog(8'h42, 8'hFB, 0, 0, 0);
     dtest("D78e 42 FB back to A32/X32: X=$00005679 Y=$0000DEF0, A=$CAFEBABE", 0);
+
+    // ---- D79 every stack instruction in emulation, at both ends of page 1 (R15) ----
+    for (dop = 0; dop < 256; dop = dop + 1) begin
+      decode(dop[7:0], mn, am);
+      if (am == AM_STK || am == AM_DPPTR || mn == MN_PEA || mn == MN_PER || mn == MN_JSR || mn == MN_JSL ||
+          mn == MN_RTS || mn == MN_RTL || mn == MN_RTI || mn == MN_BRK || mn == MN_COP)
+        for (dk = 0; dk < 8; dk = dk + 1) begin
+          dbase(5); is_ = dk < 4 ? 16'h0100 + dk : 16'h01F8 + dk;
+          ia = 32'h0000C3A1; ix = 32'h000000B2; iy = 32'h000000B4; id = 16'h1D2C; idbr = 8'h07;
+          prog(dop[7:0], 8'h34, 8'h12, 8'h05, 8'hEA);
+          $sformat(dlabel, "D79 %0s in emulation, S = $%04x", opname(dop[7:0]), is_);
+          dtest(dlabel, 0);
+        end
+    end
 
     // ---- D06 X = 1 clears X/Y[31:8] (R4) ----
     dbase(0); ix = 32'h12345678; iy = 32'h87654321; prog(8'hE2, 8'h10, 0, 0, 0);

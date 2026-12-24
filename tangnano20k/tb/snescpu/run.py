@@ -7,11 +7,9 @@
   python run.py --zip snes-tests.zip --selftest        break COPIES of the core and
                                                        of the ROM; each must be caught
 
-"rule" = the test fails, but only because of a documented rule of this core:
-STACK (S stays in page 1).
 "disputed" = this ROM and SingleStepTests want different results and the core
 agrees with SingleStepTests: (dp,X) in emulation mode, D low byte not 0, pointer
-at $xxFF. See snes_main.cpp for both.
+at $xxFF. See snes_main.cpp.
 Exit 0 when no test is "fail" or "hang" and every test ran.
 
 Output: tests that did not pass and totals on the screen, all in build/results/.
@@ -40,22 +38,24 @@ MUTATIONS = [
     ('ADC ignores carry in', *_SST['ADC ignores carry in'], 'adc'),
     ('dp,X does not wrap in emulation mode', "ea <= { 8'h00, dr[15:8], ea[7:0] + offset[7:0] };",
      "ea <= { 8'h00, dr + { 8'h00, ea[7:0] } + { 8'h00, offset[7:0] } };", ',x'),
-    ('stack leaves page 1 on push', "wire [15:0] sp_dec = is_emulation_8 ? { 8'h01, sp[7:0] - 8'd1 } : sp - 16'd1;",
-     "wire [15:0] sp_dec = sp - 16'd1;", 'ph'),
+    ('stack leaves page 1 on push', "wire [15:0] sp_dec = is_emulation_8 && !stack_16 ? { 8'h01, sp[7:0] - 8'd1 } : sp - 16'd1;",
+     "wire [15:0] sp_dec = sp - 16'd1;", 'jsr'),
+    ('JSL stays in page 1', "wire stack_16 = instruction == 8'h22 ||", "wire stack_16 = 0 && instruction == 8'h22 ||", 'jsl'),
+    ('PLD stays in page 1', "instruction == 8'h2b ||", "0 && instruction == 8'h2b ||", 'pld'),
     ('BVC/BVS never branch', "2'b01: do_branch <= flag_v == aaa[0];", "2'b01: do_branch <= 0;", 'bv'),
     ('MVN steps X only', *_SST['MVN steps X only'], 'mvn'),
     ('decimal ADC adjusts a digit by 5', "(dec_adj ? dec_t[3:0] + 4'd6 : dec_t[3:0]);", "(dec_adj ? dec_t[3:0] + 4'd5 : dec_t[3:0]);", 'adc'),
     ('XCE also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', 'xce'),
     ('XCE does not set C', 'flags[FLAG_C]  <= flag_e8;', 'flags[FLAG_C]  <= flag_c;', 'xce'),
 ]
-# Faults that "rule" and "disputed" must not hide: (name, old text, new text, test, its status
+# Faults that "disputed" must not hide, and faults at the edge of page 1: (name, old text, new text, test, its status
 # with the real core). The broken copy must give "fail" for that test.
 RULE_MUTATIONS = [
     ('BIT sets V in emulation mode', 'begin flags[FLAG_N] <= source[7];  flags[FLAG_V] <= source[6];  end',
      'begin flags[FLAG_N] <= source[7];  flags[FLAG_V] <= is_emulation_8 | source[6];  end', 0x00dc, 'pass'),
     ('PHD pushes a wrong byte', 'OP_PHD: begin state <= STATE_PUSH_0; result <= dr; end',
-     "OP_PHD: begin state <= STATE_PUSH_0; result <= dr ^ 16'h0001; end", 0x03ed, 'rule'),
-    ('PLB sets a wrong DBR', 'OP_PLB: dbr <= source;', "OP_PLB: dbr <= source ^ 8'h01;", 0x03d9, 'rule'),
+     "OP_PHD: begin state <= STATE_PUSH_0; result <= dr ^ 16'h0001; end", 0x03ed, 'pass'),
+    ('PLB sets a wrong DBR', 'OP_PLB: dbr <= source;', "OP_PLB: dbr <= source ^ 8'h01;", 0x03d9, 'pass'),
     ('LDA (dp,X) reads a wrong low byte', "mem_address <= { 8'h00, ea_indirect };",
      "mem_address <= { 8'h00, ea_indirect ^ { 15'd0, is_emulation_8 && instruction == 8'ha1 && indirect_count == 0 } };",
      0x02cc, 'disputed'),
@@ -204,7 +204,7 @@ def run(exe, rom, fail, success, first, tests):
 def verdict(tests, res, errors):
     """Counts and pass/fail of a run. A test without a result is "not run"."""
     n = collections.Counter(res[t.num][0] if t.num in res else 'notrun' for t in tests)
-    ok = not errors and len(tests) > 0 and n['pass'] + n['rule'] + n['disputed'] == len(tests)
+    ok = not errors and len(tests) > 0 and n['pass'] + n['disputed'] == len(tests)
     return n, ok
 
 
@@ -235,7 +235,7 @@ def selftest(data):
         hit = next((t for t in new if ins in t.name), None)
         n = verdict(tests, res, err)[0]
         by = f'{hit.num:04x} {hit.name.split(";")[0].strip()}' if hit else '-'
-        print(f"{'CAUGHT' if hit else 'MISSED':7} {name:38} {by:34} {n['fail']} fail, {n['hang']} hang, {n['rule']} rule, {n['disputed']} disputed")
+        print(f"{'CAUGHT' if hit else 'MISSED':7} {name:38} {by:34} {n['fail']} fail, {n['hang']} hang, {n['disputed']} disputed")
         if not hit:
             bad.append(f'{name} not caught')
 
@@ -267,12 +267,12 @@ def selftest(data):
     adc = next(t for t in passed if t.name.startswith('adc'))
     flip('wrong expected A', adc, b'\xa6\x12\xe0', 0x01)
     flip('wrong expected V', adc, b'\xa6\x18\xe0', 0x40)
-    for kind, status, why in (('rule STACK', 'rule', 'STACK'), ('disputed', 'disputed', '')):
-        other = next((t for t in tests if good.get(t.num, ('', ''))[0] == status and good[t.num][1].startswith(why)), None)
-        if other:
-            flip(f'wrong expected A in a "{kind}" test', other, b'\xa6\x12\xe0', 0x01)
-        else:
-            bad.append(f'no "{kind}" test')
+    flip('wrong expected A, JSL leaves page 1', tests[0x0274], b'\xa6\x12\xe0', 0x01)
+    other = next((t for t in tests if good.get(t.num, ('',))[0] == 'disputed'), None)
+    if other:
+        flip('wrong expected A in a "disputed" test', other, b'\xa6\x12\xe0', 0x01)
+    else:
+        bad.append('no "disputed" test')
     patched('test jumps past its compares', adc, offset(adc.start), b'\x5c' + (adc.bra + 6).to_bytes(3, 'little'), 'fail')
     patched('test jumps to the next test', adc, offset(adc.start), b'\x5c' + tests[adc.num + 1].start.to_bytes(3, 'little'), 'fail')
     patched('test stops the CPU', adc, offset(adc.start), b'\xdb', 'hang')
@@ -320,7 +320,7 @@ def main():
         end.append(f"XCE in 65816 mode: {totals['fb']} times, {totals['fb_v0']} of them with V = 0. The harness does not change V")
         end.append(f"longest test {totals['longest']} raw clocks, accesses outside the SNES model {totals['unmapped']}")
     end += ['ERROR ' + e for e in errors]
-    end.append(f"tests {len(tests)}: pass {n['pass']}, rule {n['rule']}, disputed {n['disputed']}, fail {n['fail']}, hang {n['hang']}, not run {n['notrun']}")
+    end.append(f"tests {len(tests)}: pass {n['pass']}, disputed {n['disputed']}, fail {n['fail']}, hang {n['hang']}, not run {n['notrun']}")
     end.append('RESULT: ' + ('PASS' if ok else 'FAIL'))
     out = os.path.join(BUILD, 'results')
     os.makedirs(out, exist_ok=True)

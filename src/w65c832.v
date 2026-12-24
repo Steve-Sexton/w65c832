@@ -225,10 +225,19 @@ wire flag_i;
 wire flag_z;
 wire flag_c;
 
-// in emulation mode the stack stays in page 1 (S = 01xx), as on the
-// 6502/65C02/65816 (S used to run from 0x0100 down to 0x00ff).
-wire [15:0] sp_dec = is_emulation_8 ? { 8'h01, sp[7:0] - 8'd1 } : sp - 16'd1;
-wire [15:0] sp_inc = is_emulation_8 ? { 8'h01, sp[7:0] + 8'd1 } : sp + 16'd1;
+// In emulation mode the 6502/65C02 stack instructions and the interrupts stay
+// in page 1 (S = 01xx). JSL, JSR (abs,X), PEI, PEA, PER, PHD, PLD, RTL and PLB
+// are new on the 65816: they count S in 16 bits and can leave page 1
+// (W65C832 datasheet 8.1. PLB is not in that list; the SNES test ROM and
+// SingleStepTests have it). At their end S is in page 1 again (STATE_PUSH_2 and
+// STATE_POP_WB). PHB and PHK push only one byte, at S, so they do not need this.
+wire stack_16 = instruction == 8'h22 || instruction == 8'hfc ||
+                instruction == 8'hd4 || instruction == 8'hf4 ||
+                instruction == 8'h62 || instruction == 8'h0b ||
+                instruction == 8'h2b || instruction == 8'h6b ||
+                instruction == 8'hab;
+wire [15:0] sp_dec = is_emulation_8 && !stack_16 ? { 8'h01, sp[7:0] - 8'd1 } : sp - 16'd1;
+wire [15:0] sp_inc = is_emulation_8 && !stack_16 ? { 8'h01, sp[7:0] + 8'd1 } : sp + 16'd1;
 
 assign flag_pending_interrupt = flags[FLAG_PENDING_INTERRUPT];
 assign flag_e16 = flags[FLAG_E16];
@@ -1842,7 +1851,7 @@ always @(posedge raw_clk) if (cpu_enable) begin
           endcase
 
           push_count <= push_count - 1;
-          sp <= sp_dec; // page-1 wrap in emulation mode
+          sp <= sp_dec; // see stack_16
           state <= STATE_PUSH_2;
         end
       STATE_PUSH_2:
@@ -1851,6 +1860,8 @@ always @(posedge raw_clk) if (cpu_enable) begin
           mem_write_enable <= 0;
 
           if (push_count == 0) begin
+            if (is_emulation_8) sp[15:8] <= 8'h01; // see stack_16
+
             if (instruction == 8'h00 || instruction == 8'h02) begin
               // BRK/COP: read the vector (ea) into PC, PBR = 0.
               source <= 0;
@@ -1864,7 +1875,7 @@ always @(posedge raw_clk) if (cpu_enable) begin
         end
       STATE_POP_0:
         begin
-          mem_address <= sp_inc; // page-1 wrap in emulation mode
+          mem_address <= sp_inc; // see stack_16
           mem_bus_enable <= 1;
           pop_count <= pop_count + 1;
           sp <= sp_inc;
@@ -1941,6 +1952,8 @@ always @(posedge raw_clk) if (cpu_enable) begin
           if (cc == 2'b10 && bbb == 3'b110 && (aaa == OP_PLX || aaa == OP_PLY)) set_nz(source, size_x);
           if (cc == 2'b11 && bbb == 3'b010 && aaa == OP_PLB) set_nz(source, SIZE_8);
           if (cc == 2'b11 && bbb == 3'b010 && aaa == OP_PLD) set_nz(source, SIZE_16);
+
+          if (is_emulation_8) sp[15:8] <= 8'h01; // see stack_16
 
           state <= STATE_FETCH_OP_0;
         end

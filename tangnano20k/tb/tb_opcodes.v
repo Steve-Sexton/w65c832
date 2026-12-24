@@ -1203,6 +1203,61 @@ initial begin
         peek(16'h01ff) == 8'h75 && peek(16'h01fe) == 8'h35 && stall_all > 0,
         "XFE with bus stalls", "expected A = $12345678, pushed P = 75, 35");
 
+  // Stack in 6502 emulation. The 65816 instructions PHD, PLD, PEA, PEI, PER,
+  // JSL, RTL, JSR (a,x) and PLB count S in 16 bits (datasheet 8.1): they leave
+  // page 1, then S is in page 1 again. The 6502 instructions stay in page 1.
+  clear_ram; pp = 16'h0400;
+  t46_fill(16'h01fc, 8, 8'hee); t46_fill(16'h00f8, 12, 8'hee);
+  emit3(8'ha9, 8'h12, 8'heb); emit2(8'ha9, 8'h34);  // lda #$12, xba, lda #$34
+  emit(8'h5b);                                     // tcd            D = $1234
+  emit2(8'ha2, 8'h00); emit(8'h9a);                // ldx #0, txs    S = $0100
+  emit(8'h0b);                                     // phd  $0100 = 12, $00FF = 34
+  emit(8'hba); emit3(8'h8e, 8'h20, 8'h03);         // tsx, stx $0320  S = $01FE
+  emit2(8'ha2, 8'h00); emit(8'h9a);                // ldx #0, txs
+  emit(8'h48); emit(8'h48);                        // pha, pha  $0100, $01FF = 34
+  emit_end; run;
+  check(at_end(0) && peek(16'h0100) == 8'h34 && peek(16'h00ff) == 8'h34 && peek(16'h01ff) == 8'h34 &&
+        peek(16'h01fe) == 8'hee && peek(16'h0320) == 8'hfe && dut.sp == 16'h01fe,
+        "Emulation PHD leaves page 1, PHA does not", "expected $00FF = $0100 = $01FF = $34, S = $01FE twice");
+
+  clear_ram; pp = 16'h0400;
+  poke(16'h0200, 8'h78); poke(16'h0201, 8'h56); poke(16'h0100, 8'h9a); poke(16'h0101, 8'hbc);
+  emit2(8'ha2, 8'hff); emit(8'h9a);                // ldx #$ff, txs  S = $01FF
+  emit(8'h2b);                                     // pld  from $0200, $0201
+  emit(8'hba); emit3(8'h8e, 8'h20, 8'h03);         // tsx, stx $0320  S = $0101
+  emit2(8'ha2, 8'hff); emit(8'h9a);                // ldx #$ff, txs
+  emit(8'h68);                                     // pla  from $0100
+  emit_end; run;
+  check(at_end(0) && dut.dr == 16'h5678 && peek(16'h0320) == 8'h01 && dut.reg_a[7:0] == 8'h9a && dut.sp == 16'h0100,
+        "Emulation PLD leaves page 1, PLA does not", "expected D = $5678 from $0200, A = $9A from $0100");
+
+  clear_ram; pp = 16'h0400;
+  emit2(8'ha2, 8'h01); emit(8'h9a);                // ldx #1, txs    S = $0101
+  emit2(8'h22, 8'h00); emit2(8'h06, 8'h00);        // jsl $000600    $0101 $0100 $00FF
+  emit(8'hc8);                                     // iny
+  emit2(8'ha2, 8'h00); emit(8'h9a);                // ldx #0, txs    S = $0100
+  emit3(8'h20, 8'h00, 8'h07);                      // jsr $0700      $0100 $01FF
+  emit(8'hc8);                                     // iny
+  emit_end;
+  pp = 16'h0600; emit(8'hba); emit3(8'h8e, 8'h20, 8'h03);  // tsx, stx $0320  S = $01FE
+  emit2(8'ha2, 8'h01); emit(8'h9a);                // ldx #1, txs
+  emit3(8'h4c, 8'h07, 8'h04);                      // jmp $0407: the caller, without RTL
+  pp = 16'h0700; emit(8'h60);                      // rts
+  run;
+  check(at_end(0) && peek(16'h0320) == 8'hfe && peek(16'h00ff) == 8'h06 && peek(16'h01ff) == 8'h0d &&
+        dut.reg_y[7:0] == 8'h02 && dut.sp == 16'h0100,
+        "Emulation JSL leaves page 1, JSR and RTS do not", "expected $00FF = $06, $01FF = $0D, S = $0100, Y = 2");
+
+  clear_ram; pp = 16'h0400;
+  poke(16'h01ff, 8'h1f); poke(16'h0200, 8'h06); poke(16'h0201, 8'h00);
+  poke(16'h0100, 8'hee); poke(16'h0101, 8'hee);
+  emit2(8'ha2, 8'hfe); emit(8'h9a);                // ldx #$fe, txs  S = $01FE
+  emit(8'h6b);                                     // rtl  to $000620
+  pp = 16'h0620; emit(8'hc8); emit_end;            // iny
+  run;
+  check(at_end(0) && dut.reg_y[7:0] == 8'h01 && dut.sp == 16'h0101,
+        "Emulation RTL leaves page 1", "expected the return address from $01FF, $0200, $0201, S = $0101");
+
   // CPU test: clc, clv, 42 FB in 65816 mode. V = 1 means W65C832.
   clear_ram; pp = 16'h0400;
   emit_native16;
