@@ -12,8 +12,8 @@ makes them.
 
 | Stage | State | What it adds |
 |---|---|---|
-| 1. Test picture | Done in simulation. Not yet seen on a screen | Design `hdmitest`: page 1 as a fixed picture, and color bars |
-| 2. Live registers | Planned | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
+| 1. Test picture | Done. Seen on a real screen on 2026-12-24 | Design `hdmitest`: page 1 as a fixed picture, and color bars |
+| 2. Live registers | Done. An early build was seen on a real screen on 2026-12-24 | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
 | 3. Run control | Planned | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
 | 4. Buttons | Planned | S1 = IRQ, S2 = NMI, both for 1 s = reset |
 | 5. Text and LCD | Planned | Page 2: program output, text LCD, color LCD |
@@ -48,6 +48,49 @@ to try is 720 x 480 with a 27 MHz pixel clock.
 
 The simulation reads the 8 HDMI pins as a screen does, and compares each character
 and each pixel. It does not check the voltage levels, the cable or a real screen.
+
+On 2026-12-24 a user saw page 1 on a real screen, and color bars with S2 down. The text was
+a little fuzzy on this screen. It has 1680 x 1050 pixels and must stretch the picture.
+
+## Stage 2: live registers
+
+Run these commands in `tangnano20k`:
+
+    python tb/run_monitor_tb.py                     # simulation, a few minutes
+    python build.py monitor                         # needs naken_asm
+    python tools/board.py load build/monitor.fs
+
+| Part | What you must see |
+|---|---|
+| State box | `SLOW` in green. The demo runs at 5 instructions each second |
+| Registers, flags, mode, counters | They change with each instruction. A register or flag that changed is yellow |
+| Stack and memory | The bytes. A byte that the last instruction wrote is yellow |
+| `--` | This part comes in a later stage: NEXT, DATA, HISTORY, BREAKPOINTS, BUTTONS, OUTPUT |
+| LEDs 1 to 4 | Count the passes of the demo. One pass takes about 24 seconds |
+| Color LED | Red, green, blue, off: a new one for each pass |
+| USB serial port | One digit for each pass, 115,200 baud |
+
+The buttons do nothing yet. The program is `asm/monitor_demo.asm`. It goes through 6502
+emulation, 65816 mode and 65832 mode with E8 = 1 and E8 = 0. In each mode it shows math,
+flags, the stack or a block move.
+
+On 2026-12-24 a user saw an early build on a real screen: the numbers move, changes are
+yellow, and the speed is good. The state box BUS WAIT was seen too. No person compared the
+values with the right ones. The simulation does this for each character.
+
+| File in `rtl/` | What it does |
+|---|---|
+| `monitor_top.v` | Pins, video, color LED |
+| `monitor_system.v` | Joins the CPU and the parts below |
+| `monitor_run.v` | Speed: holds the CPU, and says when to copy the values and paint |
+| `monitor_values.v` | Copy of the registers, what changed, counters |
+| `monitor_paint.v` | Writes the values to the text memory |
+| `monitor_memory_bus.v` | Memory with a second port for the monitor |
+
+`tools/layout.py` has the place, the label and the source of each field. It makes the
+table of the painter. The painter writes only to text memory (row and column), so it does
+not depend on the video mode. The timing, the size of a character (8 x 16) and the font are
+only in `rtl/video`. If the timing changes, look at the time for the painter again.
 
 ## Page 1
 
@@ -127,7 +170,7 @@ The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
 |---|---|
 | Gray | Label |
 | White | Value |
-| Yellow | Changed by the last step |
+| Yellow | Changed by the last step. For memory: written by the last step |
 | Cyan | Heading |
 | Dark gray | Not in use: the upper digits of a short register, a flag that is 0 |
 | Red | The program stopped here |
@@ -143,7 +186,9 @@ The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
 | STACK | 8 bytes from S + 1 |
 | MEMORY | 64 bytes from D, or from an address that you give |
 | `--` in place of a byte | I/O (0x8000 to 0xBFFF), or an address from 0x010000 |
-| Clocks | 27 MHz clocks while the CPU is not held |
+| A, X, Y | With 8 bit X and Y, the upper digits of X and Y are 0. The upper digits of A keep their value |
+| Instructions | A block move counts as one, plus one after each interrupt in it |
+| Clocks | 27 MHz clocks that the CPU used: 2 for each CPU step |
 | BUTTONS | S1 and S2 up or down. IRQ: `none`, `waits`, or `waits: I flag is 1`. NMI: `none` or `waits` |
 
 The screen changes after each step or stop. In full speed it changes 4 times each
@@ -151,14 +196,17 @@ second, with no yellow.
 
 ## Values out of the core
 
-- `src/w65c832.v` gets a debug port with the define `DEBUG_PORT`. The define is off
+- `src/w65c832.v` has a debug port with the define `DEBUG_PORT`. The define is off
   in all other designs.
 - The port shows the registers, flags, state and bus signals. It has one input that
   holds the CPU.
 - Proof that the other designs do not change: without the `DEBUG_PORT` blocks, the
-  file must be equal to the old file, byte for byte.
+  file is equal to the old file, byte for byte. `python tb/check_debug_port.py` checks
+  this.
 - The `.fs` files can still change, because yosys makes names from line numbers. So
-  the board tests run one more time in stage 2.
+  the board tests must run one more time.
+- `formal/run.py` proves the hold: while the CPU is held, no register changes, the bus is
+  idle, an NMI is kept, and reset works. A block move that is cut goes on correctly.
 
 ## Run control
 
@@ -205,9 +253,9 @@ the program. The program still sees 115,200 baud.
 | Address | Content |
 |---|---|
 | 0x0000 to 0x3FFF | RAM, 8 KB, repeated 2 times |
-| 0x4000 to 0x7FFF | Program, 16 KB. The CPU cannot write it. The PC can |
+| 0x4000 to 0x7FFF | Program, 16 KB. The CPU cannot write it. The PC can (stage 3) |
 | 0x8000 to 0xBFFF | Peripherals, as in `system` |
-| 0xC000 to 0xFFFF | Program and vectors, 16 KB. The CPU cannot write it. The PC can |
+| 0xC000 to 0xFFFF | Program and vectors, 16 KB. The CPU cannot write it. The PC can (stage 3) |
 | From 0x010000 | SD card, as in `system`. Without a card, an access waits for ever |
 
 The monitor reads memory through the second port of the block RAM. This port has no
@@ -231,27 +279,42 @@ wire to the peripherals or the SD card, so a look at memory does not change them
 - The video code is from the TangNano9K project (MIT). The font is unscii-16 (public
   domain). The notes are in `tangnano20k/rtl/video`.
 
-**No torn picture:** at the start of the vertical blank, the monitor copies all values
-in one clock. Then it writes the text memory in the same blank (1.43 ms). STEP and SLOW
-do not start an instruction in this time.
+**No torn picture:** in the vertical blank, the monitor copies all values in one clock,
+between two instructions. Then it writes the text memory. This takes about 3,800 clocks
+(0.14 ms). No instruction starts in this time. An instruction that does not end (WAI, STP,
+no SD card) is copied after 512 clocks.
 
-Rules for block RAM with these tools (apicula issues
-[647](https://github.com/YosysHQ/apicula/issues/647),
-[649](https://github.com/YosysHQ/apicula/issues/649) and
-[650](https://github.com/YosysHQ/apicula/issues/650)):
+The painter must be ready before line 512. From there the picture reads row 0 again. It has
+27,000 clocks for this.
 
-- No 1 bit wide blocks and no byte enables.
-- An output does not always keep its value while the enable is 0. Take the data in the
-  next clock.
-- A memory with two write ports needs `(* no_rw_check *)`. Without it, yosys builds it
-  from flip-flops. So the second port must not use an address while the CPU writes it.
+**Two clocks:** the CPU part runs at 27 MHz, the picture at 25.2 MHz. One signal goes from
+one to the other through two flip-flops: the vertical blank. The text and the colors go
+through block RAM with two clocks. `tb/check_netlist.py` finds each other path between the
+clocks. `build.py` runs it and stops if there is one.
+
+**Block RAM:** some forms of block RAM have faults with these tools or on this board. The
+same script checks that the HDMI designs do not have them.
+
+| Fault | How the HDMI designs avoid it |
+|---|---|
+| 1 bit wide blocks: a write also changes a second byte ([README](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks)) | All memories that are written are made of 2048 x 8 parts. yosys makes 4 bit wide blocks from a 4096 x 8 memory, so text, colors and font are split too |
+| Byte enables, and the output register of narrow blocks ([647](https://github.com/YosysHQ/apicula/issues/647)) | Not used |
+| The output does not keep its value while the enable is 0. Word 0 of a 32 bit wide ROM is wrong ([649](https://github.com/YosysHQ/apicula/issues/649)) | All enables are 1. The data is taken in the next clock. The painter table is two ROMs of 16 bits. The page buffer of the SD card has an enable, as in `system` |
+| nextpnr stops at narrow two-port blocks with output registers ([650](https://github.com/YosysHQ/apicula/issues/650)) | No output registers |
+
+A memory with two write ports needs `(* no_rw_check *)`. Without it, yosys builds it from
+flip-flops. So the painter reads a byte again if the CPU wrote memory in the same clock.
 
 ## Size
 
-| Design | LUT4 | FF | Block RAM | Max pixel clock |
-|---|---|---|---|---|
-| `hdmitest`, built | 274 | 141 | 6 of 46 | 180 MHz (needs 25.2) |
-| `monitor`, estimate | 10,500 to 12,000 of 20,736 | 3,500 | 39 to 41 of 46 | Above 50 MHz |
+| Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
+|---|---|---|---|---|---|
+| `hdmitest` | 288 of 20,736 | 142 | 5 of 46 | No CPU | 171 MHz (needs 25.2) |
+| `monitor`, stage 2 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
+| `monitor`, all stages, estimate | 10,500 to 12,000 of 20,736 | 3,500 | 39 to 41 of 46 | Above 50 MHz | Above 50 MHz |
+
+In stage 2, yosys leaves out the blocks of program memory that are empty. From stage 3 the
+PC can write them. Then the design needs 14 blocks more.
 
 If the block RAM is not enough: 8 bit colors for the LCD window (3 blocks less), or 8 KB
 at 0xC000 (4 blocks less).
