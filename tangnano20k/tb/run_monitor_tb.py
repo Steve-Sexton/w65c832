@@ -36,6 +36,7 @@ HERE = os.path.dirname(TB)
 WORK = os.path.join(TB, "build", "monitor")
 sys.path[:0] = [HERE, os.path.join(HERE, "tools")]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
+import fast_build  # noqa: E402
 import layout  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import lcd_models  # noqa: E402
@@ -186,13 +187,26 @@ def prepare(number, change):
     return work
 
 
+def compile_bench(work, bench, files, flags=(), parameters=(), change=None):
+    """Compile a bench. Returns the command that runs it in the folder work. A design with a
+    defect runs in Verilator: it is 5 to 10 times faster than vvp. But a signal that nobody set
+    is 0 there, not x. So the design as it is runs in vvp."""
+    if change and change != READ_AND_WRITE and fast_build.has_msvc():
+        return [fast_build.compile_bench(work, bench, files, [*flags, *("-G" + p for p in parameters)], WORK)]
+    build.tool("iverilog", "-g2012", *flags, "-s", bench, *("-P%s.%s" % (bench, p) for p in parameters),
+               "-o", os.path.join(work, "bench.vvp"), *files)
+    return ["vvp", "-n", "bench.vvp"]
+
+
 def simulate(number, change, bench, sources, *args):
     """Returns the folder, the text of the bench and its result."""
     work = prepare(number, change)
-    build.tool("iverilog", "-g2012", "-s", bench, "-o", os.path.join(work, "bench.vvp"),
-               *(os.path.join(TB, name) for name in (bench + ".v", "hdmi_screen.v", "gowin_prims_sim.v")),
-               *(os.path.join(work, name) for name in sources))
-    text = subprocess.run(["vvp", "-n", "bench.vvp", *args], cwd=work, capture_output=True, text=True).stdout
+    # The benches of one part are short, and the serializer needs x and the order of the edges.
+    fast = change if bench not in UNITS else None
+    command = compile_bench(work, bench, [
+        *(os.path.join(TB, name) for name in (bench + ".v", "hdmi_screen.v", "gowin_prims_sim.v")),
+        *(os.path.join(work, name) for name in sources)], change=fast)
+    text = subprocess.run([*command, *args], cwd=work, capture_output=True, text=True).stdout
     return work, text, bench + ": ALL TESTS PASSED" in text
 
 
@@ -260,6 +274,9 @@ STOPS = [(16, 1, 1), (32, 1, 0), (56, 0, 1), (79, 0, 0)]
 CPU_FILE = "src/w65c832.v"
 CONTROL, VALUES, PAINT, LINES, JOIN = (
     "rtl/monitor_%s.v" % n for n in ("control", "values", "paint", "lines", "system"))
+# Two clocks at the same place of a memory: the order inside one step of the time decides. So
+# this defect runs in vvp.
+READ_AND_WRITE = TEXT, "vb0 ? 12'd4095 : place0", "place0"
 # (what is wrong, (file, text, new text), number in RUNS, or kind and stops of tb_hold, or
 # an item of STOPS for tb_monitor_pins)
 MONITOR_DEFECTS = [
@@ -291,7 +308,7 @@ MONITOR_DEFECTS = [
                                     "  sep #0x20              ; 8 bit A"), 3),
     ("the painter starts at line 0", (CONTROL, "vblank_sync[1] && !vblank_sync[2]", "!vblank_sync[1] && vblank_sync[2]"),
      STOPS[0]),
-    ("the picture reads the text while the painter writes it", (TEXT, "vb0 ? 12'd4095 : place0", "place0"), STOPS[0]),
+    ("the picture reads the text while the painter writes it", READ_AND_WRITE, STOPS[0]),
     ("the PC gets a byte from a clock with a write", ("rtl/monitor_top.v", "screen_read <= !text_write;", "screen_read <= 1;"),
      STOPS[0]),
     ("yellow at full speed", (VALUES, "changed = p_full ? 28'd0 :", "changed ="), 3),
@@ -338,14 +355,15 @@ def monitor_folder(number, program, change):
     return work
 
 
-def compile_monitor(work, bench, files, *flags):
-    build.tool("iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-I", os.path.join(work, "src"),
-               "-s", bench, *flags, "-o", os.path.join(work, "bench.vvp"), os.path.join(TB, bench + ".v"),
-               *(os.path.join(work, name) for name in files), *(os.path.join(work, "src", name) for name in PARTS))
+def compile_monitor(work, bench, files, change, *parameters):
+    files = [os.path.join(TB, bench + ".v"), *(os.path.join(work, name) for name in files),
+             *(os.path.join(work, "src", name) for name in PARTS)]
+    return compile_bench(work, bench, files, ["-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-I" + os.path.join(work, "src")],
+                         parameters, change)
 
 
-def run_bench(work, bench, *args):
-    text = subprocess.run(["vvp", "-n", "bench.vvp", *args], cwd=work, capture_output=True, text=True).stdout
+def run_bench(work, command, bench, *args):
+    text = subprocess.run([*command, *args], cwd=work, capture_output=True, text=True).stdout
     failed = re.findall(r"FAIL: (.*)", text)
     if bench + ": ALL TESTS PASSED" not in text and not failed:
         failed = ["no result"]
@@ -354,8 +372,8 @@ def run_bench(work, bench, *args):
 
 def hold(number, kind, stops, change):
     work = monitor_folder(number, HOLD, change)
-    compile_monitor(work, "tb_hold", ["rtl/monitor_memory_bus.v"])
-    failed, _ = run_bench(work, "tb_hold", "+kind=%d" % kind, "+stops=%d" % stops)
+    command = compile_monitor(work, "tb_hold", ["rtl/monitor_memory_bus.v"], change)
+    failed, _ = run_bench(work, command, "tb_hold", "+kind=%d" % kind, "+stops=%d" % stops)
     note = "%s, %s" % (("IRQ", "NMI", "NMI while held", "IRQ while held")[kind],
                        ("single steps", "long stops", "random stops")[stops])
     return failed, note + "".join(". " + f for f in failed[:1])
@@ -528,8 +546,8 @@ def screens(work):
 def monitor(number, run, change):
     if run == RATES:
         work = monitor_folder(number, DEMO, change)
-        compile_monitor(work, "tb_monitor", LOG + SYSTEM, "-Ptb_monitor.CLOCK=%d" % CLOCK)
-        failed, _ = run_bench(work, "tb_monitor", "+rates")
+        command = compile_monitor(work, "tb_monitor", LOG + SYSTEM, change, "CLOCK=%d" % CLOCK)
+        failed, _ = run_bench(work, command, "tb_monitor", "+rates")
         return failed, "1, 2, 5, 10 and 50 instructions each second" + "".join(". " + f for f in failed[:1])
     return monitor_run(number, *RUNS[run], change)
 
@@ -538,12 +556,12 @@ def drawing(v):
     return (layout.page1, layout.page2)[v.page - 1](v)
 
 
-def monitor_run(number, program, args, wanted, change=None, flags=()):
+def monitor_run(number, program, args, wanted, change=None, parameters=()):
     """A run of tb_monitor.v. Each screen must be the one of the model."""
     work = monitor_folder(number, program, change)
-    flags = [*flags, *(["-Ptb_monitor.CLOCK=%d" % CLOCK] if "+free" in args else [])]
-    compile_monitor(work, "tb_monitor", LOG + SYSTEM, *flags)
-    failed, text = run_bench(work, "tb_monitor", *args)
+    parameters = [*parameters, *(["CLOCK=%d" % CLOCK] if "+free" in args else [])]
+    command = compile_monitor(work, "tb_monitor", LOG + SYSTEM, change, *parameters)
+    failed, text = run_bench(work, command, "tb_monitor", *args)
     # At full speed the bytes of memory can change while the painter works.
     memory = {(16 + row, col + i) for row in range(8) for col in (39, *range(56, 80, 3)) for i in (0, 1)}
     shown = wrong = 0
@@ -585,9 +603,9 @@ def pins_run(number, program, args, change=None, prepare=None):
                     os.path.join(work, "build", "monitor_demo_%02d.txt" % block))
     if prepare:
         prepare(work)
-    compile_monitor(work, "tb_monitor_pins", LOG + RTL + [os.path.join(TB, "hdmi_screen.v"),
-                                                          os.path.join(TB, "gowin_prims_sim.v")])
-    failed, text = run_bench(work, "tb_monitor_pins", *args)
+    command = compile_monitor(work, "tb_monitor_pins", LOG + RTL + [os.path.join(TB, "hdmi_screen.v"),
+                                                                    os.path.join(TB, "gowin_prims_sim.v")], change)
+    failed, text = run_bench(work, command, "tb_monitor_pins", *args)
     v = list(screens(work))[-1][0]
     if failed or v is None:
         return failed or ["no values"], None, work

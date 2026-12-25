@@ -37,6 +37,7 @@ HERE = os.path.dirname(TB)
 WORK = os.path.join(TB, "build", "link")
 sys.path[:0] = [os.path.join(HERE, "tools"), TB, HERE]
 import build  # noqa: E402,F401  (puts the OSS CAD Suite on the PATH)
+import fast_build  # noqa: E402
 import layout  # noqa: E402
 import monitor  # noqa: E402
 import monitor_board  # noqa: E402
@@ -127,7 +128,8 @@ def defect_job(folder, change, group):
 
 
 def system(folder, change=None):
-    """Compile the monitor design, with one change. The memory has the demo."""
+    """Compile the monitor design, with one change. The memory has the demo. Returns the file for
+    SimLink: for Verilator if there is a change, see fast_build.py."""
     os.makedirs(folder)
     design = list(DESIGN)
     if change:
@@ -143,10 +145,12 @@ def system(folder, change=None):
     for block in [*range(8, 16), *range(24, 32)]:
         run_cpu_tests.write(os.path.join(folder, "demo_%02d.txt" % block),
                             "".join("%02x\n" % memory.get(a, 0) for a in range(block * 2048, block * 2048 + 2048)))
+    flags = ["-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-I" + run_cpu_tests.SRC]
+    files = [os.path.join(TB, "tb_monitor_pc.v"), *design, *(os.path.join(run_cpu_tests.SRC, name) for name in PARTS)]
+    if change and fast_build.has_msvc():
+        return fast_build.compile_bench(folder, "tb_monitor_pc", files, flags, WORK)
     vvp = os.path.join(folder, "bench.vvp")
-    build.tool("iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-I", run_cpu_tests.SRC,
-               "-s", "tb_monitor_pc", "-o", vvp, os.path.join(TB, "tb_monitor_pc.v"), *design,
-               *(os.path.join(run_cpu_tests.SRC, name) for name in PARTS))
+    build.tool("iverilog", "-g2012", *flags, "-s", "tb_monitor_pc", "-o", vvp, *files)
     return vvp
 
 
@@ -331,17 +335,18 @@ def real_load_job(folder, change=None):
         fp.write(monitor_board.LOOP)
     wrong = []
     try:
-        for stop in (True, False):
-            for delay in (0, 0.0003, 0.0008, 0.0009, 0.001, 0.002, 0.016):
-                port.latency = lambda d=delay: int(d * port.CLOCKS)
-                keys = ["b", "1", *"4000", "\r", "c"] if stop else ["b", "1", "0", "\r"]
-                out = io.StringIO()
-                tool.main([], port, test_monitor.FakeKeys([*keys, "l", *path, "\r", *[None] * 30, "q"]), out, port.sleep)
-                state = monitor.Link(port, sleep=port.sleep).state()
-                at_start = state.address == 0x4000 and state.status == monitor.BREAK
-                shown = re.search(r"Loaded.*\n(BREAK  breakpoint 1  00:4000 )?", out.getvalue())
-                if at_start != stop or not shown or bool(shown[1]) != stop:
-                    wrong.append("delay %.1f ms, breakpoint %s: %s" % (delay * 1000, "on" if stop else "off", state.line()))
+        for stop, delay in [(s, d) for s in (True, False) for d in (0, 0.0003, 0.0008, 0.0009, 0.001, 0.002, 0.016)]:
+            if change and len(wrong) >= 3:      # the defect is found, and the text shows 3
+                break
+            port.latency = lambda d=delay: int(d * port.CLOCKS)
+            keys = ["b", "1", *"4000", "\r", "c"] if stop else ["b", "1", "0", "\r"]
+            out = io.StringIO()
+            tool.main([], port, test_monitor.FakeKeys([*keys, "l", *path, "\r", *[None] * 30, "q"]), out, port.sleep)
+            state = monitor.Link(port, sleep=port.sleep).state()
+            at_start = state.address == 0x4000 and state.status == monitor.BREAK
+            shown = re.search(r"Loaded.*\n(BREAK  breakpoint 1  00:4000 )?", out.getvalue())
+            if at_start != stop or not shown or bool(shown[1]) != stop:
+                wrong.append("delay %.1f ms, breakpoint %s: %s" % (delay * 1000, "on" if stop else "off", state.line()))
         return not wrong, "; ".join(wrong[:3]) or "stops at 4000 with 7 delays from 0 to 16 ms, and runs without the breakpoint"
     finally:
         port.end()

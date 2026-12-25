@@ -37,6 +37,7 @@ RTL = os.path.join(HERE, "rtl")
 WORK = os.path.join(TB, "build", "lcd")
 sys.path[:0] = [HERE, os.path.join(HERE, "tools"), TB]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
+import fast_build  # noqa: E402
 import layout  # noqa: E402
 import monitor  # noqa: E402
 import run_cpu_tests  # noqa: E402
@@ -316,8 +317,13 @@ def simulate(work, top, sources, change):
             path = os.path.join(work, change[0])
             run_cpu_tests.write(path, text)
         files.append(path)
-    build.tool("iverilog", "-g2005", "-s", top, "-o", os.path.join(work, "sim.vvp"), *files)
-    log = subprocess.run(["vvp", "-n", "sim.vvp"], cwd=work, capture_output=True, text=True).stdout
+    if change and change != EARLY and top == "tb_lcd" and fast_build.has_msvc():
+        # Faster than vvp, but without the value x. tb_monitor_text is short, and needs x.
+        command = [fast_build.compile_bench(work, top, files, [], WORK)]
+    else:
+        build.tool("iverilog", "-g2005", "-s", top, "-o", os.path.join(work, "sim.vvp"), *files)
+        command = ["vvp", "-n", "sim.vvp"]
+    log = subprocess.run(command, cwd=work, capture_output=True, text=True).stdout
     if "done:" not in log or "FAIL" in log:
         return None
     with open(os.path.join(work, "out.txt")) as fp:
@@ -357,18 +363,18 @@ def folder(number):
 
 
 PAGE2 = "tb/tb_page2.asm"
-# (arguments, what the screens must show, flags). At full speed the program needs more time for
+# (arguments, what the screens must show, parameters). At full speed the program needs more time for
 # each byte on the serial port than the painter for the copy, as on the board.
 PAGES = [
-    (["+demo", "+pages", "+screens=300"], {"page 1", "page 2", "SLOW"}, ["-Ptb_monitor.UART=8"]),
+    (["+demo", "+pages", "+screens=300"], {"page 1", "page 2", "SLOW"}, ["UART=8"]),
     (["+demo", "+pages", "+screens=80", "+speed=5"], {"page 1", "page 2", "text LCD", "RUN"}, []),
     (["+demo", "+pages", "+screens=160", "+stops=3"], {"page 1", "page 2", "STEP", "BREAK"}, []),
 ]
 
 
 def page(number, run, change=None):
-    args, wanted, flags = PAGES[run]
-    return run_monitor_tb.monitor_run(number, PAGE2, args, wanted, change, flags)
+    args, wanted, parameters = PAGES[run]
+    return run_monitor_tb.monitor_run(number, PAGE2, args, wanted, change, parameters)
 
 
 def pins(number, change=None):
@@ -512,6 +518,8 @@ def color_lcd_program(port, link):
 
 
 SSD, LCD, TEXT = "lcd_ssd1331.v", "lcd_text.v", "monitor_text.v"
+# The check "power up" finds this defect: the picture memory has no value yet. Only vvp knows x.
+EARLY = SSD, "visible <= visible_1;", "visible <= x < 96;"
 SYSTEM, WINDOW, SSD_FILE = "rtl/monitor_system.v", "rtl/monitor_window.v", "rtl/lcd_ssd1331.v"
 # (what is wrong, job, change). page: (run in PAGES, change). program: (program, change)
 DEFECTS = [
@@ -529,7 +537,7 @@ DEFECTS = [
     ("text LCD: CS not used", lcd, (LCD, "rise && !spi_cs && count", "rise && count",
                                         "if (reset || spi_cs) count <= 0;", "if (reset) count <= 0;")),
     ("text LCD: CS high keeps the bits", lcd, (LCD, "if (reset || spi_cs) count <= 0;", "if (reset) count <= 0;")),
-    ("black outside of the picture comes one clock early", lcd, (SSD, "visible <= visible_1;", "visible <= x < 96;")),
+    ("black outside of the picture comes one clock early", lcd, EARLY),
     ("text LCD: '| -' does not clear", lcd, (LCD, "data == 8'h2d", "data == 8'h2c")),
     ("text LCD: 0xFE byte not skipped", lcd, (LCD, "state <= SKIP;", "state <= TEXT;")),
     ("text LCD: line of 16", lcd, (LCD, "{ row, 4'd0 } + { row, 2'd0 } + col;", "{ row, 4'd0 } + col;")),
