@@ -45,9 +45,9 @@ RT_MASK equ 0x38
 RT_BAD  equ 0x3c
 BYTES   equ 0x40
 
-;; One pass of delay_x is about 60 clocks at 27 MHz.
-TICK_DELAY equ 98000      ; about 0.22 s per LED step
-GAP_DELAY  equ 768        ; about 1.7 ms after each line
+;; One pass of delay_x is about 60 clocks at 67.5 MHz.
+TICK_DELAY equ 245000     ; about 0.22 s per LED step
+GAP_DELAY  equ 1920       ; about 1.7 ms after each line
 
 .org 0x4000
 start:
@@ -368,7 +368,7 @@ passfail_pass:
   jsr newline
   rts
 
-;; Wait ~0.25 s, echoing any received UART byte.
+;; Wait ~0.2 s, echoing any received UART byte.
 delay_poll:
   ldx.l #TICK_DELAY
 ;; Wait X iterations, echoing any received UART byte. Returns with M=0.
@@ -469,7 +469,7 @@ receive:
   sta BYTES
   ldx.l #0
 receive_next:
-  ldy.l #50000
+  ldy.l #187500
 receive_wait:
   sep #0x20
   lda UART_CTL

@@ -117,7 +117,7 @@ Details: [tangnano20k/README.md](../tangnano20k/README.md#block-ram-do-not-use-1
 ## What the free memory allows
 
 Count 2 KB of data for each free block. This is a count only. A new design must
-still build and meet the 27 MHz timing.
+still build and meet the timing: 67.5 MHz for `system` and `iotest`, 27 MHz for the others.
 
 | Design | Free blocks | More block RAM that fits |
 |---|---|---|
@@ -149,7 +149,7 @@ Run these in Git Bash, in `tangnano20k`.
    the PATH, and one build of `system` first (for `build/rom.txt`).
 
        SRC=$(printf '../src/%s.v ' memory_bus peripherals ram rom sd_card spi uart w65c832 addressing_mode reg_mode)
-       yosys -p "read_verilog -defer -DTANG_NANO -DRGB_LED -I../src rtl/tang20k_top.v rtl/ws2812.v $SRC; synth_gowin -top tang20k_top -family gw2a" | grep "mapping memory"
+       yosys -p "read_verilog -defer -DTANG_NANO -DRGB_LED -DRAW_CLK_HZ=67500000 -I../src rtl/tang20k_*.v rtl/cpu_clock.v rtl/ws2812.v $SRC; synth_gowin -top tang20k_top -family gw2a" | grep "mapping memory"
 
 One `RAM16SDP4` is one distributed RAM unit (16 x 4 = 64 bits).
 

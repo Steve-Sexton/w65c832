@@ -13,7 +13,11 @@
                in the CPU, each of which must fail its own tests and no other
   test_led     color LED logic of the PC tools with a fake link; also with GREEN
                and RED swapped, which must fail
-  tb_ws2812    color LED driver against the WS2812B times; also with 6 defects
+  tb_ws2812    color LED driver against the WS2812B times, at 27 MHz and at the clock of
+               the system design; also with 6 defects
+  tb_times     whole system design from the 27 MHz pin, with a model of the PLL: clock, reset,
+               and the times of UART, SPI, SD card, speaker and color LED on the pins; also
+               with 9 defects. The clock must be the one in tang20k.sdc
   tb_iotest    whole design with SD card model, SPI, speaker, color LED; also
                with 18 defects, each of which must fail its own groups and no other
   tb_irqtest is also run with a defect that only an IRQ next to 42 FB can find.
@@ -23,6 +27,7 @@ Works in a temporary folder and deletes it.
 import collections
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +55,8 @@ import run_cpu_tests  # noqa: E402
 import singlestep_board  # noqa: E402
 
 
+CLOCK = "-DRAW_CLK_HZ=%d" % build.CPU_CLOCK
+SYSTEM = ["tang20k_system.v", "cpu_clock.v", "ws2812.v"]
 RTL = ["cputest_top.v", "serial.v", "ws2812.v"]
 
 
@@ -133,7 +140,7 @@ LED_DEFECTS = [
 ]
 
 
-def ws2812(folder, number):
+def ws2812(folder, number, clock=build.CPU_CLOCK):
     """tb_ws2812 with the driver, or with a copy of it that has a defect."""
     with open(os.path.join(HERE, "rtl", "ws2812.v")) as fp:
         text = fp.read()
@@ -143,17 +150,17 @@ def ws2812(folder, number):
         if text.count(old) != 1:
             return False, "defect %d does not fit ws2812.v" % number
         text = text.replace(old, new)
-    path = os.path.join(folder, "ws2812_%d.v" % number)
+    path = os.path.join(folder, "ws2812_%d_%d.v" % (number, clock))
     with open(path, "w") as fp:
         fp.write(text)
-    vvp = os.path.join(folder, "ws2812_%d.vvp" % number)
-    subprocess.run(["iverilog", "-g2012", "-s", "tb_ws2812", "-o", vvp,
+    vvp = os.path.join(folder, "ws2812_%d_%d.vvp" % (number, clock))
+    subprocess.run(["iverilog", "-g2012", "-s", "tb_ws2812", "-Ptb_ws2812.CLOCK=%d" % clock, "-o", vvp,
                     os.path.join(TB, "tb_ws2812.v"), path], check=True)
     out = simulate(folder, vvp)
     passed = "tb_ws2812: ALL TESTS PASSED" in out
     if number:
         return not passed and "FAIL" in out, "defect %s: %s" % (name, "NOT found" if passed else "found")
-    return passed, "timing, bit order, color held in a frame" if passed else out[-600:]
+    return passed, "timing, bit order, color held in a frame at %g MHz" % (clock / 1e6) if passed else out[-600:]
 
 
 def mode_tests():
@@ -369,8 +376,9 @@ IO_DEFECTS = [
     ([6], "w65c832.v", "flags[FLAG_E8] <= flag_c;", "flags[FLAG_E8] <= flag_c || (!flag_v && !is_emulation_8);"),
     ([3, 4, 5, 6, 7, 9, 11], "sd_card.v", "8'h95", "8'h00"),
     ([8], "peripherals.v", ".sclk     (spi_clk_0)", ".sclk     ()"),
-    ([8], "spi.v", "assign step = divisor == 0 ||", "assign step = 1 ||"),
-    ([9], "tang20k_top.v", "~{ ~sd_dat3, ioport }", "~{ ~sd_dat3, ioport[4:2], ioport[0], ioport[1] }"),
+    # not divisor 3: the program reads the measured values with it
+    ([8], "spi.v", "assign step = divisor == 0 ||", "assign step = divisor < 3 ||"),
+    ([9], "tang20k_system.v", "~{ ~sd_dat3, ioport }", "~{ ~sd_dat3, ioport[4:2], ioport[0], ioport[1] }"),
     ([9], "iotest_top.v", ".I(led_d),        .O(led_p),            .OEN(1'b0)", ".I(led_d), .O(led_p), .OEN(6'h20)"),
     # color LED: red and green swapped, bit order, timing, a register that reads wrong
     ([11], "ws2812.v", "{ rgb[15:8], rgb[23:16], rgb[7:0] }", "rgb"),
@@ -384,7 +392,7 @@ def iotest(folder, number):
     """The iotest build, or a copy with a defect. A copy needs its own folder."""
     work = os.path.join(folder, "iotest%d" % number)
     os.makedirs(work)
-    rtl = ["iotest_top.v", "tang20k_top.v", "ws2812.v"]
+    rtl = ["iotest_top.v"] + SYSTEM
     names = rtl + run_cpu_tests.BOARD
     expected, *changed = IO_DEFECTS[number - 1] if number else ([], "", "", "")
     for name in names:
@@ -397,9 +405,9 @@ def iotest(folder, number):
             text = text.replace(*changed[1:])
         with open(os.path.join(work, name), "w") as fp:
             fp.write(text)
-    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
+    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", CLOCK, "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
                     "-Ptb_iotest.ROM=\"../build/iotest.txt\"", "-o", "io.vvp",
-                    os.path.join(TB, "tb_iotest.v")] + names, cwd=work, check=True)
+                    os.path.join(TB, "tb_iotest.v"), os.path.join(TB, "gowin_prims_sim.v")] + names, cwd=work, check=True)
     simulate(work, "io.vvp")
     with open(os.path.join(work, "iotest_out.txt"), encoding="latin-1", newline="") as fp:
         text = fp.read()
@@ -408,6 +416,51 @@ def iotest(folder, number):
     if number:
         return failed == expected, "defect %d: groups %s fail" % (number, failed)
     return not failed, "11 of 11 groups right" if not failed else " | ".join(lines)
+
+
+# text in the output of tb_times, file, text, damaged text
+TIME_DEFECTS = [
+    ("CPU clock, MHz", "cpu_clock.v", "/ 13500000 - 1", "/ 13500000"),
+    ("VCO 500 to 1250 MHz", "cpu_clock.v", "(16)", "(32)"),
+    ("the CPU is in reset", "tang20k_system.v", "(~(s1_sync[1] || reset))", "(~s1_sync[1])"),
+    ("reset ends at an edge", "cpu_clock.v", "assign reset = unlocked[1];", "assign reset = !locked;"),
+    ("UART baud rate", "tang20k_system.v", "(CLOCK + 57600) / 115200", "234"),
+    ("SD clock while the card starts, ns", "sd_card.v", "INIT_DELAY = CLOCK / 200000", "INIT_DELAY = 60"),
+    ("time for the answer of the card", "sd_card.v", "(CLOCK + 24999999) / 25000000 - 2", "0"),
+    ("pitch of the note", "peripherals.v", "assign tone_step = phase < 12000;", "assign tone_step = 1;"),
+    ("LED high time", "tang20k_system.v", "ws2812 #(.CLOCK (CLOCK))", "ws2812"),
+]
+
+
+def times(folder, number):
+    """tb_times with the system design, or with a copy of it that has a defect."""
+    work = os.path.join(folder, "times%d" % number)
+    os.makedirs(work)
+    rtl = ["tang20k_top.v"] + SYSTEM
+    names = rtl + run_cpu_tests.BOARD
+    expected, *changed = TIME_DEFECTS[number - 1] if number else ("", "", "", "")
+    for name in names:
+        text = run_cpu_tests.read(os.path.join(HERE, "rtl" if name in rtl else run_cpu_tests.SRC, name))
+        if name == changed[0]:
+            if text.count(changed[1]) != 1:
+                return False, "defect %s does not fit %s" % (expected, name)
+            text = text.replace(*changed[1:])
+        run_cpu_tests.write(os.path.join(work, name), text)
+    build.assemble(os.path.join(TB, "tb_times.asm"), os.path.join(work, "times"))
+    hex_file(os.path.join(work, "times_sd.txt"), bytes((a * 29 + (a >> 8) * 7 + 53) & 255 for a in range(97 * 512)))
+    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", CLOCK, "-I", run_cpu_tests.SRC, "-s", "tb_times",
+                    "-o", "times.vvp"] + [os.path.join(TB, name) for name in (
+                        "tb_times.v", "gowin_prims_sim.v", "sd_card_model.v")] + names, cwd=work, check=True)
+    out = simulate(work, "times.vvp")
+    if number:
+        found = re.search("FAIL: [^\n]*" + re.escape(expected), out) is not None and "ALL TESTS PASSED" not in out
+        return found, "defect in %s: %s %s" % (changed[0], expected, "is found" if found else "is NOT found")
+    with open(os.path.join(HERE, "tang20k.sdc")) as fp:
+        limit = float(re.search(r"-name clk_cpu -period ([\d.]+)", fp.read()).group(1))
+    if abs(limit * build.CPU_CLOCK / 1e9 - 1) > 0.0001:
+        return False, "the clock in tang20k.sdc is %.3f MHz" % (1e3 / limit)
+    passed = "tb_times: ALL TESTS PASSED" in out
+    return passed, " | ".join(re.findall("INFO: (.*)", out)) if passed else out[-1500:]
 
 
 def main():
@@ -424,7 +477,7 @@ def main():
         with open(os.path.join(HERE, "asm", "irqtest.asm")) as fp:
             hex_file(os.path.join(folder, "build", "irqtest.txt"), board.assemble(fp.read(), 65536))
         with open(os.path.join(folder, "build", "iotest.asm"), "w") as fp:
-            fp.write(build.iotest_source(95, 5000, 3))
+            fp.write(build.iotest_source(95, 10000, 3))
         build.assemble(os.path.join(folder, "build", "iotest.asm"), os.path.join(folder, "build", "iotest"))
         plain = {b: compile_bench(folder, b, "cputest_memory_bus.v")
                  for b in ("tb_cputest", "tb_ramtest", "tb_irqtest")}
@@ -450,6 +503,8 @@ def main():
                 ("tb_sst", lambda: sst(folder, sys.argv[1]))]
         jobs += [("test_led", lambda s=s: led_tools(s)) for s in (False, True)]
         jobs += [("tb_ws2812", lambda n=n: ws2812(folder, n)) for n in range(len(LED_DEFECTS) + 1)]
+        jobs += [("tb_ws2812", lambda: ws2812(folder, 0, 27000000))]
+        jobs += [("tb_times", lambda n=n: times(folder, n)) for n in range(len(TIME_DEFECTS) + 1)]
         jobs += [("tb_iotest", lambda n=n: iotest(folder, n)) for n in range(len(IO_DEFECTS) + 1)]
         jobs += [("tb_irqtest", lambda m=m, k=k: irq_test(m, k)) for m in range(4) for k in range(4)]
         jobs += [("tb_irqtest", lambda m=m: irq_test(m, 3, True)) for m in range(4)]

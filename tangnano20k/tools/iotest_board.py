@@ -8,11 +8,15 @@ The SD card, the SPI loops and the speaker counter are inside the FPGA
 take the SD card out, and connect nothing to the pins of tang20k.cst.
 """
 import argparse
+import os
 import re
 import sys
 import time
 
-CLOCK_OF_TABLE = 12e6       # the note table of ../src/peripherals.v is for 12 MHz
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import build  # noqa: E402
+
+CLOCK = build.CPU_CLOCK      # the test device counts the period of a note in these clocks
 VECTORS = (                 # bytes in A and X, then BRK COP IRQ NMI: slot = (address - 0xffd0) / 2
     "44 03 02 07 05 "       # 65832, E8 = 1    0xffd6 d4 de da
     "24 03 02 07 05 "       # 65832, E8 = 0
@@ -60,7 +64,7 @@ def judge(text, first_note=60, sectors=17, show=print):
     worst, right = 0.0, len(notes) == 97 - first_note
     for i, (number, period) in enumerate(notes):
         n, p = int(number, 16), int(period, 16)
-        error = abs(CLOCK_OF_TABLE / max(p, 1) / (440 * 2 ** ((n - 69) / 12)) - 1)
+        error = abs(CLOCK / max(p, 1) / (440 * 2 ** ((n - 69) / 12)) - 1)
         worst = max(worst, error)
         right = right and n == first_note + i and error < 0.001     # a flag in bit 23 is an error too
     check("speaker: %d notes, both pins" % len(notes), right, ", worst pitch error %.3f %%" % (worst * 100))

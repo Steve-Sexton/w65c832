@@ -1,4 +1,4 @@
-// rtl/ws2812.v against the WS2812B data sheet, measured in time at 27 MHz:
+// rtl/ws2812.v against the WS2812B data sheet, measured in time at CLOCK:
 //   bit 0  high 250 to 550 ns, low 700 to 1000 ns
 //   bit 1  high 650 to 950 ns, low 300 to 600 ns
 //   reset  low for 300 us or more, then 24 bits: green, red, blue, high bit first
@@ -6,11 +6,13 @@
 // started with.
 `timescale 1ns/1ps
 module tb_ws2812;
+parameter CLOCK = 27000000;
+localparam real HALF = 0.5e9 / CLOCK;
 reg clk = 0;
-always #18.518 clk = ~clk;
+always #(HALF) clk = ~clk;
 reg [23:0] rgb = 0;
 wire out;
-ws2812 dut(.clk(clk), .rgb(rgb), .out(out));
+ws2812 #(.CLOCK (CLOCK)) dut(.clk(clk), .rgb(rgb), .out(out));
 
 integer errors = 0, frames = 0, bits = 0, n;
 reg [23:0] got = 0;

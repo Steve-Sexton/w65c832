@@ -13,6 +13,8 @@ What each instruction must do: [CPU rules](w65c832-rules.md).
 - One CPU step takes 1 `raw_clk` cycle.
 - A bus access takes 1 `raw_clk` cycle more. The CPU waits in it (`waited` = 0), because the memory
   and the I/O registers put their data out on a clock edge. Every read and every write waits.
+- On the Tang Nano 20K, `system` and `iotest` run at 67.5 MHz from a PLL. The other designs
+  run at 27 MHz. See [the board guide](../tangnano20k/README.md#clock).
 - While the reset button is down, `waited` and `cpu_enable` stay 1.
 
 ### Reset
@@ -132,6 +134,7 @@ With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the 
 | `spi` | `src/spi.v` | SPI controller, used 2 times |
 | `sd_card` | `src/sd_card.v` | SD card reader with a 512 byte page |
 | `ws2812` | `tangnano20k/rtl/ws2812.v` | Sends `rgb` to the color LED of the board. Not part of the core |
+| `cpu_clock` | `tangnano20k/rtl/cpu_clock.v` | PLL and reset of `system` and `iotest`. Not part of the core |
 
 Constants are in `src/addressing_mode.vinc` and `src/reg_mode.vinc`.
 

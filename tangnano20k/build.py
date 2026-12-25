@@ -38,14 +38,15 @@ SYSTEM = ["../src/" + f for f in ("memory_bus.v", "peripherals.v", "ram.v", "rom
                                   "sd_card.v", "spi.v", "uart.v")]
 VIDEO = ["rtl/video/" + f for f in ("hdmi_phy.v", "tmds_encoder.v", "vid_dpram.v", "video_clocks.v",
                                     "text_core.v", "video_timing.v")]
+BOARD = ["rtl/tang20k_system.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]
 BUILDS = {
-    "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
+    "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v"] + BOARD + SYSTEM),
     "cputest": ("cputest_top", "cputest.cst",
                 ["rtl/cputest_top.v", "rtl/cputest_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "sst": ("cputest_top", "cputest.cst",
             ["rtl/cputest_top.v", "rtl/sst_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "iotest": ("iotest_top", "tang20k.cst",
-               ["rtl/iotest_top.v", "rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
+               ["rtl/iotest_top.v"] + BOARD + SYSTEM),
     "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v", "rtl/screen_place.v"] + VIDEO),
     "monitor": ("monitor_top", "monitor.cst",
                 ["rtl/monitor_%s.v" % f for f in (
@@ -59,7 +60,11 @@ DEFAULT = ["system", "cputest", "sst", "iotest"]
 NO_CPU = ["hdmitest"]
 SCREEN = ["hdmitest", "monitor"]
 DEFINES = "-DTANG_NANO -DRGB_LED"
-MORE_DEFINES = {"monitor": " -DDEBUG_PORT"}
+# The clock of the CPU and of the parts around it, from a PLL (rtl/cpu_clock.v). Steps of
+# 13.5 MHz. tang20k.sdc has the same clock for nextpnr. The other designs run at 27 MHz.
+CPU_CLOCK = 67500000
+FAST = " -DRAW_CLK_HZ=%d" % CPU_CLOCK
+MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "iotest": FAST}
 
 
 def tool(*command):
@@ -97,7 +102,7 @@ def memory_blocks(base):
             fp.write("".join("%02x\n" % b for b in memory[block * 2048:block * 2048 + 2048]))
 
 
-def iotest_source(first_note=60, note_wait=18000, sectors=17):
+def iotest_source(first_note=60, note_wait=90000, sectors=17):
     with open(os.path.join(HERE, "asm", "iotest.asm")) as fp:
         text = fp.read()
     for name, value in (("FIRST_NOTE", first_note), ("NOTE_WAIT", note_wait), ("SECTORS", sectors)):
@@ -109,7 +114,7 @@ def netlist(name, out):
     """The design as plain Verilog for simulation."""
     top, _, sources = BUILDS[name]
     tool("yosys", "-q", "-p", "read_verilog -defer %s -I../src %s; hierarchy -top %s; "
-         "proc; write_verilog -noattr %s" % (DEFINES, " ".join(sources + CPU), top, out))
+         "proc; write_verilog -noattr %s" % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources + CPU), top, out))
 
 
 def build(name):

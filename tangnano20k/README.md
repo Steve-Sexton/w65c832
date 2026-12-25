@@ -96,6 +96,42 @@ All pins, used and free: [../docs/fpga-pins.md](../docs/fpga-pins.md).
 **The clock of SPI port 1 (`spi_clk_1`) is on pin 72.** It is not on pin 79, as
 in `../tangnano20k.cst`, because the color LED has pin 79.
 
+### Clock
+
+`system` and `iotest` run at **67.5 MHz**. A PLL makes this clock from the 27 MHz crystal
+(27 x 5 / 2). The other designs run at 27 MHz.
+
+- The CPU stays in reset until the PLL is ready.
+- `build.py` has the clock in `CPU_CLOCK`. It gives it to the design as `RAW_CLK_HZ`.
+- `tang20k.sdc` has the same clock for nextpnr. Change both. `tb/run_board_tb.py` compares them.
+- A new clock must be a multiple of 13.5 MHz, up to 67.5 MHz. The PLL limits need at least 40.5 MHz.
+
+These times follow `CPU_CLOCK`:
+
+| Part | At 67.5 MHz |
+|---|---|
+| USB serial port | 115,200 baud (586 clocks for a bit) |
+| SD card, start | 100 kHz (the limit is 400 kHz) |
+| SD card, data | 11.25 MHz (the limit is 25 MHz) |
+| Speaker notes | The right pitch |
+| Color LED | The WS2812B times |
+
+These times are in clocks, so they are shorter than at 27 MHz:
+
+- **SPI ports.** Select the divisor for your device:
+
+  | Divisor | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+  |---|---|---|---|---|---|---|---|---|
+  | SPI clock in MHz | 33.75 | 8.44 | 4.22 | 2.11 | 1.05 | 0.53 | 0.26 | 0.13 |
+
+  The divisor is 0 after power-up. **A program that does not set it gets 33.75 MHz.** At 27 MHz
+  it got 13.5 MHz. `../test/lcd.asm` and `../test/winbond_lcd.asm` do not set it. Their color LCD
+  (SSD1331) takes at most 6.6 MHz by its data sheet. So set the divisor to 2 or more in such a
+  program before you put it into `system`. The `monitor` design runs them as before.
+- **Delay loops in programs.** The CPU also needs fewer clocks for each instruction now. A loop of DEX and
+  BNE needs 3.75 times the count that it had before both changes (12 clocks for a pass, not 18).
+- The wait after a reset: about 0.2 ms.
+
 ### Interrupts
 
 | Pin | Signal | Request |
@@ -179,9 +215,6 @@ To run it:
 4. To get the self test back, run `git restore asm/selftest.asm` and build again.
 
 ### Other limits
-
-The speaker table is made for a 12 MHz clock. This board has 27 MHz, so the notes
-are too high here.
 
 Limits of `../src/sd_card.v`, not changed here:
 

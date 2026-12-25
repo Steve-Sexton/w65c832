@@ -1,24 +1,11 @@
-// Tang Nano 20K (GW2AR-LV18QN88C8/I7) top level for the W65C832 core.
-//
-// Connects the core in ../src to the parts on the board:
-//   S1 (high when pressed)  CPU reset
-//   S2 (high when pressed)  BUTTON, bit 0 of 0x8000
-//   led_n[0]                PORT0 bit 0 (0x8008), led_n[4:1] PORT1 bits 3:0
-//   led_n[5]                SD card selected
-//   uart_tx / uart_rx       USB serial port, 115200 baud, 8N1
-//   sd_*                    microSD slot in SPI mode (bank 3 and up)
-//   rgb_led           color LED (WS2812), registers 0x8014 to 0x8016
-//   irq_n / nmi_n           interrupt requests on header pins 27 and 28, low =
-//                           request. The vectors are in bank 3, on the SD card.
-// The SPI, speaker and I/O pins are the ones of ../tangnano20k.cst, but
-// spi_clk_1 is on pin 72: the color LED has pin 79.
+// Tang Nano 20K (GW2AR-LV18QN88C8/I7) top level for the W65C832 core: the pins, the clock
+// and tang20k_system.v. build.py sets RAW_CLK_HZ, the clock of the CPU and all parts.
 module tang20k_top
 #(
-  parameter ROM_FILE = "build/rom.txt",
-  parameter UART_CLKS_PER_BIT = 234   // 27 MHz / 115200
+  parameter ROM_FILE = "build/rom.txt"
 )
 (
-  input        clk,
+  input        clk,                   // 27 MHz
   input        s1,
   input        s2,
   output [5:0] led_n,
@@ -44,60 +31,39 @@ module tang20k_top
   output       rgb_led
 );
 
-// The buttons, interrupt pins and the serial input are not synchronous to clk.
-reg [1:0] s1_sync = 2'b11; // start in reset
-reg [1:0] s2_sync = 0;
-reg [1:0] rx_sync = 2'b11;
-reg [1:0] irq_sync = 0;
-reg [1:0] nmi_sync = 0;
+wire clk_cpu, reset;
+cpu_clock #(.CLOCK (`RAW_CLK_HZ)) cpu_clock_0(.clk_27(clk), .clk(clk_cpu), .reset(reset));
 
-always @(posedge clk) begin
-  s1_sync <= { s1_sync[0], s1 };
-  s2_sync <= { s2_sync[0], s2 };
-  rx_sync <= { rx_sync[0], uart_rx };
-  irq_sync <= { irq_sync[0], ~irq_n };
-  nmi_sync <= { nmi_sync[0], ~nmi_n };
-end
-
-assign led_n = ~{ ~sd_dat3, ioport };
-
-// Color LED (WS2812): the registers 0x8014 to 0x8016.
-wire [23:0] rgb;
-ws2812 ws2812_0(.clk(clk), .rgb(rgb), .out(rgb_led));
-
-w65c832 #(
-  .ROM_FILE          (ROM_FILE),
-  .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)
-) w65c832_0
+tang20k_system #(
+  .ROM_FILE (ROM_FILE),
+  .CLOCK    (`RAW_CLK_HZ)
+) system
 (
-  .raw_clk               (clk),
-  .sd_card_di            (sd_cmd),
-  .sd_card_do            (sd_dat0),
-  .sd_card_clk           (sd_clk),
-  .sd_card_cs            (sd_dat3),
-  .speaker_p             (speaker_p),
-  .speaker_m             (speaker_m),
-  .ioport_0              (ioport[0]),
-  .ioport_1              (ioport[1]),
-  .ioport_2              (ioport[2]),
-  .ioport_3              (ioport[3]),
-  .ioport_4              (ioport[4]),
-  .button_reset          (~s1_sync[1]),
-  .button_halt           (1'b1),
-  .button_program_select (program_select),
-  .button_0              (~s2_sync[1]),
-  .spi_clk_0             (spi_clk_0),
-  .spi_mosi_0            (spi_mosi_0),
-  .spi_miso_0            (spi_miso_0),
-  .spi_cs_1              (spi_cs_1),
-  .spi_clk_1             (spi_clk_1),
-  .spi_mosi_1            (spi_mosi_1),
-  .spi_miso_1            (spi_miso_1),
-  .uart_tx_0             (uart_tx),
-  .irq                   (irq_sync[1]),
-  .nmi                   (nmi_sync[1]),
-  .rgb                   (rgb),
-  .uart_rx_0             (rx_sync[1])
+  .clk            (clk_cpu),
+  .reset          (reset),
+  .s1             (s1),
+  .s2             (s2),
+  .led_n          (led_n),
+  .uart_tx        (uart_tx),
+  .uart_rx        (uart_rx),
+  .sd_clk         (sd_clk),
+  .sd_cmd         (sd_cmd),
+  .sd_dat0        (sd_dat0),
+  .sd_dat3        (sd_dat3),
+  .program_select (program_select),
+  .ioport         (ioport),
+  .speaker_p      (speaker_p),
+  .speaker_m      (speaker_m),
+  .spi_clk_0      (spi_clk_0),
+  .spi_mosi_0     (spi_mosi_0),
+  .spi_miso_0     (spi_miso_0),
+  .spi_cs_1       (spi_cs_1),
+  .spi_clk_1      (spi_clk_1),
+  .spi_mosi_1     (spi_mosi_1),
+  .spi_miso_1     (spi_miso_1),
+  .irq_n          (irq_n),
+  .nmi_n          (nmi_n),
+  .rgb_led        (rgb_led)
 );
 
 endmodule

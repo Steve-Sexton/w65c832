@@ -718,6 +718,9 @@ Color LED registers, 8 bits each, read and write:
 
 The UART speed is set at build time: raw_clk divided by UART_CLKS_PER_BIT.
 The default (1250) gives 9600 baud at 12 MHz (iceFUN). The Tang Nano 20K build
-uses 115200 baud (27 MHz, 234). Reading from UART RX clears rx_ready.
+uses 115200 baud (67.5 MHz, 586). Reading from UART RX clears rx_ready.
 
-The speaker note values are made for a 12 MHz clock.
+The speaker notes and the SD card clock are right for a 12 MHz clock. For a faster
+clock, build with the define `RAW_CLK_HZ`, for example `-DRAW_CLK_HZ=67500000`.
+Without it, the notes are too high and the SD card starts with a faster clock.
+`tangnano20k/build.py` sets it for `system` and `iotest`.

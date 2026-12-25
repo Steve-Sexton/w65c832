@@ -1,7 +1,8 @@
-// Test build for the parts around the CPU. The system build (tang20k_top.v) runs
-// unchanged, and this file plays the devices that are not connected to the board.
+// Test build for the parts around the CPU. The system design (tang20k_system.v) runs
+// unchanged, on the same clock, and this file plays the devices that are not connected to the board.
 // Every signal between the two goes through its pin: the driver of a pin is on,
-// and the other side reads the level of the pin itself (IOBUF).
+// and the other side reads the level of the pin itself (IOBUF). A level needs a large part
+// of a clock for the way out and in, so a register takes it first (_r).
 //   SD card   answers CMD0, CMD1 and CMD17. Every byte is made from its address,
 //             except the vectors and a JMP at 0x00c000 (sd_byte below).
 //   SPI 0     MOSI is connected to MISO.
@@ -23,10 +24,11 @@
 module iotest_top
 #(
   parameter ROM_FILE = "build/iotest.txt",
-  parameter UART_CLKS_PER_BIT = 234
+  parameter CLOCK = `RAW_CLK_HZ,
+  parameter UART_CLKS_PER_BIT = (CLOCK + 57600) / 115200
 )
 (
-  input        clk,
+  input        clk,                   // 27 MHz
   input        s1,
   input        s2,
   inout  [5:0] led_n,
@@ -51,6 +53,9 @@ module iotest_top
   inout        nmi_n,
   inout        rgb_led
 );
+
+wire clk_cpu, reset;
+cpu_clock #(.CLOCK (CLOCK)) cpu_clock_0(.clk_27(clk), .clk(clk_cpu), .reset(reset));
 
 // _d is driven onto the pin, _p is read from the pin.
 wire [5:0] led_d, led_p;
@@ -87,21 +92,26 @@ IOBUF pin_rgb_led     (.IO(rgb_led),        .I(rgb_led_d),    .O(rgb_led_p),    
 reg [1:0] start_sync = 0;
 reg [7:0] reset_count = 8'hff;
 
-always @(posedge clk) begin
+always @(posedge clk_cpu) begin
   start_sync <= { start_sync[0], ioport_p[2] };
-  if (start_sync[1] && !from_sd) begin
+  if (reset) begin
+    from_sd <= 0;
+    reset_count <= 8'hff;
+  end else if (start_sync[1] && !from_sd) begin
     from_sd <= 1;
     reset_count <= 8'hff;
   end else if (reset_count != 0)
     reset_count <= reset_count - 1;
 end
 
-tang20k_top #(
+tang20k_system #(
   .ROM_FILE          (ROM_FILE),
+  .CLOCK             (CLOCK),
   .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)
-) top
+) system
 (
-  .clk            (clk),
+  .clk            (clk_cpu),
+  .reset          (reset),
   .s1             (s1 || reset_count != 0),
   .s2             (s2),
   .led_n          (led_d),
@@ -127,14 +137,26 @@ tang20k_top #(
   .rgb_led        (rgb_led_d)
 );
 
+// The levels of the pins that the test devices use.
+reg [4:0] ioport_r = 0;
+reg sd_clk_r = 0, sd_cmd_r = 0, sd_dat3_r = 1, speaker_p_r = 0, speaker_m_r = 0, rgb_led_r = 0;
+reg spi_clk_0_r = 0, spi_clk_1_r = 0, spi_cs_1_r = 0;
+always @(posedge clk_cpu) begin
+  ioport_r <= ioport_p;
+  { sd_clk_r, sd_cmd_r, sd_dat3_r } <= { sd_clk_p, sd_cmd_p, sd_dat3_p };
+  { speaker_p_r, speaker_m_r, rgb_led_r } <= { speaker_p_p, speaker_m_p, rgb_led_p };
+  { spi_clk_0_r, spi_clk_1_r, spi_cs_1_r } <= { spi_clk_0_p, spi_clk_1_p, spi_cs_1_p };
+end
+
 // LED pins against ../README.md: on = low, PORT0 bit 0, PORT1 bits 0 to 3, SD card
 // selected. Wrong = different for two clocks.
-reg [5:0] led_now = 6'h3f, led_want = 6'h3f, led_diff = 0;
+reg [5:0] led_r = 6'h3f, led_now = 6'h3f, led_want = 6'h3f, led_diff = 0;
 reg [5:0] led_high = 0, led_low = 0, led_wrong = 0;
 
-always @(posedge clk) begin
-  led_now <= led_p;
-  led_want <= { sd_dat3_p, ~ioport_p };
+always @(posedge clk_cpu) begin
+  led_r <= led_p;
+  led_now <= led_r;
+  led_want <= { sd_dat3_r, ~ioport_r };
   led_diff <= led_now ^ led_want;
   led_high <= led_high | led_now;
   led_low <= led_low | ~led_now;
@@ -144,14 +166,14 @@ end
 // Color LED.
 wire [23:0] rgb_color;
 wire [7:0]  rgb_frames, rgb_bad;
-ws2812_meter meter_rgb(
-  .clk(clk), .din(rgb_led_p), .color(rgb_color), .frames(rgb_frames), .bad(rgb_bad)
+ws2812_meter #(.CLOCK (CLOCK)) meter_rgb(
+  .clk(clk_cpu), .din(rgb_led_r), .color(rgb_color), .frames(rgb_frames), .bad(rgb_bad)
 );
 
 // SPI clocks.
 wire [23:0] sclk_0, sclk_1;
-sclk_meter meter_0(.clk(clk), .sclk(spi_clk_0_p), .value(sclk_0));
-sclk_meter meter_1(.clk(clk), .sclk(spi_clk_1_p && spi_cs_1_p), .value(sclk_1));
+sclk_meter meter_0(.clk(clk_cpu), .sclk(spi_clk_0_r), .value(sclk_0));
+sclk_meter meter_1(.clk(clk_cpu), .sclk(spi_clk_1_r && spi_cs_1_r), .value(sclk_1));
 
 // Speaker period.
 reg        speaker_before = 0;
@@ -162,19 +184,19 @@ reg        m_before = 0;
 reg        sclk_before = 0;
 reg [23:0] shift = 0;
 
-always @(posedge clk) begin
-  speaker_before <= speaker_p_p;
+always @(posedge clk_cpu) begin
+  speaker_before <= speaker_p_r;
   period_count <= period_count + 1;
-  m_before <= speaker_m_p;
-  if (speaker_p_p && !speaker_before) begin
-    same <= !m_before || speaker_m_p;
+  m_before <= speaker_m_r;
+  if (speaker_p_r && !speaker_before) begin
+    same <= !m_before || speaker_m_r;
     period <= period_count + 1;
     period_count <= 0;
   end
 
-  sclk_before <= spi_clk_1_p;
-  if (spi_cs_1_p)
-    case ({ ioport_p[4], ioport_p[1:0] })
+  sclk_before <= spi_clk_1_r;
+  if (spi_cs_1_r)
+    case ({ ioport_r[4], ioport_r[1:0] })
       0: shift <= { same, period };
       1: shift <= sclk_0;
       2: shift <= sclk_1;
@@ -183,14 +205,14 @@ always @(posedge clk) begin
       5: shift <= { rgb_frames, rgb_bad, 8'h00 };
       default: shift <= 0;
     endcase
-  else if (sclk_before && !spi_clk_1_p) shift <= shift << 1;
+  else if (sclk_before && !spi_clk_1_r) shift <= shift << 1;
 end
 
 assign spi_miso_0_d = spi_mosi_0_p;
 assign spi_miso_1_d = spi_cs_1_p ? spi_mosi_1_p : shift[23];
 
 sd_device sd_device_0(
-  .clk(clk), .cs(sd_dat3_p), .sclk(sd_clk_p), .in(sd_cmd_p), .out(sd_dat0_d)
+  .clk(clk_cpu), .cs(sd_dat3_r), .sclk(sd_clk_r), .in(sd_cmd_r), .out(sd_dat0_d)
 );
 
 endmodule
@@ -221,11 +243,14 @@ end
 
 endmodule
 
-// What a WS2812B sees on its pin, for a 27 MHz clock. The limits are those of
-// the data sheet, in clocks: bit 0 high 7 to 14 and low 19 to 27, bit 1 high 18
-// to 25 and low 9 to 16, a frame ends after 300 us low. A frame is 24 bits:
-// green, red, blue. bad counts wrong times and frames of another length.
+// What a WS2812B sees on its pin. The limits are those of the data sheet: bit 0
+// high 250 to 550 ns and low 700 to 1000 ns, bit 1 high 650 to 950 ns and low 300 to
+// 600 ns, a frame ends after 300 us low. A frame is 24 bits: green, red, blue.
+// bad counts wrong times and frames of another length.
 module ws2812_meter
+#(
+  parameter CLOCK = 27000000    // clk in Hz
+)
 (
   input             clk,
   input             din,
@@ -234,10 +259,16 @@ module ws2812_meter
   output reg [7:0]  bad = 0
 );
 
-localparam END_CLKS = 8100;
+localparam KHZ = CLOCK / 1000;
+localparam END_CLKS = 300 * KHZ / 1000;
+// Whole clocks inside the limits: nanoseconds to clocks, rounded up and down.
+localparam H0_MIN = (250 * KHZ + 999999) / 1000000, H0_MAX = 550 * KHZ / 1000000;
+localparam L0_MIN = (700 * KHZ + 999999) / 1000000, L0_MAX = 1000 * KHZ / 1000000;
+localparam H1_MIN = (650 * KHZ + 999999) / 1000000, H1_MAX = 950 * KHZ / 1000000;
+localparam L1_MIN = (300 * KHZ + 999999) / 1000000, L1_MAX = 600 * KHZ / 1000000;
 
 reg        last = 0;
-reg [13:0] count = 0;           // clocks at this level
+reg [$clog2(END_CLKS):0] count = 0;     // clocks at this level
 reg        one = 0;             // the last bit was 1
 reg [4:0]  bits = 0;
 reg [23:0] shift = 0;
@@ -249,20 +280,20 @@ wire frame_end = !din && !last && count == END_CLKS;
 
 always @* begin
   wrong = 0;
-  if (fall) wrong = !((count >= 7 && count <= 14) || (count >= 18 && count <= 25));
+  if (fall) wrong = !((count >= H0_MIN && count <= H0_MAX) || (count >= H1_MIN && count <= H1_MAX));
   if (rise && bits != 0)
-    wrong = one ? !(count >= 9 && count <= 16) : !(count >= 19 && count <= 27);
+    wrong = one ? !(count >= L1_MIN && count <= L1_MAX) : !(count >= L0_MIN && count <= L0_MAX);
   if (frame_end) wrong = bits != 0 && bits != 24;
 end
 
 always @(posedge clk) begin
   last <= din;
   if (din != last) count <= 1;
-  else if (count != 14'h3fff) count <= count + 1;
+  else if (count != END_CLKS + 1) count <= count + 1;
 
   if (fall) begin
-    one   <= count >= 18;
-    shift <= { shift[22:0], count >= 18 };
+    one   <= count >= H1_MIN;
+    shift <= { shift[22:0], count >= H1_MIN };
     if (bits != 25) bits <= bits + 1;
   end
 

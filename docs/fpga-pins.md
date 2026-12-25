@@ -146,7 +146,7 @@ the color LED are also on the header.
 
 | Pin | Signal | Direction | Part |
 |---|---|---|---|
-| 4 | `clk` | in | 27 MHz oscillator |
+| 4 | `clk` | in | 27 MHz oscillator. A PLL makes the 67.5 MHz of the design from it |
 | 88 | `s1` | in | Button S1, high when pressed |
 | 87 | `s2` | in | Button S2, high when pressed |
 | 69 | `uart_tx` | out | USB serial, to the debugger chip |
@@ -241,7 +241,15 @@ Example: show the synchronized IRQ request on pin 71.
    );
    ```
 
-3. In the same file, before `endmodule`, drive it:
+3. In the same file, connect it. Put a comma after the connection before it.
+
+   ```verilog
+     .rgb_led        (rgb_led),
+     .irq_out        (irq_out)
+   );
+   ```
+
+4. In `tangnano20k/rtl/tang20k_system.v`, add the same port. Before `endmodule`, drive it:
 
    ```verilog
    assign irq_out = irq_sync[1];
