@@ -26,7 +26,7 @@ wire [7:0]  text_data;
 monitor_system #(.CLOCK (CLOCK), .ROM_FILE ("build/program")) dut(
   .clk(clk), .s1(s1), .s2(s2), .vblank(vblank),
   .text_write(text_write), .text_address(text_address), .text_data(text_data),
-  .ioport(), .rgb(), .uart_tx(), .uart_rx(1'b1),
+  .screen_address(), .screen_data(8'd0), .ioport(), .rgb(), .uart_tx(), .uart_rx(1'b1),
   .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3());
 integer out = 0;
 monitor_log log(clk, out);

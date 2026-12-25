@@ -16,7 +16,8 @@
   tb_monitor       the monitor without the video: after each instruction, the text and
                    color of all 2400 characters must show the values of the CPU. A model
                    in this script makes the expected screen, with yellow and counters
-  tb_monitor_pins  the whole monitor, read from the HDMI pins, one time in each mode
+  tb_monitor_pins  the whole monitor, read from the HDMI pins, one time in each mode. Then
+                   the PC reads the same screen on the serial port
   defect           a planted defect must fail its own checks
 
 Needs Icarus Verilog (OSS CAD Suite) and naken_asm (or NAKEN_ASM). Works in
@@ -231,6 +232,8 @@ MONITOR_DEFECTS = [
     ("the demo reads the SD card", ("build/program.asm", "  sep #0x30              ; 8 bit A, X and Y",
                                     "  sep #0x20              ; 8 bit A"), 3),
     ("the painter starts at line 0", (CONTROL, "vblank_sync[1] && !vblank_sync[2]", "!vblank_sync[1] && vblank_sync[2]"),
+     STOPS[0]),
+    ("the PC gets a byte from a clock with a write", ("rtl/monitor_top.v", "screen_read <= !text_write;", "screen_read <= 1;"),
      STOPS[0]),
     ("yellow at full speed", (VALUES, "changed = full ? 28'd0 :", "changed ="), 3),
     ("DATA shows a jump address", (VALUES, "!in_instruction && opcode", "opcode"), 0),
@@ -488,6 +491,12 @@ def monitor_pins(number, stop, e16, e8, change=None):
     wrong = characters(read_frame(work), layout.page1(v))
     if wrong:
         failed.append("first at row %d column %d" % wrong[0])
+    with open(os.path.join(work, "link.hex")) as fp:
+        got = [int(line, 16) for line in fp]
+    page = layout.page1(v)
+    want = [ord(c) for row in page.text for c in row] + [color for row in page.attr for color in row]
+    if got != [ord("D")] + want:
+        failed.append("the PC reads another screen: %d bytes wrong" % (sum(a != b for a, b in zip(got[1:], want))))
     if (v.e16, v.e8) != (e16, e8):
         failed.append("not the wanted mode")
     return failed, "E16 = %d, E8 = %d, PC = %04X: %d of 2400 characters wrong%s" % (

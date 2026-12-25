@@ -27,7 +27,7 @@ CHAR, HEX, DECIMAL, READ_STACK, READ_WINDOW, CHAR_NOT = 1, 2, 3, 4, 5, 6
 CHAR_COLORS = [LABEL, VALUE, TITLE, GOES, WAITS, BREAK, None, CHANGED]
 FLAG_COLOR = 6                  # VALUE for a fact that is true, UNUSED for false
 FLAGS = "CZIDXMVN"
-KEY_BAR = "S1 interrupt (IRQ)   S2 interrupt (NMI)   S1 and S2 for 1 second: reset"
+KEY_BAR = "S1 IRQ  S2 NMI  S1+S2 1 s: reset   PC: SPACE run/stop  S step  +- speed  ? keys"
 SIZES = [("a", 8), ("x", 8), ("y", 8), ("s", 4), ("d", 4), ("pc", 4), ("pbr", 2), ("dbr", 2), ("p", 2),
          *((flag, 1) for flag in FLAGS), ("e8", 1), ("e16", 1), ("instructions", 10), ("clocks", 10),
          ("irq", 5), ("nmi", 5), ("brk", 5), ("hits", 5), ("data_address", 6), ("data", 8), ("count", 1),

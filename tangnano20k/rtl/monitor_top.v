@@ -3,7 +3,7 @@
 //   s1, s2            IRQ and NMI, both for 1 second: reset (high when pressed)
 //   led_n[0]          PORT0 bit 0 (0x8008), led_n[4:1] PORT1 bits 3:0
 //   led_n[5]          SD card selected
-//   uart_tx, uart_rx  serial port of the program, 115200 baud, 8N1
+//   uart_tx, uart_rx  serial port to the PC, 1,000,000 baud, for tools/monitor.py
 //   sd_*              microSD slot in SPI mode (0x010000 and up)
 //   rgb_led           color LED (WS2812), registers 0x8014 to 0x8016
 //   tmds_*            HDMI, 640 x 480 at 60 Hz, sent as DVI
@@ -29,9 +29,6 @@ module monitor_top
   output [2:0] tmds_d_n
 );
 
-reg [1:0] rx_sync = 2'b11;
-always @(posedge clk) rx_sync <= { rx_sync[0], uart_rx };
-
 wire [4:0] ioport;
 assign led_n = ~{ ~sd_dat3, ioport };
 
@@ -42,23 +39,36 @@ wire vblank;
 wire text_write;
 wire [12:0] text_address;
 wire [7:0]  text_data;
+wire [12:0] screen_address;
+reg  [7:0]  screen_data = 0;
 monitor_system #(.ROM_FILE (ROM_FILE)) monitor(
-  .clk          (clk),
-  .s1           (s1),
-  .s2           (s2),
-  .vblank       (vblank),
-  .text_write   (text_write),
-  .text_address (text_address),
-  .text_data    (text_data),
-  .ioport       (ioport),
-  .rgb          (rgb),
-  .uart_tx      (uart_tx),
-  .uart_rx      (rx_sync[1]),
-  .sd_clk       (sd_clk),
-  .sd_cmd       (sd_cmd),
-  .sd_dat0      (sd_dat0),
-  .sd_dat3      (sd_dat3)
+  .clk            (clk),
+  .s1             (s1),
+  .s2             (s2),
+  .vblank         (vblank),
+  .text_write     (text_write),
+  .text_address   (text_address),
+  .text_data      (text_data),
+  .screen_address (screen_address),
+  .screen_data    (screen_data),
+  .ioport         (ioport),
+  .rgb            (rgb),
+  .uart_tx        (uart_tx),
+  .uart_rx        (uart_rx),
+  .sd_clk         (sd_clk),
+  .sd_cmd         (sd_cmd),
+  .sd_dat0        (sd_dat0),
+  .sd_dat3        (sd_dat3)
 );
+
+// The PC reads the text memory in the clocks without a write. Its address stays for 270
+// clocks before it takes the data, and the painter never writes for so long.
+wire [7:0] screen_out;
+reg screen_read = 0;
+always @(posedge clk) begin
+  screen_read <= !text_write;
+  if (screen_read) screen_data <= screen_out;
+end
 
 wire clk_ser, clk_pix, locked;
 video_clocks video_clocks_0(
@@ -83,11 +93,11 @@ video_core #(
 ) video_core_0(
   .cpu_clk   (clk),
   .cpu_rst   (1'b0),
-  .cpu_en    (text_write),
-  .cpu_we    (1'b1),
-  .cpu_addr  ({ 2'b00, text_address }),
+  .cpu_en    (1'b1),
+  .cpu_we    (text_write),
+  .cpu_addr  ({ 2'b00, text_write ? text_address : screen_address }),
   .cpu_wdata (text_data),
-  .cpu_rdata (),
+  .cpu_rdata (screen_out),
   .cpu_irq   (),
   .pix_clk   (clk_pix),
   .pix_rst   (reset_pix),

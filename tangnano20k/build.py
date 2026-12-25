@@ -49,8 +49,9 @@ BUILDS = {
     "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v"] + VIDEO),
     "monitor": ("monitor_top", "monitor.cst",
                 ["rtl/monitor_%s.v" % f for f in (
-                    "top", "system", "control", "values", "paint", "lines", "disasm", "history", "memory_bus")]
-                + ["rtl/buttons.v", "rtl/ws2812.v"] + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
+                    "top", "system", "control", "values", "paint", "lines", "disasm", "history", "link", "memory_bus")]
+                + ["rtl/buttons.v", "rtl/serial.v", "rtl/ws2812.v"]
+                + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
                 + VIDEO),
 }
 DEFAULT = ["system", "cputest", "sst", "iotest"]

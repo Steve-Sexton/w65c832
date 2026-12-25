@@ -43,6 +43,7 @@ module monitor_values
   output [9:0]   next_flags,
   output [15:0]  stack,
   output [23:0]  window,          // start of the memory window
+  output [139:0] counters_now,    // not the copy: breaks, NMIs, IRQs, clocks, instructions
   output reg [2:0]  writes = 0,   // memory writes of the last instruction
   output reg [95:0] write_address = 0
 );
@@ -233,8 +234,9 @@ monitor_counter #(.DIGITS (5)) count_irqs(clk, reset, start && is_irq, irqs);
 monitor_counter #(.DIGITS (5)) count_nmis(clk, reset, start && is_nmi, nmis);
 monitor_counter #(.DIGITS (5)) count_breaks(clk, reset, decode && (opcode == 8'h00 || opcode == 8'h02), breaks);
 
+assign counters_now = { breaks, nmis, irqs, clocks, instructions };
 reg [139:0] counters = 0;
-always @(posedge clk) if (copy) counters <= { breaks, nmis, irqs, clocks, instructions };
+always @(posedge clk) if (copy) counters <= counters_now;
 
 assign digits = {
   window[23:16], op_state[7:0], bp_addresses, { 1'b0, n_data_count }, n_data, n_data_address, p_hits, counters,
