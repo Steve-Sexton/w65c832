@@ -72,7 +72,7 @@ demo runs at 5 instructions each second, and the buttons work.
 
 | Key in `monitor.py` | What it does | What you must see on the HDMI screen |
 |---|---|---|
-| SPACE | Run or stop | State box: `STEP` in yellow with `key`, or `SLOW` or `RUN` in green |
+| SPACE | Run or stop | State box: `STEP` in brown with `key`, or `SLOW` or `RUN` in green |
 | S | One instruction | The instruction of NEXT goes to the top of HISTORY. Changes are yellow |
 | N | Many steps: type a number, then Enter | It runs, then stops with `STEP` and `step done` |
 | + and - | Faster and slower: 1, 2, 5, 10, 50 each second, full speed | `speed` in the first line. At full speed the state box is `RUN`, with no yellow |
@@ -89,7 +89,7 @@ demo runs at 5 instructions each second, and the buttons work.
 | Colors of the state box | |
 |---|---|
 | Green | `RUN`, `SLOW`: the CPU runs |
-| Yellow | `STEP`: you stopped it. `WAIT`, `BUS WAIT`, `RESET`: it waits |
+| Brown | `STEP`: you stopped it. `WAIT`, `BUS WAIT`, `RESET`: it waits |
 | Red | `BREAK`: a breakpoint. `STOPPED` (STP), `ERROR`: only a reset helps |
 
 **Is it stopped, or does it wait?** Look at the two counters:
