@@ -1,4 +1,5 @@
-// The PC and the screen for the monitor design in Verilator. run_lcd_tb.py starts it.
+// The PC and the screen for the monitor design in Verilator. sim_link.py starts it, with the
+// clocks of a bit on the serial port as its argument.
 // The commands on stdin are those of tb_monitor_pc.v, and:
 //   6            wait for a complete frame, write it to frame.bin (3 bytes for each pixel:
 //                blue, green, red) and print a line with its number of pixels
@@ -7,10 +8,12 @@
 #include "Vmonitor_top__Dpi.h"
 #include "verilated.h"
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <vector>
 
-static const int BIT = 4, LIMIT = 400000;       // as LINK_CLKS_PER_BIT in run_lcd_tb.py
+static const int LIMIT = 4000000;
+static int BIT;                                  // LINK_CLKS_PER_BIT of the design
 static Vmonitor_top *top;
 static unsigned long long clocks = 0, frames = 0;
 static std::vector<int> frame, complete;
@@ -42,8 +45,9 @@ static void send(int byte) {
   }
 }
 
-int main() {
+int main(int argc, char **argv) {
   int command, number, value;
+  BIT = atoi(argv[1]);
   top = new Vmonitor_top;
   top->uart_rx = 1; top->sd_dat0 = 1; top->s1 = 0; top->s2 = 0;
   for (int i = 0; i < 20; i++) tick();

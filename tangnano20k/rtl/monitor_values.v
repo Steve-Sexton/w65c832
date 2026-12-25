@@ -16,8 +16,6 @@ module monitor_values
   input          full,            // from monitor_control.v. Full speed: show no changes
   input  [2:0]   speed,
   input          copy,
-  input          step,
-  input          first,
   input          paint,
   input  [2:0]   status,
   input  [3:0]   reason,
@@ -44,7 +42,7 @@ module monitor_values
   output [15:0]  stack,
   output [23:0]  window,          // start of the memory window
   output [139:0] counters_now,    // not the copy: breaks, NMIs, IRQs, clocks, instructions
-  output reg [2:0]  writes = 0,   // memory writes of the last instruction
+  output [2:0]   writes,          // memory writes of the last instruction
   output reg [95:0] write_address = 0
 );
 
@@ -76,16 +74,26 @@ wire [169:0] live = { flags, dbr, pbr, pc, dr, sp,
                       x_8 ? { 24'd0, reg_y[7:0] } : reg_y,
                       x_8 ? { 24'd0, reg_x[7:0] } : reg_x, reg_a };
 
+reg        p_full = 0;            // full speed: the screen shows no changes
+
+// The registers when the last instruction started, also at full speed. So the difference
+// is always what this one instruction changed.
+reg [169:0] at_start = 0;
+reg started = 0;                  // an instruction started since the reset
+always @(posedge clk)
+  if (reset) started <= 0;
+  else if (start) begin
+    started <= 1;
+    at_start <= live;
+  end
+
 // now: the values on the screen. old: the values before the last instruction.
 reg [169:0] now = 0;
 reg [169:0] old = 0;
-reg partial = 0;                  // now is from inside an instruction
 always @(posedge clk)
   if (copy) begin
     now <= live;
-    if (first) old <= live;
-    else if (!partial) old <= now;
-    partial <= !step && !first;
+    old <= started ? at_start : live;
   end
 
 wire [9:0]  n_flags, d_flags;
@@ -146,7 +154,7 @@ always @(posedge clk)
     { n_data_address, n_data, n_data_count, n_data_write, n_data_new } <=
       { data_address, data_count == 0 ? 32'd0 : data, data_count, data_is_write, data_new };
 
-assign changed = full ? 28'd0 :
+assign changed = p_full ? 28'd0 :
   { { 3 { n_data_new } }, d_flags, |d_flags[7:0], |d_dbr, |d_pbr, |d_pc, |d_dr, |d_sp,
     { 3 { |d_y } }, { 3 { |d_x } }, { 3 { |d_a } } };
 
@@ -188,6 +196,7 @@ reg [19:0] p_hits = 0;
 reg [4:0]  p_buttons = 0;         // NMI waits, IRQ waits and I = 1, IRQ waits, S2, S1
 always @(posedge clk)
   if (paint) begin
+    p_full <= full;
     p_speed <= speed;
     p_status <= status;
     p_reason <= reason;
@@ -247,13 +256,18 @@ assign digits = {
 };
 
 // The addresses that the last instruction wrote: 4 bytes at most.
+reg [2:0]  write_count = 0, n_writes = 0;
+reg [95:0] written = 0;
 always @(posedge clk)
-  if (start || full || reset)
-    writes <= 0;
-  else if (cpu_step && bus_write && writes < 4) begin
-    writes <= writes + 1;
-    write_address <= { write_address[71:0], bus_address };
+  if (start || reset)
+    write_count <= 0;
+  else if (cpu_step && bus_write && write_count < 4) begin
+    write_count <= write_count + 1;
+    written <= { written[71:0], bus_address };
   end
+always @(posedge clk)
+  if (copy) { n_writes, write_address } <= { write_count, written };
+assign writes = p_full ? 3'd0 : n_writes;
 
 endmodule
 

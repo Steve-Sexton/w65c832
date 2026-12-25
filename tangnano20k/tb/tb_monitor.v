@@ -10,6 +10,10 @@
 //   +free         the bench does not wait for the CPU: a new screen each 5000 clocks
 //   +commands     commands of the PC and both buttons at some screens
 //   +pages        page 2 for 40 screens, then page 1 for 40 screens, and so on
+//   +stops=<seed> full speed with stops: the key, breakpoints, a number of steps. Some stops
+//                 come while the painter works
+//   +card         an SD card with the contents of card.txt
+//   +both=<n>     both buttons for more than 1 second before screen n
 //   +rates        only count the instructions in each second for each speed
 //   +demo         a wait for the SD card, STP and a stop with an error are failures
 //   +irq=<n>, +nmi=<n>, +pulse=<n>   the key IRQ or NMI before screen n. pulse: an IRQ
@@ -25,11 +29,14 @@ always #18.5 clk = ~clk;
 wire text_write, text_page, page_shown;
 wire [12:0] text_address;
 wire [7:0]  text_data;
+wire sd_clk, sd_cmd, sd_out, sd_select;
+reg card = 0;
 monitor_system #(.CLOCK (CLOCK), .UART_CLKS_PER_BIT (UART), .ROM_FILE ("build/program")) dut(
   .clk(clk), .s1(s1), .s2(s2), .vblank(vblank),
   .text_write(text_write), .text_page(text_page), .page_shown(page_shown), .text_address(text_address), .text_data(text_data),
   .screen_address(), .screen_data(8'd0), .ioport(), .rgb(), .uart_tx(), .uart_rx(1'b1),
-  .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3());
+  .sd_clk(sd_clk), .sd_cmd(sd_cmd), .sd_dat0(card ? sd_out : 1'b1), .sd_dat3(sd_select));
+sd_card_model #(.IMAGE_FILE ("card.txt"), .BLOCKS (132)) sd(.sclk(sd_clk), .mosi(sd_cmd), .cs_n(sd_select), .miso(sd_out));
 integer out = 0;
 monitor_log log(clk, out);
 
@@ -46,9 +53,13 @@ always @(posedge clk) if (text_write)
   if (text_address[12]) attr[place] <= text_data; else text[place] <= text_data;
 
 integer errors = 0, i, screens = 200, n = 0, irq_at = -1, nmi_at = -1, pulse_at = -1;
-integer starts = 0, paint_clocks = 0, longest = 0;
+integer starts = 0, paint_clocks = 0, longest = 0, write_clocks = 0, both_at = -1, seed = 0;
 reg read_while_write = 0, waits = 0, pages = 0, page_last = 0;
 reg [3:0] painting_last = 0;
+reg [23:0] was_at [0:63], was_written [0:63];      // of the last instructions
+reg [7:0]  was_opcode [0:63];
+initial for (i = 0; i < 64; i = i + 1) { was_at[i], was_written[i], was_opcode[i] } = 0;
+wire ram_write = dut.cpu.mem_write_enable && dut.cpu.mem_address[23:16] == 0;
 wire demo_stops = dut.cpu.mem_bus_halted || dut.cpu.state >= 62;
 task fail(input [511:0] what);
   begin
@@ -67,8 +78,10 @@ always @(posedge clk) begin
     fail("the demo does not go on: SD card, STP or error");
     waits <= 1;
   end
-  // The block RAM took the address of the painter in the clock before.
-  read_while_write <= dut.cpu.mem_write_enable;
+  // The CPU writes into the block RAM: then the data on the second port is not valid.
+  if (ram_write && (dut.fields_grant || dut.control_grant || dut.disasm_grant))
+    fail("a read of memory while the CPU writes memory");
+  read_while_write <= ram_write;              // the block RAM took the address one clock before
   if (dut.painter.painting && dut.painter.phase == 4 && dut.painter.reads && read_while_write)
     fail("the painter uses a byte that it read during a write");
   page_last <= page_shown;
@@ -76,13 +89,31 @@ always @(posedge clk) begin
   if (page_shown != page_last && (dut.painting || painting_last == 0)) fail("the page changes before it is painted");
   paint_clocks <= dut.painting ? paint_clocks + 1 : 0;
   if (paint_clocks > longest) longest <= paint_clocks;
+  if (paint_clocks > 3 * LIMIT) begin
+    fail("the painter does not end");
+    $display("tb_monitor: FAILED");
+    $finish;
+  end
+  // The PC reads the text memory between the writes. It waits 270 clocks for each byte.
+  write_clocks <= text_write ? write_clocks + 1 : 0;
+  if (write_clocks == 100) fail("the painter writes for 100 clocks without a gap");
+  if (dut.start) begin
+    was_at[starts % 64] <= { dut.cpu.pbr, dut.cpu.pc };
+    was_opcode[starts % 64] <= dut.cpu.instruction;
+  end
+  if (dut.cpu.mem_write_enable) was_written[starts % 64] <= dut.cpu.mem_address;
 end
 
-task screen;
+task screen; begin start_screen; end_screen; end endtask
+task start_screen;
   begin
     if (pages) force dut.page = n / 40 % 2 == 0;
     vblank = 1;
     @(posedge dut.painting);
+  end
+endtask
+task end_screen;
+  begin
     @(negedge clk) while (dut.painting) @(negedge clk);   // painting can have glitches
     repeat (3) @(negedge clk);
     vblank = 0;
@@ -167,6 +198,37 @@ task commands;                          // before screen n
   endcase
 endtask
 
+// Full speed until something stops the CPU. Then the screen must show the last instruction.
+integer pick, some;
+task stop_from_full_speed;
+  begin
+    pick = $unsigned($random(seed)) % 7;
+    some = $unsigned($random(seed)) % 64;
+    if (starts < 64) pick = 0;
+    breakpoint(0, 0, 0);
+    breakpoint(1, 0, 0);
+    opcode(0, 0);
+    if (pick == 1 || pick == 2) breakpoint(0, 1, was_at[some]);
+    if (pick == 3) breakpoint(1, 2, was_written[some]);
+    if (pick == 4) opcode(1, was_opcode[some]);
+    if (pick == 5) step(2 + some * 3); else run;
+    repeat (20) @(negedge clk);
+    if (pick == 6) begin                          // the key while the painter works
+      while (!dut.painting && dut.full) begin
+        repeat (9) @(negedge clk) vblank = 1;
+        repeat (9) @(negedge clk) vblank = 0;
+      end
+      repeat (20 * some) @(negedge clk);
+      stop;
+      end_screen;
+    end
+    for (i = 0; i < 20000 && dut.status < 2 && pick != 0; i = i + 1) @(negedge clk);
+    if (pick == 0) repeat (50 * some) @(negedge clk);
+    if (dut.status < 2) stop;
+    for (i = 0; i < 3000 && !(dut.control.held && dut.control.fresh); i = i + 1) @(negedge clk);
+  end
+endtask
+
 integer rate, expected, first, full = 0, with_commands;
 initial begin
   out = $fopen("screens.txt", "w");
@@ -177,6 +239,9 @@ initial begin
   i = $value$plusargs("nmi=%d", nmi_at);
   i = $value$plusargs("pulse=%d", pulse_at);
   i = $value$plusargs("speed=%d", full);
+  i = $value$plusargs("both=%d", both_at);
+  i = $value$plusargs("stops=%d", seed);
+  card = $test$plusargs("card");
   @(negedge dut.reset);
   @(negedge clk);
   if (!$test$plusargs("rates")) screen;           // during the reset of the CPU
@@ -198,6 +263,14 @@ initial begin
     while (n < screens) begin
       repeat (5000) @(negedge clk);
       screen;
+    end
+  end else if (seed != 0) begin
+    set_speed(5);
+    while (n < screens) begin
+      stop_from_full_speed;
+      screen;
+      if (n % 16 == 5) irq_key;
+      if (n % 16 == 9) nmi_key;
     end
   end else if (full == 5) begin
     repeat (3000) @(negedge clk);                 // some slow instructions first
@@ -236,6 +309,12 @@ initial begin
       end else begin                              // WAI, STP or no SD card
         screen;
         if (n == pulse_at) irq_key;
+        if (n == both_at) begin
+          s1 = 1; s2 = 1;
+          repeat (CLOCK + 20) @(negedge clk);
+          s1 = 0; s2 = 0;
+          repeat (300) @(negedge clk);
+        end
       end
       for (i = 0; i < 3000 && !(dut.control.held && dut.control.fresh); i = i + 1) @(negedge clk);
     end

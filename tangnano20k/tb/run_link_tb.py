@@ -11,17 +11,24 @@
   board     monitor_board.py on the same simulation
   buttons   S1 and S2 on the same simulation
   demo      asm/monitor_demo.asm at full speed, with presses of S1 and S2
+  wait      a write and a read on the SD card without a card: the CPU waits for ever, and
+            all keys, both pages, the buttons and a new program must work
+  real      the whole design in Verilator with the times of the board: 27 MHz, both baud
+            rates, the reset of the CPU, 60 pictures in a second, and the USB delay. All
+            of monitor_board.py, session, and key L with breakpoints
   defect    a planted defect in monitor_link.v, or in the monitor design, must fail
 
-Needs Icarus Verilog (OSS CAD Suite) and naken_asm (or NAKEN_ASM). No board. Works in
+Needs Icarus Verilog and Verilator (OSS CAD Suite), g++ (or SST_GXX) and naken_asm (or NAKEN_ASM). No board. Works in
 tb/build/link and deletes it after a pass.
 """
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
+import types
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
@@ -34,6 +41,8 @@ import layout  # noqa: E402
 import monitor  # noqa: E402
 import monitor_board  # noqa: E402
 import run_cpu_tests  # noqa: E402
+import run_monitor_tb  # noqa: E402
+from sim_link import FastLink, SimLink, verilate  # noqa: E402
 
 LINK = os.path.join(HERE, "rtl", "monitor_link.v")
 SERIAL = os.path.join(HERE, "rtl", "serial.v")
@@ -85,51 +94,9 @@ SYSTEM_DEFECTS = [
      ".button_program_select (1'b1)", "reset"),
     ("Q has S1 and S2 exchanged", SYSTEM, "s2_down, s1_down, irq_waits,", "s1_down, s2_down, irq_waits,", "buttons"),
     ("the reset by the buttons needs no time", "rtl/buttons.v", "both_count == CLOCK - 1", "both_count == 5", "buttons"),
+    ("the painter copies page 2 without gaps", "rtl/monitor_copy.v", "gap    <= 1;", "gap    <= 0;", "real page"),
 ]
-
-
-class SimLink:
-    """tb_monitor_pc as the serial port of the PC tools."""
-    CLOCKS = 250000             # for each second that a tool sleeps
-
-    def __init__(self, vvp):
-        self.start(["vvp", "-n", os.path.basename(vvp)], os.path.dirname(vvp))
-
-    def start(self, command, folder):
-        self.process = subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        self.closed = False
-
-    def _send(self, *numbers):
-        self.process.stdin.write(" ".join(map(str, numbers)) + "\n")
-
-    def _answer(self):
-        self.process.stdin.flush()
-        return self.process.stdout.readline().split()
-
-    def write(self, data):
-        self._send(1, len(data), *data)
-
-    def read(self, count):
-        self._send(2, count)
-        return bytes(int(x, 16) for x in self._answer()[1:])
-
-    @property
-    def in_waiting(self):
-        self._send(4)
-        return int(self._answer()[0])
-
-    def sleep(self, seconds):
-        self._send(3, int(seconds * self.CLOCKS))
-
-    def buttons(self, s1, s2):
-        self._send(5, s1 + 2 * s2)
-
-    def close(self):
-        self.closed = True
-
-    def end(self):
-        self.process.kill()
-        self.process.communicate()
+TOOL_DEFECT = "    if state.status != BREAK:\n        link.run()\n    return state", "    link.run()\n    return state"
 
 
 def compile_link(folder, change=None, flags=()):
@@ -184,10 +151,14 @@ def system(folder, change=None):
 
 
 def board_job(folder, tests, change=None):
-    port = SimLink(system(folder, change))
+    return board_tests(SimLink(system(folder, change)), tests, {"PAGES": 3, "ROUNDS": 2500, "STOPS": 16, "PICTURE": 0.6})
+
+
+def board_tests(port, tests, settings):
     try:
         board = monitor_board.Board(port, port.sleep)
-        board.PAGES, board.ROUNDS, board.STOPS, board.PICTURE = 3, 2500, 16, 0.6
+        for name, value in settings.items():
+            setattr(board, name, value)
         out = io.StringIO()
         with OUTPUT.to(out):
             failed = monitor_board.run(board, tests)
@@ -197,7 +168,10 @@ def board_job(folder, tests, change=None):
 
 
 def buttons_job(folder, change=None):
-    port = SimLink(system(folder, change))
+    return buttons_test(SimLink(system(folder, change)))
+
+
+def buttons_test(port):
     try:
         board = monitor_board.Board(port, port.sleep)
         link = board.link
@@ -268,8 +242,118 @@ def demo_job(folder):
 
 
 def system_defect_job(folder, change, test):
-    good, text = buttons_job(folder, change) if test == "buttons" else board_job(folder, [test], change)
+    good, text = (buttons_job(folder, change) if test == "buttons" else
+                  board_tests(real_design(folder, change), ["page"], {}) if test == "real page" else
+                  board_job(folder, [test], change))
     return not good, ("NOT found" if good else "found: " + text.splitlines()[-1].strip())
+
+
+def found_job(result):
+    good, text = result
+    return not good, ("NOT found" if good else "found: " + text)
+
+
+def wait_job(folder, write, change=None):
+    return wait_test(SimLink(system(folder, change)), write)
+
+
+def wait_test(port, write):
+    """The CPU waits for an SD card that is not there."""
+    wrong = []
+
+    def screen(page, state):
+        port.sleep(0.6)
+        line = link.screen()[0][0]
+        if state not in line or "PAGE %d" % page not in line:
+            wrong.append("page %d, not %s: %s" % (page, state, line.strip()))
+
+    try:
+        board = monitor_board.Board(port, port.sleep)
+        link = board.link
+        board.begin(monitor_board.START + "  clc\n  xce\n  lda.b #1\n  %s 0x010000\nend:\n  jmp end\n"
+                    % ("sta.l" if write else "lda.l"))
+        link.speed(2)
+        link.run()
+        port.sleep(1.2)
+        first = link.state()
+        screen(1, "BUS WAIT")
+        if link.state().clocks == first.clocks or link.state().instructions != first.instructions:
+            wrong.append("the counters: %d and %d" % (link.state().clocks, link.state().instructions))
+        link.page(1)
+        screen(2, "BUS WAIT")
+        link.page(0)
+        link.write(0x0300, b"abc")
+        if link.read(0x0300, 3) != b"abc":
+            wrong.append("the PC cannot use the memory")
+        port.buttons(1, 1)                      # the reset by the buttons
+        port.sleep(1.1)
+        port.buttons(0, 0)
+        port.sleep(0.3)
+        if not link.state().running or link.state().instructions > 5:
+            wrong.append("both buttons do not make a reset: " + link.state().line())
+        port.sleep(1.5)
+        screen(1, "BUS WAIT")
+        board.begin(monitor_board.LOOP)         # another program
+        if board.step(6).x != 1:
+            wrong.append("a new program does not run")
+        return not wrong, "; ".join(wrong) or "BUS WAIT on both pages, memory, buttons, a new program"
+    except monitor.LinkError as error:
+        return False, "; ".join([*wrong, "link: %s" % error])
+    finally:
+        port.end()
+
+
+def real_design(folder, change=None):
+    """Compile the whole design with the times of the board."""
+    run_monitor_tb.WORK = os.path.dirname(folder)
+    work = run_monitor_tb.monitor_folder(os.path.basename(folder), run_monitor_tb.DEMO, change)
+    return FastLink(verilate(work, True), True)
+
+
+def real_board_job(folder, tests):
+    return board_tests(real_design(folder), tests, {"ROUNDS": 100000})
+
+
+def real_load_job(folder, change=None):
+    """Key L with a breakpoint on the first instruction: it must stop there, for any delay of
+    the PC. Without the breakpoint the program must run. change: a defect in monitor.py."""
+    import test_monitor
+    tool = monitor
+    if change:
+        text = run_cpu_tests.read(monitor.__file__)
+        assert text.count(change[0]) == 1
+        tool = types.ModuleType("monitor_with_a_defect")
+        tool.__file__ = monitor.__file__
+        exec(text.replace(*change), tool.__dict__)
+    path = os.path.join(folder, "loop.asm")
+    port = real_design(folder)
+    with open(path, "w") as fp:
+        fp.write(monitor_board.LOOP)
+    wrong = []
+    try:
+        for stop in (True, False):
+            for delay in (0, 0.0003, 0.0008, 0.0009, 0.001, 0.002, 0.016):
+                port.latency = lambda d=delay: int(d * port.CLOCKS)
+                keys = ["b", "1", *"4000", "\r", "c"] if stop else ["b", "1", "0", "\r"]
+                out = io.StringIO()
+                tool.main([], port, test_monitor.FakeKeys([*keys, "l", *path, "\r", *[None] * 30, "q"]), out, port.sleep)
+                state = monitor.Link(port, sleep=port.sleep).state()
+                at_start = state.address == 0x4000 and state.status == monitor.BREAK
+                shown = re.search(r"Loaded.*\n(BREAK  breakpoint 1  00:4000 )?", out.getvalue())
+                if at_start != stop or not shown or bool(shown[1]) != stop:
+                    wrong.append("delay %.1f ms, breakpoint %s: %s" % (delay * 1000, "on" if stop else "off", state.line()))
+        return not wrong, "; ".join(wrong[:3]) or "stops at 4000 with 7 delays from 0 to 16 ms, and runs without the breakpoint"
+    finally:
+        port.end()
+
+
+def real_session_job(folder):
+    import test_monitor
+    port = real_design(folder)
+    try:
+        return test_monitor.session(port, port.sleep, folder)
+    finally:
+        port.end()
 
 
 def tool_job():
@@ -327,6 +411,8 @@ def main():
     sys.stdout = OUTPUT
     folder = lambda n: os.path.join(WORK, "job%d" % n)
     names = list(monitor_board.TESTS)
+    # Not page: in the fast bench, the program sends a byte in less time than the painter needs.
+    fast = [name for name in names if name != "page"]
     jobs = [("tool      monitor.py with a fake link", lambda n: tool_job())]
     jobs += [("link      %s" % text, lambda n, g=group: link_job(folder(n), g)) for group, text in GROUPS.items()]
     jobs += [("link      each command, without the copy of the screen",
@@ -334,13 +420,22 @@ def main():
              ("link      text at the full rate, real baud rates", lambda n: link_job(folder(n), 6, None, (), "+rounds=1")),
              ("session   monitor.py with the CPU", lambda n: session_job(folder(n))),
              ("buttons   S1 and S2", lambda n: buttons_job(folder(n))),
-             ("demo      3 passes with presses", lambda n: demo_job(folder(n)))]
-    jobs += [("board     monitor_board.py, part %d" % (part + 1), lambda n, p=part: board_job(folder(n), names[p::2]))
+             ("demo      3 passes with presses", lambda n: demo_job(folder(n))),
+             ("wait      write without an SD card", lambda n: wait_job(folder(n), True)),
+             ("wait      read without an SD card", lambda n: wait_job(folder(n), False)),
+             ("real      monitor.py", lambda n: real_session_job(folder(n))),
+             ("real      S1 and S2", lambda n: buttons_test(real_design(folder(n)))),
+             ("real      write without an SD card", lambda n: wait_test(real_design(folder(n)), True)),
+             ("real      key L and breakpoints", lambda n: real_load_job(folder(n)))]
+    jobs += [("real      monitor_board.py, part %d" % (part + 1), lambda n, p=part: real_board_job(folder(n), names[p::3]))
+             for part in range(3)]
+    jobs += [("board     monitor_board.py, part %d" % (part + 1), lambda n, p=part: board_job(folder(n), fast[p::2]))
              for part in range(2)]
     jobs += [("defect    " + text, lambda n, c=(old, new), g=group: defect_job(folder(n), c, g))
              for text, old, new, group in DEFECTS]
     jobs += [("defect    " + text, lambda n, c=(name, old, new), t=test: system_defect_job(folder(n), c, t))
              for text, name, old, new, test in SYSTEM_DEFECTS]
+    jobs += [("defect    key L does not look for a breakpoint", lambda n: found_job(real_load_job(folder(n), TOOL_DEFECT)))]
     jobs = [job for job in jobs if wanted in job[0]]
     failed = 0
 

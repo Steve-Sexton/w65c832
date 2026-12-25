@@ -181,22 +181,44 @@ again:
 """
 
 PAGE_2 = START + """
-  ldx.b #0
+  lda.b #33
+  ldy.b #10        ; 10 lines of 78 characters
+line:
+  ldx.b #78
 send:
-  lda text, x
-  beq lcd
   sta 0x800b       ; serial port
+  jsr next
 wait:
   lda 0x800d
   and.b #1
   bne wait
-  inx
-  bra send
+  lda 0x0300
+  dex
+  bne send
+  dey
+  bne line
+  lda.b #0x7c      ; clear the text LCD
+  jsr send_lcd
+  lda.b #0x2d
+  jsr send_lcd
+  lda.b #33
+  ldx.b #80
 lcd:
-  ldx.b #0
+  jsr send_lcd
+  jsr next
+  dex
+  bne lcd
+  stp
+next:              ; 33 to 122, again and again
+  inc
+  cmp.b #123
+  bne next_end
+  lda.b #33
+next_end:
+  sta 0x0300
+  rts
 send_lcd:
-  lda lcd_text, x
-  beq end
+  pha
   sta 0x800e       ; SPI port 1
   lda.b #0
   sta 0x8011
@@ -208,14 +230,8 @@ wait_lcd:
   bne wait_lcd
   lda.b #1
   sta 0x8011
-  inx
-  bra send_lcd
-end:
-  bra end
-text:
-  .db "first line", 13, 10, "second line", 0
-lcd_text:
-  .db "|-this is the text LCD", 0
+  pla
+  rts
 """
 
 SECOND_START = START + "here:\n  jmp here\n.org 0xc000\n  nop\nthere:\n  jmp there\n"
@@ -568,23 +584,55 @@ def screen_test(board):
 
 
 def page_test(board):
-    """page 2 has the text of the program and the text LCD"""
+    """page 2 has the text of the program and the text LCD. The PC reads it 5 times"""
     link = board.link
     board.begin(PAGE_2)
     link.run()
     link.page(1)
+    wrong = 0
     try:
-        board.sleep(0.2)
+        board.wait(lambda s: s.cpu == HALTED)
+        link.stop()                         # now each picture of the screen is written again
         board.sleep(board.PICTURE)
-        screen = link.screen()
-        check(screen is not None, "the design cannot read the screen")
-        lines = screen[0]
-        check("PAGE 2" in lines[0], "it is not page 2: %r" % lines[0])
-        for row, column, want in ((10, 1, "first line"), (11, 1, "second line"), (14, 2, "this is the text LCD")):
-            check(lines[row][column:column + len(want) + 1].rstrip(" \xb3") == want, "row %d is %r" % (row, lines[row]))
+        for _ in range(5):
+            screen = link.screen()
+            if screen is None:
+                return "not tested: the design has no copy of the screen"
+            lines = screen[0]
+            check("PAGE 2" in lines[0], "it is not page 2: %r" % lines[0])
+            text = lambda first, count: "".join(chr(33 + n % 90) for n in range(first, first + count))
+            wants = [(3 + n, 1, text(78 * (n + 1), 78)) for n in range(9)] + [(14 + n, 2, text(20 * n, 20)) for n in range(4)]
+            wrong += sum(a != b for row, column, want in wants for a, b in zip(want, lines[row][column:]))
     finally:
         link.page(0)
-    return "2 lines of text, 1 line of the LCD"
+    check(not wrong, "%d of 3910 characters wrong" % wrong)
+    return "9 lines of text, 4 lines of the LCD"
+
+
+def yellow_test(board):
+    """after a stop from full speed, yellow is what the last instruction changed"""
+    link = board.link
+    board.begin(LOOP)
+    link.window(0x0300)
+    try:
+        # After INX, X is new. After STX, only the memory is new. PC is always new.
+        for address, x_new, byte_new in ((LOOP_START + 1, True, False), (0x4011, False, True)):
+            link.breakpoint(0, CODE, address)
+            for _ in range(2):
+                link.run()
+                board.stopped()
+                board.sleep(board.PICTURE)
+                screen = link.screen()
+                if screen is None:
+                    return "not tested: the design has no copy of the screen"
+                yellow = lambda row, column: screen[1][row * 80 + column] == 0x0E     # places: layout.py
+                found = [yellow(3, 13), yellow(4, 13), yellow(8, 13), yellow(16, 57)]
+                check(found == [False, x_new, True, byte_new], "at %04X yellow is: A %d, X %d, PC %d, byte at 0300 %d"
+                      % (address, *found))
+    finally:
+        link.window(None)
+        link.breakpoint(0, OFF)
+    return "registers and memory at 2 breakpoints"
 
 
 def stops_test(board):

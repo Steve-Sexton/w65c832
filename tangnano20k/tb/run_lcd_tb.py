@@ -21,7 +21,6 @@
 Needs Icarus Verilog and Verilator (OSS CAD Suite), g++ (or SST_GXX) and naken_asm (or
 NAKEN_ASM). Works in tb/build/lcd and deletes it after a pass.
 """
-import glob
 import os
 import random
 import re
@@ -41,11 +40,10 @@ import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
 import layout  # noqa: E402
 import monitor  # noqa: E402
 import run_cpu_tests  # noqa: E402
-import run_link_tb  # noqa: E402
 import run_monitor_tb  # noqa: E402
+from sim_link import FastLink, verilate  # noqa: E402
 from lcd_models import Ssd1331, TextArea, TextLcd, mandelbrot, rgb  # noqa: E402
 
-GXX = os.environ.get("SST_GXX", r"C:\altera_lite\25.1std\questa_fse\gcc-7.4.0-mingw64vc16\bin\g++.exe")
 
 
 # ---------------------------------------------------------------- stimulus
@@ -364,6 +362,7 @@ PAGE2 = "tb/tb_page2.asm"
 PAGES = [
     (["+demo", "+pages", "+screens=300"], {"page 1", "page 2", "SLOW"}, ["-Ptb_monitor.UART=8"]),
     (["+demo", "+pages", "+screens=80", "+speed=5"], {"page 1", "page 2", "text LCD", "RUN"}, []),
+    (["+demo", "+pages", "+screens=160", "+stops=3"], {"page 1", "page 2", "STEP", "BREAK"}, []),
 ]
 
 
@@ -403,61 +402,6 @@ def window_errors(frame, picture):
 
 # ---- The programs of test/ ----
 
-class FastLink(run_link_tb.SimLink):
-    """The whole design in Verilator as the serial port of the PC tools."""
-    CLOCKS = 1000000            # for each second that a tool sleeps
-
-    def __init__(self, exe):
-        self.folder = os.path.dirname(exe)
-        self.start([exe], self.folder)
-
-    def frame(self):
-        """The next complete frame: 307,200 colors."""
-        self._send(6)
-        assert self._answer() == ["307200"]
-        with open(os.path.join(self.folder, "frame.bin"), "rb") as fp:
-            data = fp.read()
-        return [data[n] | data[n + 1] << 8 | data[n + 2] << 16 for n in range(0, len(data), 3)]
-
-    def clocks(self):
-        self._send(7)
-        return int(self._answer()[0])
-
-
-def verilate(work):
-    """Compile the whole monitor design. Returns the program."""
-    top = os.path.join(work, "rtl", "monitor_top.v")
-    text = run_cpu_tests.read(top)
-    old = "monitor_system #(.ROM_FILE (ROM_FILE))"
-    assert text.count(old) == 1
-    run_cpu_tests.write(top, text.replace(old, "monitor_system #(.ROM_FILE (ROM_FILE), .LINK_CLKS_PER_BIT (4), .LINK_TIMEOUT (100000))"))
-    skip = ("hdmi_phy.v", "tmds_encoder.v", "video_clocks.v")
-    sources = [name for name in run_monitor_tb.RTL if os.path.basename(name) not in skip]
-    sources += ["src/" + name for name in run_monitor_tb.PARTS]
-    root = os.path.join(build.SUITE, "share", "verilator")
-    env = dict(os.environ, VERILATOR_ROOT=root.replace("\\", "/"),
-               PATH=os.pathsep.join([os.path.dirname(GXX), os.environ["PATH"]]))
-
-    def tool(*command):
-        result = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True, errors="replace")
-        if result.returncode:
-            raise RuntimeError("%s\n%s" % (command[0], (result.stdout + result.stderr)[-3000:]))
-
-    tool("verilator_bin", "--cc", "-O3", "--threads", "1", "--x-assign", "fast", "-Wno-fatal", "-Wno-lint", "-Wno-style",
-         "-Wno-MULTIDRIVEN", "-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-Isrc", "--top-module", "monitor_top",
-         "--Mdir", "obj", os.path.join(TB, "fast_stubs.v"), *sources)
-    include = os.path.join(root, "include")
-    files = [os.path.join(TB, "fast_main.cpp"), *glob.glob(os.path.join(work, "obj", "*.cpp")),
-             *(os.path.join(include, name) for name in ("verilated.cpp", "verilated_dpi.cpp", "verilated_threads.cpp"))]
-    objects = ["%d.o" % n for n in range(len(files))]
-    flags = ["-O2", "-std=gnu++17", "-w", "-DVERILATOR=1", "-DVM_COVERAGE=0", "-DVM_SC=0", "-DVM_TRACE=0", "-Iobj",
-             "-I" + include, "-I" + os.path.join(include, "vltstd")]
-    for source, name in zip(files, objects):
-        tool(GXX, *flags, "-c", source, "-o", name)
-    tool(GXX, "-static", "-o", "fast.exe", *objects, "-lpthread", "-lpsapi", "-lbcrypt")
-    return os.path.join(work, "fast.exe")
-
-
 BLACK, CLEARED = 0, 0x0F0F       # CLEARED: the color of lcd_clear
 # What the programs must show: lines of the text LCD, or the start of the picture
 PROGRAMS = {
@@ -471,9 +415,6 @@ PROGRAMS = {
 def program(number, name, change=None):
     """Load a program of test/ with the PC tool, use keys and buttons, and look at the screen."""
     work = run_monitor_tb.monitor_folder(number, run_monitor_tb.DEMO, None)
-    for block in [*range(8, 16), *range(24, 32)]:
-        shutil.copy(os.path.join(work, "build", "program_%02d.txt" % block),
-                    os.path.join(work, "build", "monitor_demo_%02d.txt" % block))
     source = os.path.join(REPO, "test", name)
     if change:
         text = run_cpu_tests.read(source)
@@ -618,6 +559,7 @@ def main():
     # (text of the line, function, its arguments after the number, a defect)
     jobs = [("lcd      the two LCDs on the SPI pins", lcd, (), False), ("text     the text of the program", text, (), False),
             ("page     pages 1 and 2, in steps", page, (0,), False), ("page     pages 1 and 2, full speed", page, (1,), False),
+            ("page     pages 1 and 2, stops from full speed", page, (2,), False),
             ("pins     page 2 on the HDMI pins", pins, (), False)]
     jobs += [("program  " + name, program, (name,), False) for name in PROGRAMS]
     jobs += [("defect   " + name, function, arguments, True) for name, function, *arguments in DEFECTS]
@@ -627,7 +569,7 @@ def main():
     def run(number, function, arguments):
         try:
             return function(number, *arguments)
-        except (RuntimeError, OSError, monitor.LinkError, monitor.UserError) as error:
+        except Exception as error:      # a job that breaks must not stop the others
             return None, "%s: %s" % (type(error).__name__, error)
 
     with ThreadPoolExecutor(10) as pool:

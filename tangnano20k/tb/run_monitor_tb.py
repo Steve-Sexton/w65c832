@@ -187,9 +187,9 @@ def screen(number, view, change):
 
 PARTS = ["w65c832.v", "addressing_mode.v", "reg_mode.v", "peripherals.v", "sd_card.v", "spi.v", "uart.v"]
 RTL = [n for n in build.BUILDS["monitor"][2] if n.startswith("rtl/")]
-LOG = [os.path.join(TB, "monitor_log.v")]
+LOG = [os.path.join(TB, "monitor_log.v"), os.path.join(TB, "sd_card_model.v")]
 SYSTEM = [n for n in RTL if not n.startswith("rtl/video") and n not in ("rtl/monitor_top.v", "rtl/ws2812.v")]
-DEMO, MODES, HOLD = "asm/monitor_demo.asm", "tb/tb_monitor.asm", "tb/tb_hold.asm"
+DEMO, MODES, HOLD, STALL = "asm/monitor_demo.asm", "tb/tb_monitor.asm", "tb/tb_hold.asm", "tb/tb_stall.asm"
 ALL_MODES = {(1, 1, 1, 1)} | {(e16, e8, m, x) for e16, e8 in ((1, 0), (0, 0), (0, 1)) for m in (0, 1) for x in (0, 1)}
 # (program, arguments, what the screens must show at least one time). There is no SD card.
 # With +demo the CPU must never wait for it or stop. The run at full speed must do 8 passes
@@ -201,6 +201,11 @@ RUNS = [
     (DEMO, ["+demo", "+screens=8", "+speed=5"], {"RUN", "8 passes"}),
     (DEMO, ["+demo", "+screens=130", "+free"], {"SLOW"}),
     (DEMO, ["+demo", "+screens=130", "+commands"], {"SLOW", "STEP", "BREAK", "irq", "nmi", "reset"}),
+    (STALL + ":sta.l", ["+screens=30", "+both=20"], {"SLOW", "BUS WAIT", "reset"}),
+    (STALL + ":lda.l", ["+screens=30", "+both=20"], {"SLOW", "BUS WAIT", "reset"}),
+    (STALL + ":sta.l", ["+screens=330", "+card"], {"SLOW", "BUS WAIT"}),
+    (DEMO, ["+demo", "+screens=400", "+stops=1"], {"STEP", "BREAK", "irq", "nmi"}),
+    (HOLD, ["+screens=20", "+stops=2"], {"STOPPED"}),
 ]
 RATES = len(RUNS)               # one more run: only the 5 slow speeds
 CLOCK = 20000                   # clocks in a second for the runs +free and +rates
@@ -224,7 +229,10 @@ MONITOR_DEFECTS = [
     ("the CPU goes on while the painter works", (CONTROL, "fresh && go && !busy && !frame", "fresh && go"), 4),
     ("each byte of a block move counts", (VALUES, "!request && !again", "!request"), 0),
     ("X keeps its upper digits with X = 1", (VALUES, "x_8 ? { 24'd0, reg_x[7:0] } : reg_x", "reg_x"), 1),
-    ("yellow only until the next frame", (VALUES, "else if (!partial) old <= now;", "else old <= now;"), 1),
+    ("yellow shows all changes since the last stop", (VALUES, "old <= started ? at_start : live;", "old <= now;"), 9),
+    ("no yellow bytes after full speed", (VALUES, "if (start || reset)\n    write_count", "if (start || full || reset)\n    write_count"), 9),
+    ("no memory port for the painter while a write waits for the SD card",
+     (JOIN, "port_free     = !dbg[228] || dbg[229];", "port_free     = !dbg[228];"), 6),
     ("a write to 0x2205 does not mark 0x0205", (PAINT, "a[13] && a[15:14] != 0", "a[13]"), 1),
     ("I/O shows as a byte", (PAINT, "entry[22:15] >= 139 && !is_memory", "0"), 1),
     ("the window in bank 1 shows bank 0", (PAINT, "is_memory <= bank_0 && ", "is_memory <= "), 5),
@@ -236,7 +244,7 @@ MONITOR_DEFECTS = [
      STOPS[0]),
     ("the PC gets a byte from a clock with a write", ("rtl/monitor_top.v", "screen_read <= !text_write;", "screen_read <= 1;"),
      STOPS[0]),
-    ("yellow at full speed", (VALUES, "changed = full ? 28'd0 :", "changed ="), 3),
+    ("yellow at full speed", (VALUES, "changed = p_full ? 28'd0 :", "changed ="), 3),
     ("DATA shows a jump address", (VALUES, "!in_instruction && opcode", "opcode"), 0),
     ("DATA shows a vector", (VALUES, " && opcode != 8'h00 && opcode != 8'h02));", "));"), 0),
     ("DATA of a push has its bytes in the wrong order", (VALUES, "data <= { data[23:0], data_byte };",
@@ -260,7 +268,10 @@ def monitor_folder(number, program, change):
     for name in build.BUILDS["monitor"][2] + FONT:
         if name.startswith("rtl/"):
             shutil.copy(os.path.join(HERE, name), os.path.join(work, name))
-    shutil.copy(os.path.join(HERE, program), os.path.join(work, "build", "program.asm"))
+    program, _, first = program.partition(":")
+    text = run_cpu_tests.read(os.path.join(HERE, program))
+    run_cpu_tests.write(os.path.join(work, "build", "program.asm"), text.replace("FIRST ", first + " "))
+    run_cpu_tests.write(os.path.join(work, "card.txt"), "".join("%02x\n" % (n * 7 + (n >> 8) & 255) for n in range(132 * 512)))
     # change: (file, text, new text), and more texts with their new text, or more files
     for name, *texts in [change] if change and isinstance(change[0], str) else change or []:
         path = os.path.join(work, name)
@@ -334,7 +345,8 @@ def screens(work):
     pointers = forms()
     count = dict(instructions=0, irq=0, nmi=0, brk=0)
     written, seen = set(), set()
-    last = move = v = shown = None      # the values after the last instruction, an open block move
+    before = None               # the registers at the start of the last instruction
+    move = v = shown = None     # move: an open block move
     last_steps = passes = 0
     history = []                # (kind, address, flags), the newest one first
     frozen = missed = False     # the painter works, and the CPU started something
@@ -348,12 +360,23 @@ def screens(work):
         return ("%02X:%04X" % (address >> 16, address & 0xFFFF), " ".join(
             "--" if no_data >> n & 1 else "%02X" % (shown >> 8 * n & 255) for n in range(length)), text)
 
+    def registers(words):
+        a, x, y, s, d, pc, pbr, dbr, flags = (int(t.replace("x", "0"), 16) for t in words)
+        e16, e8, p = flags >> 9, flags >> 8 & 1, flags & 255
+        if p & 0x10 or e16 and e8:
+            x, y = x & 255, y & 255
+        return dict(a=a, x=x, y=y, s=s, d=d, pc=pc, pbr=pbr, dbr=dbr, p=p, e16=e16, e8=e8)
+
+    def with_flags(values):
+        return dict(values, **{name: values["p"] >> i & 1 for i, name in enumerate(layout.FLAGS)})
+
     with open(os.path.join(work, "screens.txt")) as fp:
         log = fp.read().split("\n")
     for n, line in enumerate(log):
         word = line.split(" ")
         if word[0] == "S":
             kind, address, flags = int(word[1]), word[2], int(word[3], 16)
+            before = with_flags(registers(word[4:13]))
             if frozen:
                 missed = missed or kind != 0 or move != address
             elif kind or move != address or missed:
@@ -401,7 +424,7 @@ def screens(work):
             program_text.reset()
             text_lcd.reset()
             count = dict(instructions=0, irq=0, nmi=0, brk=0)
-            last = move = None
+            before = move = None
             last_steps = 0
             history, missed, written, accesses = [], False, set(), []
             data = data[0], 0, 0, None
@@ -409,24 +432,20 @@ def screens(work):
                 seen.add("reset")
         elif word[0] == "P":
             step, state, opcode, steps = int(word[1]), int(word[11]), word[12], int(word[13])
-            a, x, y, s, d, pc, pbr, dbr, flags = (int(t.replace("x", "0"), 16) for t in word[2:11])
-            e16, e8, p = flags >> 9, flags >> 8 & 1, flags & 255
-            if p & 0x10 or e16 and e8:
-                x, y = x & 255, y & 255
-            registers = dict(a=a, x=x, y=y, s=s, d=d, pc=pc, pbr=pbr, dbr=dbr, p=p, e16=e16, e8=e8)
-            now = dict(registers, **{name: p >> i & 1 for i, name in enumerate(layout.FLAGS)})
+            values = registers(word[2:11])
+            now, p = with_flags(values), values["p"]
             activity = ("RESET" if state < 2 else "ERROR" if state == 62 else "STOPPED" if state == 63 else
                         "WAIT" if state == 4 and opcode == "cb" else
                         "BUS WAIT" if state != 2 and steps - last_steps > 8300 else "")
-            seen |= {activity, (e16, e8, p >> 5 & 1, p >> 4 & 1)}
-            changed = {name for name in now if last and now[name] != last[name]} | ({"data"} if accesses else set())
-            v = types.SimpleNamespace(**registers, **count, clocks=2 * steps, changed=changed, data=data)
+            seen |= {activity, (now["e16"], now["e8"], p >> 5 & 1, p >> 4 & 1)}
+            changed = {name for name in now if before and now[name] != before[name]} | ({"data"} if accesses else set())
+            v = types.SimpleNamespace(**values, **count, clocks=2 * steps, changed=changed, data=data)
             if step:
-                last, last_steps = now, steps
+                last_steps = steps
         elif word[0] == "B":
             v = types.SimpleNamespace(**vars(v))
             speed, status, v.reason = (int(t) for t in word[1:4])
-            v.speed = speed
+            v.speed, v.full = speed, word[17] == "1"
             v.page = int(word[16]) + 1
             v.hits = int(word[4])
             types_, addresses, op = int(word[5], 16), int(word[6], 16), int(word[7], 16)
@@ -436,7 +455,7 @@ def screens(work):
             v.window = int(word[15], 16) if word[14] == "1" else v.d
             v.state = activity or ("RUN", "SLOW", "STEP", "BREAK")[status]
             seen.add(v.state)
-            if status == 0:                             # full speed: no yellow
+            if v.full:                                  # no yellow
                 v.changed, v.written = set(), set()
             else:
                 v.written = set(written)
@@ -475,10 +494,8 @@ def monitor_run(number, program, args, wanted, change=None, flags=()):
     flags = [*flags, *(["-Ptb_monitor.CLOCK=%d" % CLOCK] if "+free" in args else [])]
     compile_monitor(work, "tb_monitor", LOG + SYSTEM, *flags)
     failed, text = run_bench(work, "tb_monitor", *args)
-    speed = 5 if "+speed=5" in args else 2
     # At full speed the bytes of memory can change while the painter works.
-    skip = {(16 + row, col + i) for row in range(8) for col in (39, *range(56, 80, 3)) for i in (0, 1)
-            if speed == 5}
+    memory = {(16 + row, col + i) for row in range(8) for col in (39, *range(56, 80, 3)) for i in (0, 1)}
     shown = wrong = 0
     first = ""
     missing = set()
@@ -488,10 +505,11 @@ def monitor_run(number, program, args, wanted, change=None, flags=()):
             break
         page = drawing(v)
         shown += 1
+        skip = memory if v.full and v.page == 1 else ()
         for row in range(layout.ROWS):
             for col in range(layout.COLUMNS):
                 want = ord(page.text[row][col]), page.attr[row][col]
-                if want != (text_bytes[row * 80 + col], colors[row * 80 + col]) and (v.page == 2 or (row, col) not in skip):
+                if want != (text_bytes[row * 80 + col], colors[row * 80 + col]) and (row, col) not in skip:
                     wrong += 1
                     first = first or "screen %d row %d column %d" % (shown, row, col)
     if wrong:
@@ -499,8 +517,11 @@ def monitor_run(number, program, args, wanted, change=None, flags=()):
     if missing:
         failed.append("not seen: %s" % sorted(map(str, missing)))
     clocks = re.search(r"painter (\d+) clocks", text)
+    kind = [text for arg, text in (("+speed=5", "full speed"), ("+free", "free"), ("+commands", "commands"),
+                                   ("+card", "SD card"), ("+both", "no SD card"), ("+stops", "stops from full speed"))
+            if arg in " ".join(args)] or ["in steps"]
     note = "%s, %s: %d screens, %d characters wrong, painter %s clocks" % (
-        os.path.basename(program), "full speed" if speed == 5 else args[-1][1:] if args[-1] in ("+free", "+commands") else "in steps", shown, wrong, clocks and clocks[1])
+        os.path.basename(program), kind[0], shown, wrong, clocks and clocks[1])
     return failed, note + "".join(". " + f for f in failed[:3])
 
 

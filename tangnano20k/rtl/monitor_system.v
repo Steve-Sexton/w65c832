@@ -137,7 +137,9 @@ buttons #(.CLOCK (CLOCK)) buttons_0(
 
 wire fields_request, control_request, disasm_request;
 wire [15:0] fields_address, control_address, disasm_address;
-wire port_free     = !dbg[228];   // the CPU does not write
+// The CPU does not write into the block RAM: it does not write, or it waits for the SD card.
+// Without a card it waits for ever.
+wire port_free     = !dbg[228] || dbg[229];
 wire fields_grant  = fields_request && port_free;
 wire control_grant = control_request && port_free && !fields_request;
 wire disasm_grant  = disasm_request && port_free && !fields_request && !control_request;
@@ -220,8 +222,6 @@ monitor_values values(
   .full           (full),
   .speed          (speed),
   .copy           (copy),
-  .step           (step),
-  .first          (first),
   .paint          (paint),
   .status         (status),
   .reason         (reason),

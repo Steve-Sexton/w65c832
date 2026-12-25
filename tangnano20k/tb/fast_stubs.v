@@ -1,5 +1,5 @@
 // Stand-ins for the parts of rtl/video that only make the HDMI signal, for the simulation of
-// the whole monitor design with Verilator (run_lcd_tb.py). There is one clock: the pixel
+// the whole monitor design with Verilator (sim_link.py). There is one clock: the pixel
 // clock is the clock of the CPU. Each pixel goes to fast_main.cpp as a color.
 module video_clocks(input clk_27, output clk_ser, output clk_pix, output locked);
 assign clk_ser = 0;

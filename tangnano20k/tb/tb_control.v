@@ -82,8 +82,8 @@ monitor_run #(.CLOCK (CLOCK)) run_1(
 
 wire [347:0] digits;
 monitor_values values(
-  .clk(clk), .reset(reset), .dbg(dbg), .irq(irq), .full(full), .speed(speed), .copy(copy), .step(step),
-  .first(first), .fetch(fetch), .start(start), .digits(digits), .changed(), .unused(), .facts(),
+  .clk(clk), .reset(reset), .dbg(dbg), .irq(irq), .full(full), .speed(speed), .copy(copy),
+  .fetch(fetch), .start(start), .digits(digits), .changed(), .unused(), .facts(),
   .stack(), .window(), .writes(), .write_address()
 );
 
