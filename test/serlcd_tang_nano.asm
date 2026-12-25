@@ -106,7 +106,8 @@ print_nibble_af:
 ;; spi_send_data()
 spi_send_data:
   php
-  SET_M8_X8
+  ;; Only A gets 8 bits. SET_M8_X8 would clear bits 31:8 of X, the text pointer.
+  sep #0x20
   sta SPI_TX_1
   lda.b #1
   trb SPI_IO_1

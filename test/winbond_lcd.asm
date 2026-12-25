@@ -1,14 +1,14 @@
 .65832
 
-;; This is the same as lcd.asm, but runs from memory location 0xc000 from
-;; the Winbond W25Q128JV flash chip.
+;; This is the same as lcd.asm, but runs from memory location 0xc000, for
+;; example from the program memory of the monitor design.
 
 .org 0xc000
 
 ;; Registers.
 BUTTON     equ 0x8000
 SPI_TX     equ 0x8001
-SPI_RX     equ 0x8002
+SPI_RX     equ 0x8004
 SPI_CTL    equ 0x8003
 PORT0      equ 0x8008
 SOUND      equ 0x8009
@@ -20,7 +20,6 @@ SPI_IO     equ 0x800a
 ;; Bits in SPI_CTL.
 SPI_BUSY   equ 1
 SPI_START  equ 2
-SPI_16     equ 4
 
 ;; Bits in SPI_IO.
 LCD_RES    equ 1
@@ -162,6 +161,28 @@ not_signed:
   jsr multiply_signed
 .endm
 
+  jmp start
+
+;; The table is before its use. If not, naken_asm counts the two lda
+;; instructions that read it 1 byte short each.
+colors:
+  .dc32 0x0000
+  .dc32 0x000c
+  .dc32 0x0013
+  .dc32 0x0015
+  .dc32 0x0195
+  .dc32 0x0335
+  .dc32 0x04d5
+  .dc32 0x34c0
+  .dc32 0x64c0
+  .dc32 0x9cc0
+  .dc32 0x6320
+  .dc32 0xa980
+  .dc32 0xaaa0
+  .dc32 0xcaa0
+  .dc32 0xe980
+  .dc32 0xf800
+
 start:
   ;; Take out of emulation mode.
   clc
@@ -245,37 +266,29 @@ lcd_init:
 lcd_clear:
   php
   SET_M8_X32
-  lda.b #SPI_16
-  tsb SPI_CTL
-  ldx.l #96 * 64
+  ldx.l #96 * 64 * 2
 lcd_clear_loop:
   lda.b #0x0f
-  sta SPI_TX+0
-  sta SPI_TX+1
+  sta SPI_TX
   jsr lcd_send_data
   dex
   bne lcd_clear_loop
-  lda.b #SPI_16
-  trb SPI_CTL
   plp
   rts
 
 lcd_clear_2:
   php
   SET_M8_X32
-  lda.b #SPI_16
-  tsb SPI_CTL
   ldx.l #96 * 64
 lcd_clear_loop_2:
   lda.b #0x0f
-  sta SPI_TX+0
+  sta SPI_TX
+  jsr lcd_send_data
   lda.b #0xf0
-  sta SPI_TX+1
+  sta SPI_TX
   jsr lcd_send_data
   dex
   bne lcd_clear_loop_2
-  lda.b #SPI_16
-  trb SPI_CTL
   plp
   rts
 
@@ -355,11 +368,6 @@ mandelbrot:
   ;; final int dy = (i1 - i0) / 64; (0x0020)
 
   php
-
-  ;; Set SPI to 16 bit.
-  SET_M8_X8
-  lda.b #SPI_16
-  tsb SPI_CTL
 
   ;SET_M32_X32
   ;stz zr
@@ -466,10 +474,11 @@ mandelbrot_stop:
   SET_M8_X8
   ldx color
 
-  lda.l colors+0,x
-  sta SPI_TX+0
   lda colors+1,x
-  sta SPI_TX+1
+  sta SPI_TX
+  jsr lcd_send_data
+  lda colors+0,x
+  sta SPI_TX
   jsr lcd_send_data
 
   SET_M16_X32
@@ -501,8 +510,6 @@ mandelbrot_for_y_exit:
 ;brk
 
   SET_M8_X8
-  lda.b #SPI_16
-  trb SPI_CTL
 
   plp
   rts
@@ -533,7 +540,8 @@ lcd_send_cmd_wait:
 ;; lcd_send_data()
 lcd_send_data:
   php
-  SET_M8_X8
+  ;; Only A gets 8 bits. SET_M8_X8 would cut X, the counter of the clear loops.
+  sep #0x20
   lda.b #LCD_DC
   tsb SPI_IO
   lda.b #LCD_CS
@@ -567,25 +575,4 @@ toggle_led:
   sta PORT0
   plp
   rts
-
-;; Put colors on an another page to test the speed of paging.
-.org 0x10000
-
-colors:
-  .dc32 0x0000
-  .dc32 0x000c
-  .dc32 0x0013
-  .dc32 0x0015
-  .dc32 0x0195
-  .dc32 0x0335
-  .dc32 0x04d5
-  .dc32 0x34c0
-  .dc32 0x64c0
-  .dc32 0x9cc0
-  .dc32 0x6320
-  .dc32 0xa980
-  .dc32 0xaaa0
-  .dc32 0xcaa0
-  .dc32 0xe980
-  .dc32 0xf800
 

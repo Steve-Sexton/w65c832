@@ -458,7 +458,8 @@ lcd_send_cmd_wait:
 ;; lcd_send_data()
 lcd_send_data:
   php
-  SET_M8_X8
+  ;; Only A gets 8 bits. SET_M8_X8 would cut X, the counter of the clear loops.
+  sep #0x20
   lda.b #LCD_DC
   tsb PORT1
   lda.b #LCD_CS
