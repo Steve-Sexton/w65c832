@@ -114,7 +114,7 @@ they are approximate.
 | `tb/run_board_tb.py` | All benches passed | 2 to 5 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
 | `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
-| Board tests | Not run yet with these CPU rules (see below) | About 4.5 min |
+| Board tests | All automatic tests passed (see below) | About 4.5 min |
 
 ## Formal proof
 
@@ -300,11 +300,10 @@ SD card at 0x00C000. It does not check them. Without a card, press S1 after it.
 If the script does not find the serial port, give it with `--port`. For
 `board.py`, put it before the command: `board.py --port COM9 irq`.
 
-**The board tests have not run yet with these CPU rules.** The results below are
-from commit `533c2ed`, with the color LED bitstreams. A person pressed the
-buttons and looked at the color LED: off, blue, then green after S1.
+These results are from 2026-12-24, with the bitstreams of commit `33fb1b9`. A
+person pressed S1 and looked at the color LED: off, blue, then green.
 
-| Test | Checks | Result at `533c2ed` |
+| Test | Checks | Result at `33fb1b9` |
 |---|---|---|
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
 | `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass |
@@ -332,7 +331,6 @@ buttons and looked at the color LED: off, blue, then green after S1.
 - The proofs and the simulations do not check synthesis or FPGA timing.
 - The full `tb/run_cpu_tests.py` needs Klaus images that the repo cannot make.
 - No published trace of a real W65C816S shows the `(dp,X)` exception case.
-- The board tests have not run with these CPU rules.
 
 ## Clean up
 
