@@ -18,7 +18,7 @@ import re
 import sys
 
 CROSSINGS = {
-    r"^monitor\.run\.vblank_sync$": "the vertical blank, first of two flip-flops",
+    r"^monitor\.control\.vblank_sync$": "the vertical blank, first of two flip-flops",
 }
 # The page buffer of ../src/sd_card.v has an enable. It is the same in the system design, and
 # two-port blocks keep their output (apicula issue 649).

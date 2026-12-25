@@ -37,6 +37,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "tools")]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
 import layout  # noqa: E402
 import run_cpu_tests  # noqa: E402
+import run_disasm_tb  # noqa: E402  (its model of the disassembler)
 
 SOURCES = build.BUILDS["hdmitest"][2]
 FONT = ["rtl/video/font_0.hex", "rtl/video/font_1.hex"]
@@ -44,9 +45,8 @@ FONT = ["rtl/video/font_0.hex", "rtl/video/font_1.hex"]
 PINS = {"clk": 4, "s2": 87, **{"led_n[%d]" % n: 15 + n for n in range(6)},
         "tmds_clk_p": 33, "tmds_clk_n": 34, "tmds_d_p[0]": 35, "tmds_d_n[0]": 36,
         "tmds_d_p[1]": 37, "tmds_d_n[1]": 38, "tmds_d_p[2]": 39, "tmds_d_n[2]": 40}
-MONITOR_PINS = {**PINS, "uart_tx": 69, "uart_rx": 70, "sd_clk": 83, "sd_cmd": 82, "sd_dat0": 84, "sd_dat3": 81,
-                "rgb_led": 79}
-del MONITOR_PINS["s2"]
+MONITOR_PINS = {**PINS, "s1": 88, "uart_tx": 69, "uart_rx": 70, "sd_clk": 83, "sd_cmd": 82, "sd_dat0": 84,
+                "sd_dat3": 81, "rgb_led": 79}
 PALETTE = [0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
            0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF]
 BARS = [0x000000, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF]
@@ -184,25 +184,29 @@ def screen(number, view, change):
 # ---- The monitor design ----
 
 PARTS = ["w65c832.v", "addressing_mode.v", "reg_mode.v", "peripherals.v", "sd_card.v", "spi.v", "uart.v"]
-SYSTEM = ["rtl/monitor_%s.v" % n for n in ("system", "run", "values", "paint", "memory_bus")]
+RTL = [n for n in build.BUILDS["monitor"][2] if n.startswith("rtl/")]
+LOG = [os.path.join(TB, "monitor_log.v")]
+SYSTEM = [n for n in RTL if not n.startswith("rtl/video") and n not in ("rtl/monitor_top.v", "rtl/ws2812.v")]
 DEMO, MODES, HOLD = "asm/monitor_demo.asm", "tb/tb_monitor.asm", "tb/tb_hold.asm"
 ALL_MODES = {(1, 1, 1, 1)} | {(e16, e8, m, x) for e16, e8 in ((1, 0), (0, 0), (0, 1)) for m in (0, 1) for x in (0, 1)}
 # (program, arguments, what the screens must show at least one time). There is no SD card.
 # With +demo the CPU must never wait for it or stop. The run at full speed must do 8 passes
 # of the demo: then it had each color and each digit.
 RUNS = [
-    (DEMO, ["+demo", "+screens=270", "+irq=20", "+nmi=60"], {"SLOW", "RESET", "irq", "nmi", "brk"}),
+    (DEMO, ["+demo", "+screens=330", "+irq=20", "+nmi=100"], {"SLOW", "RESET", "irq", "nmi", "brk"}),
     (MODES, ["+screens=97", "+pulse=78"], ALL_MODES | {"SLOW", "WAIT", "BUS WAIT", "irq"}),
     (HOLD, ["+screens=85", "+irq=12", "+nmi=40"], {"STOPPED", "irq", "nmi", "brk"}),
     (DEMO, ["+demo", "+screens=8", "+speed=5"], {"RUN", "8 passes"}),
-    (DEMO, ["+demo", "+screens=100", "+free"], {"SLOW"}),
+    (DEMO, ["+demo", "+screens=130", "+free"], {"SLOW"}),
+    (DEMO, ["+demo", "+screens=130", "+commands"], {"SLOW", "STEP", "BREAK", "irq", "nmi", "reset"}),
 ]
 RATES = len(RUNS)               # one more run: only the 5 slow speeds
-CLOCK = 20000                   # clocks in a second for the last two
+CLOCK = 20000                   # clocks in a second for the runs +free and +rates
 # The demo at the HDMI pins, stopped in each group of modes: (instruction, E16, E8)
 STOPS = [(16, 1, 1), (32, 1, 0), (56, 0, 1), (79, 0, 0)]
 CPU_FILE = "src/w65c832.v"
-RUN, VALUES, PAINT = ("rtl/monitor_%s.v" % n for n in ("run", "values", "paint"))
+CONTROL, VALUES, PAINT, LINES, JOIN = (
+    "rtl/monitor_%s.v" % n for n in ("control", "values", "paint", "lines", "system"))
 # (what is wrong, (file, text, new text), number in RUNS, or kind and stops of tb_hold, or
 # an item of STOPS for tb_monitor_pins)
 MONITOR_DEFECTS = [
@@ -213,20 +217,32 @@ MONITOR_DEFECTS = [
                                             "              pc <= pc - (size_x == SIZE_32 ? 1 : 2);"), (0, 0)),
     ("two flags exchanged", (VALUES, "{ 3'd0, n_flags[1] }, { 3'd0, n_flags[0] }",
                              "{ 3'd0, n_flags[0] }, { 3'd0, n_flags[1] }"), 0),
-    ("the copy comes inside an instruction", (RUN, "if (held && !fresh && !full", "if (stop && !fresh && !full"), 0),
-    ("the CPU goes on while the painter works", (RUN, "fresh && due && !busy && !frame", "fresh && due"), 4),
+    ("the copy comes inside an instruction", (CONTROL, "if (held && !fresh && !full && !look",
+                                              "if (stop && !fresh && !full && !look"), 0),
+    ("the CPU goes on while the painter works", (CONTROL, "fresh && go && !busy && !frame", "fresh && go"), 4),
     ("each byte of a block move counts", (VALUES, "!request && !again", "!request"), 0),
     ("X keeps its upper digits with X = 1", (VALUES, "x_8 ? { 24'd0, reg_x[7:0] } : reg_x", "reg_x"), 1),
     ("yellow only until the next frame", (VALUES, "else if (!partial) old <= now;", "else old <= now;"), 1),
     ("a write to 0x2205 does not mark 0x0205", (PAINT, "a[13] && a[15:14] != 0", "a[13]"), 1),
-    ("I/O shows as a byte", (PAINT, "entry[21:15] >= 91 && !is_memory", "0"), 1),
+    ("I/O shows as a byte", (PAINT, "entry[22:15] >= 139 && !is_memory", "0"), 1),
+    ("the window in bank 1 shows bank 0", (PAINT, "is_memory <= bank_0 && ", "is_memory <= "), 5),
     ("zeros before a number", (PAINT, "leading <= blank;", "leading <= 0;"), 0),
-    ("the painter reads while the CPU writes", (PAINT, "if (kind[2] && cpu_write) phase <= 3;", ""), 3),
+    ("the painter reads while the CPU writes", (JOIN, "port_free     = !dbg[228]", "port_free     = 1"), 3),
     ("the demo reads the SD card", ("build/program.asm", "  sep #0x30              ; 8 bit A, X and Y",
                                     "  sep #0x20              ; 8 bit A"), 3),
-    ("the painter starts at line 0", (RUN, "vblank_sync[1] && !vblank_sync[2]", "!vblank_sync[1] && vblank_sync[2]"),
+    ("the painter starts at line 0", (CONTROL, "vblank_sync[1] && !vblank_sync[2]", "!vblank_sync[1] && vblank_sync[2]"),
      STOPS[0]),
-    ("yellow at full speed", (VALUES, "changed = full ? 25'd0 :", "changed ="), 3),
+    ("yellow at full speed", (VALUES, "changed = full ? 28'd0 :", "changed ="), 3),
+    ("DATA shows a jump address", (VALUES, "!in_instruction && opcode", "opcode"), 0),
+    ("DATA shows a vector", (VALUES, " && opcode != 8'h00 && opcode != 8'h02));", "));"), 0),
+    ("DATA of a push has its bytes in the wrong order", (VALUES, "data <= { data[23:0], data_byte };",
+                                                         "data <= { data_byte, data[23:0] };"), 0),
+    ("the history changes while the painter works", (JOIN, ".freeze  (paint || painting)", ".freeze  (1'b0)"), 3),
+    ("NEXT shows the instruction before", (JOIN, ".address      (next_address)", ".address      (line_entry[23:0])"), 0),
+    ("the lines write to the wrong row", (LINES, "HISTORY_ROW - 1 + line", "HISTORY_ROW + line"), 0),
+    ("the color of the reason stays", (PAINT, "fact != (kind == CHAR_NOT)", "fact || kind == CHAR_NOT"), 5),
+    ("the breakpoint list is one slot off", (VALUES, "bp_types[2 * i +: 2] == 2;", "bp_types[2 * (3 - i) +: 2] == 2;"), 5),
+    ("the buttons are exchanged", (VALUES, "irq, s2_down, s1_down }", "irq, s1_down, s2_down }"), 5),
 ]
 
 
@@ -247,6 +263,8 @@ def monitor_folder(number, program, change):
         assert text.count(change[1]) == 1, change
         run_cpu_tests.write(path, text.replace(change[1], change[2]))
     base = os.path.join(work, "build", "program")
+    disasm_table = os.path.join(HERE, "tools", "disasm_table.py")
+    build.tool(sys.executable, disasm_table, run_disasm_tb.OPTABLE, os.path.join(work, "build", "disasm_table.hex"))
     build.assemble(base + ".asm", base, 0xC000)
     build.memory_blocks(base)
     return work
@@ -275,7 +293,30 @@ def hold(number, kind, stops, change):
     return failed, note + "".join(". " + f for f in failed[:1])
 
 
-def screens(work, speed=2):
+POINTERS = {"di": 2, "dix": 2, "diy": 2, "siy": 2, "dl": 3, "dly": 3, "ai": 2, "aix": 2, "ail": 3}
+
+
+def forms():
+    """How many bytes of a pointer each opcode reads."""
+    with open(run_disasm_tb.OPTABLE) as fp:
+        cells = [cell for line in fp if not line.startswith("#") for cell in line.split()]
+    return [POINTERS.get(cell.split(":")[1], 0) for cell in cells]
+
+
+def last_access(accesses):
+    """The last data access of an instruction: address, value, bytes, read or write."""
+    found = None
+    for kind, address, byte in accesses:
+        if found and found[3] == kind and found[2] < 4 and address == found[0] + found[2]:
+            found = found[0], found[1] | byte << 8 * found[2], found[2] + 1, kind
+        elif found and found[3] == kind and found[2] < 4 and address == found[0] - 1:
+            found = address, found[1] << 8 & 0xFFFFFFFF | byte, found[2] + 1, kind
+        else:
+            found = address, byte, 1, kind
+    return found
+
+
+def screens(work):
     """The screens of a run, one after the other: the values that the screen must show (for
     layout.page1), and the text and the colors that the design made. The values come from
     the events in screens.txt and the program. The last item has no text: it gives a set of
@@ -283,31 +324,58 @@ def screens(work, speed=2):
     with open(os.path.join(work, "build", "program.bin"), "rb") as fp:
         memory = bytearray(0x4000) + fp.read()
     memory += bytes(65536 - len(memory))
+    pointers = forms()
     count = dict(instructions=0, irq=0, nmi=0, brk=0)
     written, seen = set(), set()
-    last = move = v = None      # the values after the last instruction, an open block move
+    last = move = v = shown = None      # the values after the last instruction, an open block move
     last_steps = passes = 0
+    history = []                # (kind, address, flags), the newest one first
+    frozen = missed = False     # the painter works, and the CPU started something
+    reads = skip = 0            # reads of this instruction, and how many are no data
+    accesses, data, old_data = [], (0, 0, 0, None), (0, 0, 0, None)
+
+    def lines(address, flags):
+        code = [memory[layout.place(address + n & 0xFFFF)] for n in range(5)]
+        length, no_data, shown, text = run_disasm_tb.model(code, address, flags)
+        return ("%02X:%04X" % (address >> 16, address & 0xFFFF), " ".join(
+            "--" if no_data >> n & 1 else "%02X" % (shown >> 8 * n & 255) for n in range(length)), text)
+
     with open(os.path.join(work, "screens.txt")) as fp:
-        lines = fp.read().split("\n")
-    for n, line in enumerate(lines):
+        log = fp.read().split("\n")
+    for n, line in enumerate(log):
         word = line.split(" ")
         if word[0] == "S":
-            written = set()
-            kind, address = int(word[1]), word[2]
+            kind, address, flags = int(word[1]), word[2], int(word[3], 16)
+            if frozen:
+                missed = missed or kind != 0 or move != address
+            elif kind or move != address or missed:
+                history = [(kind, int(address, 16), flags)] + ([] if missed else history[:7])
+                missed = False
             if kind:
                 count[("irq", "nmi")[kind - 1]] += 1
                 seen.add(("irq", "nmi")[kind - 1])
             elif move != address:
                 count["instructions"] += 1
             move = None
+            written, accesses, reads = set(), [], 0
+            code = [memory[layout.place(int(address, 16) + i & 0xFFFF)] for i in range(5)]
+            length = run_disasm_tb.model(code, int(address, 16), flags)[0]
+            skip = 99 if kind or code[0] in (0, 2) else length + pointers[code[0]]
         elif word[0] == "O":
             if word[1] in ("44", "54"):
                 move = address
             if word[1] in ("00", "02"):
                 count["brk"] += 1
                 seen.add("brk")
+        elif word[0] == "R":
+            reads += 1
+            if reads > skip:
+                accesses.append(("read", int(word[1], 16), int(word[2].replace("x", "0"), 16)))
+                data = last_access(accesses)
         elif word[0] == "W":
             target = int(word[1], 16)
+            accesses.append(("write", target, int(word[2], 16)))
+            data = last_access(accesses)
             if target < 0x4000:
                 memory[layout.place(target)] = int(word[2], 16)
             passes += target == 0x0230
@@ -315,6 +383,14 @@ def screens(work, speed=2):
                 seen.add("8 passes")
             if target < 0x10000:
                 written.add(layout.place(target))
+        elif word[0] == "Z":
+            count = dict(instructions=0, irq=0, nmi=0, brk=0)
+            last = move = None
+            last_steps = 0
+            history, missed, written, accesses = [], False, set(), []
+            data = data[0], 0, 0, None
+            if v:
+                seen.add("reset")
         elif word[0] == "P":
             step, state, opcode, steps = int(word[1]), int(word[11]), word[12], int(word[13])
             a, x, y, s, d, pc, pbr, dbr, flags = (int(t.replace("x", "0"), 16) for t in word[2:11])
@@ -323,32 +399,51 @@ def screens(work, speed=2):
                 x, y = x & 255, y & 255
             registers = dict(a=a, x=x, y=y, s=s, d=d, pc=pc, pbr=pbr, dbr=dbr, p=p, e16=e16, e8=e8)
             now = dict(registers, **{name: p >> i & 1 for i, name in enumerate(layout.FLAGS)})
-            full = speed == 5
-            state = ("RESET" if state < 2 else "ERROR" if state == 62 else "STOPPED" if state == 63 else
-                     "WAIT" if state == 4 and opcode == "cb" else
-                     "BUS WAIT" if state != 2 and steps - last_steps > 8300 else "RUN" if full else "SLOW")
-            seen |= {state, (e16, e8, p >> 5 & 1, p >> 4 & 1)}
-            v = types.SimpleNamespace(
-                **registers, **count, clocks=2 * steps, state=state, speed=speed, window=d,
-                changed={name for name in now if last and not full and now[name] != last[name]},
-                written=set() if full else set(written),
-                memory=lambda t, image=bytes(memory): image[layout.place(t)])
+            activity = ("RESET" if state < 2 else "ERROR" if state == 62 else "STOPPED" if state == 63 else
+                        "WAIT" if state == 4 and opcode == "cb" else
+                        "BUS WAIT" if state != 2 and steps - last_steps > 8300 else "")
+            seen |= {activity, (e16, e8, p >> 5 & 1, p >> 4 & 1)}
+            changed = {name for name in now if last and now[name] != last[name]} | ({"data"} if accesses else set())
+            v = types.SimpleNamespace(**registers, **count, clocks=2 * steps, changed=changed, data=data)
             if step:
                 last, last_steps = now, steps
+        elif word[0] == "B":
+            v = types.SimpleNamespace(**vars(v))
+            speed, status, v.reason = (int(t) for t in word[1:4])
+            v.speed = speed
+            v.hits = int(word[4])
+            types_, addresses, op = int(word[5], 16), int(word[6], 16), int(word[7], 16)
+            v.points = [(types_ >> 2 * i & 3, addresses >> 24 * i & 0xFFFFFF) for i in range(4)]
+            v.op, v.sw = (op >> 8, op & 255), int(word[8], 16)
+            v.s1, v.s2, v.irq_waits, v.masked, v.nmi_waits = (int(t) for t in word[9:14])
+            v.window = int(word[15], 16) if word[14] == "1" else v.d
+            v.state = activity or ("RUN", "SLOW", "STEP", "BREAK")[status]
+            seen.add(v.state)
+            if status == 0:                             # full speed: no yellow
+                v.changed, v.written = set(), set()
+            else:
+                v.written = set(written)
+            v.memory = lambda t, image=bytes(memory): image[layout.place(t)]
+            v.next = lines(v.pbr << 16 | v.pc, v.e16 << 9 | v.e8 << 8 | v.p)
+            v.history = [lines(at, flags)[::2] if not kind else ("", ("-- IRQ --", "-- NMI --")[kind - 1])
+                         for kind, at, flags in history]
+            shown, frozen = v, True
+        elif word[0] == "E":
+            frozen = False
         elif word[0] == "T":
-            yield v, bytes.fromhex(word[1]), bytes.fromhex(lines[n + 1].split(" ")[1])
-    yield v, None, seen
+            yield shown, bytes.fromhex(word[1]), bytes.fromhex(log[n + 1].split(" ")[1])
+    yield shown, None, seen
 
 
 def monitor(number, run, change):
     if run == RATES:
         work = monitor_folder(number, DEMO, change)
-        compile_monitor(work, "tb_monitor", SYSTEM, "-Ptb_monitor.CLOCK=%d" % CLOCK)
+        compile_monitor(work, "tb_monitor", LOG + SYSTEM, "-Ptb_monitor.CLOCK=%d" % CLOCK)
         failed, _ = run_bench(work, "tb_monitor", "+rates")
         return failed, "1, 2, 5, 10 and 50 instructions each second" + "".join(". " + f for f in failed[:1])
     program, args, wanted = RUNS[run]
     work = monitor_folder(number, program, change)
-    compile_monitor(work, "tb_monitor", SYSTEM, *(["-Ptb_monitor.CLOCK=%d" % CLOCK] if "+free" in args else []))
+    compile_monitor(work, "tb_monitor", LOG + SYSTEM, *(["-Ptb_monitor.CLOCK=%d" % CLOCK] if "+free" in args else []))
     failed, text = run_bench(work, "tb_monitor", *args)
     speed = 5 if "+speed=5" in args else 2
     # At full speed the bytes of memory can change while the painter works.
@@ -356,7 +451,8 @@ def monitor(number, run, change):
             if speed == 5}
     shown = wrong = 0
     first = ""
-    for v, text_bytes, colors in screens(work, speed):
+    missing = set()
+    for v, text_bytes, colors in screens(work):
         if text_bytes is None:
             missing = wanted - colors
             break
@@ -374,7 +470,7 @@ def monitor(number, run, change):
         failed.append("not seen: %s" % sorted(map(str, missing)))
     clocks = re.search(r"painter (\d+) clocks", text)
     note = "%s, %s: %d screens, %d characters wrong, painter %s clocks" % (
-        os.path.basename(program), "full speed" if speed == 5 else "free" if "+free" in args else "in steps", shown, wrong, clocks and clocks[1])
+        os.path.basename(program), "full speed" if speed == 5 else args[-1][1:] if args[-1] in ("+free", "+commands") else "in steps", shown, wrong, clocks and clocks[1])
     return failed, note + "".join(". " + f for f in failed[:3])
 
 
@@ -383,10 +479,8 @@ def monitor_pins(number, stop, e16, e8, change=None):
     for block in [*range(8, 16), *range(24, 32)]:
         shutil.copy(os.path.join(work, "build", "program_%02d.txt" % block),
                     os.path.join(work, "build", "monitor_demo_%02d.txt" % block))
-    for name in "hdmi_screen.v", "gowin_prims_sim.v":
-        shutil.copy(os.path.join(TB, name), os.path.join(work, name))
-    files = [name for name in build.BUILDS["monitor"][2] if name.startswith("rtl/")]
-    compile_monitor(work, "tb_monitor_pins", files + ["hdmi_screen.v", "gowin_prims_sim.v"])
+    compile_monitor(work, "tb_monitor_pins", LOG + RTL + [os.path.join(TB, "hdmi_screen.v"),
+                                                          os.path.join(TB, "gowin_prims_sim.v")])
     failed, _ = run_bench(work, "tb_monitor_pins", "+stop=%d" % stop)
     v = list(screens(work))[-1][0]
     if failed or v is None:

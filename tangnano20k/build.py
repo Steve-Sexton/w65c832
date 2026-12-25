@@ -48,8 +48,9 @@ BUILDS = {
                ["rtl/iotest_top.v", "rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
     "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v"] + VIDEO),
     "monitor": ("monitor_top", "monitor.cst",
-                ["rtl/monitor_%s.v" % f for f in ("top", "system", "run", "values", "paint", "memory_bus")]
-                + ["rtl/ws2812.v"] + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
+                ["rtl/monitor_%s.v" % f for f in (
+                    "top", "system", "control", "values", "paint", "lines", "disasm", "history", "memory_bus")]
+                + ["rtl/buttons.v", "rtl/ws2812.v"] + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
                 + VIDEO),
 }
 DEFAULT = ["system", "cputest", "sst", "iotest"]
@@ -120,6 +121,7 @@ def build(name):
             fp.write(iotest_source())
         note = ", ROM %d bytes" % assemble("build/iotest.asm", "build/iotest")
     if name == "monitor":
+        tool(sys.executable, "tools/disasm_table.py")
         assemble("asm/monitor_demo.asm", "build/monitor_demo", 0xC000)
         memory_blocks("build/monitor_demo")
     if name not in NO_CPU:

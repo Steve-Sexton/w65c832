@@ -1,5 +1,6 @@
 // The CPU monitor on the Tang Nano 20K: the CPU runs a program slowly, and the HDMI
 // screen shows its registers, flags, counters, stack and memory.
+//   s1, s2            IRQ and NMI, both for 1 second: reset (high when pressed)
 //   led_n[0]          PORT0 bit 0 (0x8008), led_n[4:1] PORT1 bits 3:0
 //   led_n[5]          SD card selected
 //   uart_tx, uart_rx  serial port of the program, 115200 baud, 8N1
@@ -8,11 +9,12 @@
 //   tmds_*            HDMI, 640 x 480 at 60 Hz, sent as DVI
 module monitor_top
 #(
-  parameter ROM_FILE = "build/monitor_demo",
-  parameter SPEED = 2             // 5 instructions each second, see monitor_run.v
+  parameter ROM_FILE = "build/monitor_demo"
 )
 (
   input        clk,
+  input        s1,
+  input        s2,
   output [5:0] led_n,
   output       uart_tx,
   input        uart_rx,
@@ -26,10 +28,6 @@ module monitor_top
   output [2:0] tmds_d_p,
   output [2:0] tmds_d_n
 );
-
-// Reset for 128 clocks after power-up.
-reg [7:0] power_up = 0;
-always @(posedge clk) if (!power_up[7]) power_up <= power_up + 1;
 
 reg [1:0] rx_sync = 2'b11;
 always @(posedge clk) rx_sync <= { rx_sync[0], uart_rx };
@@ -46,10 +44,8 @@ wire [12:0] text_address;
 wire [7:0]  text_data;
 monitor_system #(.ROM_FILE (ROM_FILE)) monitor(
   .clk          (clk),
-  .reset        (!power_up[7]),
-  .speed        (SPEED[2:0]),
-  .irq          (1'b0),
-  .nmi          (1'b0),
+  .s1           (s1),
+  .s2           (s2),
   .vblank       (vblank),
   .text_write   (text_write),
   .text_address (text_address),

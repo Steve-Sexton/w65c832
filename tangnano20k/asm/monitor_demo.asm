@@ -9,6 +9,10 @@
 ;;   0x0230  passes of the loop
 ;;
 ;; The serial port gets one character for each pass, 115200 baud.
+;;
+;; IRQ (S1) and NMI (S2): the counter goes up, and the color LED shows blue (IRQ) or
+;; red (NMI) for about 1 second at 5 instructions each second. Then the LED gets its
+;; old color and the program goes on.
 
 .65832
 
@@ -31,7 +35,8 @@ start:                   ; after reset: 6502 emulation, A, X and Y have 8 bits
 text:
   .db "W65C832 "
 colors:                  ; red, green, blue, and the start of the next color
-  .db 0x10, 0x00, 0x00, 0x10, 0x00, 0x00
+  ;; cyan, white, white, yellow: blue and red are only for IRQ and NMI
+  .db 0x00, 0x10, 0x10, 0x10, 0x10, 0x00
 
 begin:
   ldx.b #0xff
@@ -163,33 +168,65 @@ putc_wait:
   sta UART_TX
   rts
 
-;; The handlers can run in any mode. D can have any value, and DBR too.
-irq_handler:
-  phb
-  phk
-  plb
-  inc 0x0200
-  plb
-  rti
-nmi_handler:
-  phb
-  phk
-  plb
-  inc 0x0204
-  plb
-  rti
 brk_handler:
   inc 0x0208
   rti
 cop_handler:
   inc 0x020c
   rti
-emulation_handler:       ; IRQ and BRK have one vector in 6502 emulation
+
+;; IRQ and NMI can come in any mode. D and DBR can have any value. The handlers
+;; make A 8 bits wide: then the upper bits of A stay, and RTI gives M back. They
+;; do not use X and Y. In 6502 emulation, IRQ and BRK have one vector, and this
+;; program has no BRK in that mode.
+irq_handler:
+  sep #0x20
+  pha
+  phb
+  phk
+  plb                    ; DBR = 0
+  inc 0x0200
+  lda LED_RED
+  pha
+  lda LED_GREEN
+  pha
+  lda LED_BLUE
+  pha
+  stz LED_RED
+  stz LED_GREEN
+  lda.b #0x40
+  sta LED_BLUE           ; blue
+  bra interrupt_end
+nmi_handler:
+  sep #0x20
+  pha
   phb
   phk
   plb
-  inc 0x0200
+  inc 0x0204
+  lda LED_RED
+  pha
+  lda LED_GREEN
+  pha
+  lda LED_BLUE
+  pha
+  stz LED_GREEN
+  stz LED_BLUE
+  lda.b #0x40
+  sta LED_RED            ; red
+interrupt_end:
+  nop                    ; time to see the color
+  nop
+  nop
+  nop
+  pla
+  sta LED_BLUE
+  pla
+  sta LED_GREEN
+  pla
+  sta LED_RED
   plb
+  pla
   rti
 
 .org 0xffd4              ; 65832

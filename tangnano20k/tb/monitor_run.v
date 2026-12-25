@@ -1,3 +1,6 @@
+// The part of monitor_control.v that has no commands and no breakpoints. The bench
+// tb_control +same compares the two in each clock.
+//
 // Run control of the monitor: when the CPU runs one instruction, when the values are
 // copied for the screen, and when the painter starts.
 //
