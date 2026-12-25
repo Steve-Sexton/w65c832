@@ -8,7 +8,7 @@
 
 Not tested: src/sd_card_sdhc.v, src/eeprom.v, src/flash_rom.v (no design uses them).
 
-Exit code = number of failing benches. All output goes to tb/build/.
+Exit code = number of failing benches. All output goes to tb/build/cpu/ (or cpu_mutants/).
 Outside tools (override with environment variables):
     OSS_CAD      C:\\oss-cad-suite            iverilog, vvp, verilator
     NAKEN_ASM    ...\\TangNano9K\\w65c832\\tools\\bin\\naken_asm.exe
@@ -17,6 +17,7 @@ Outside tools (override with environment variables):
     VCVARS64     MSVC 2022 BuildTools vcvars64.bat (builds the Verilator model)
 """
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -27,10 +28,13 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
+import fast_build
+
 TB = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(TB))
 PROJECTS = os.path.dirname(REPO)
-BUILD = os.path.join(TB, "build")
+# Its own folder: another runner can work in tb/build at the same time.
+BUILD = os.path.join(TB, "build", "cpu_mutants" if "--mutants" in sys.argv else "cpu")
 SRC = os.path.join(BUILD, "src")
 
 OSS = os.environ.get("OSS_CAD", r"C:\oss-cad-suite")
@@ -40,8 +44,6 @@ KLAUS_IMAGES = os.environ.get("KLAUS_IMAGES", os.path.join(
     PROJECTS, "TangNano9K", "review", "compliance", "build"))
 KLAUS_SRC = os.environ.get("KLAUS_SRC", os.path.join(
     PROJECTS, "Klaus_Dormann", "6502_65C02_functional_tests"))
-VCVARS = os.environ.get("VCVARS64", r"C:\Program Files (x86)\Microsoft Visual Studio"
-                        r"\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat")
 
 # Set on os.environ (not env=) so Windows also finds the programs themselves.
 os.environ["PATH"] = os.pathsep.join(
@@ -208,23 +210,15 @@ def prepare_klaus():
     vl = os.path.join(BUILD, "vl")
     shutil.rmtree(vl, ignore_errors=True)
     os.makedirs(vl)
-    must(["verilator_bin", "--cc", "--exe", "--main", "--timing", "-Wno-fatal", "-O3",
-          "--x-assign", "0", "--x-initial", "0", "-DTANG_NANO", "--top-module", "tb_klaus",
-          "--Mdir", "vl", "-Isrc", os.path.join(TB, "tb_klaus.v"), os.path.join(TB, "flat_memory_bus.v")]
-         + ["src/" + f for f in CPU], log="compile_verilator")
-    root = os.path.join(OSS, "share", "verilator", "include")
-    cpp = [f for f in os.listdir(vl) if f.endswith(".cpp")]
-    cpp += ['"%s"' % os.path.join(root, f)
-            for f in ("verilated.cpp", "verilated_timing.cpp", "verilated_threads.cpp")]
-    write(os.path.join(vl, "cl.bat"),
-          '@call "%s" >nul\ncl /nologo /std:c++20 /O2 /EHsc /MP4 /DVL_TIME_CONTEXT /I"%s" /I"%s\\vltstd" /I. %s '
-          "/Fe:Vtb_klaus.exe\n" % (VCVARS, root, root, " ".join(cpp)))
-    must(["cmd", "/c", ".\\cl.bat"], cwd=vl, log="compile_cl")
+    for name in ("tb_klaus.v", "flat_memory_bus.v", "fast_klaus.cpp"):
+        shutil.copy(os.path.join(TB, name), vl)
+    fast_build.compile_bench(vl, "tb_klaus", ["tb_klaus.v", "flat_memory_bus.v", *CPU], ["-DTANG_NANO", "-I" + SRC], BUILD,
+                             "fast_klaus.cpp")
 
 
 def run_klaus(name):
     image, start, success, done, errvar, tc = KLAUS[name]
-    args = [os.path.join(BUILD, "vl", "Vtb_klaus.exe"), "+image=klaus/%s.hex" % image,
+    args = [os.path.join(BUILD, "vl", "tb_klaus.exe"), "+image=klaus/%s.hex" % image,
             "+name=" + name, "+start=%04x" % start]
     if success is not None:
         args += ["+success=%04x" % success]
@@ -423,14 +417,23 @@ def module_bench(name, srcdir, work, variants, log):
     return fails, info, checks, finished
 
 
-def run_module(name):
-    work = os.path.join(BUILD, "mod_" + name)
-    fails, info, checks, finished = module_bench(name, SRC, work, MODULES[name][2], "tb_" + name)
+def run_variant(name, number):
+    """One variant of a module, in its own folder. Returns the result of module_bench and the seconds."""
+    start = time.time()
+    work = os.path.join(BUILD, "mod_%s_%d" % (name, number))
+    return module_bench(name, SRC, work, [MODULES[name][2][number]], "tb_" + name), time.time() - start
+
+
+def module_result(name, variants):
+    """variants: the futures of run_variant."""
+    results, seconds = zip(*(v.result() for v in variants))
+    fails, info = (sum((r[n] for r in results), []) for n in (0, 1))
+    checks, finished = sum(r[2] for r in results), all(r[3] for r in results)
     ok = finished and not fails
     note = "\n      ".join(fails + (["INFO " + i for i in info] if fails else []))
     if not finished:
         note = "the bench did not finish; " + note
-    return ok, "%d checks, %d failed" % (checks, len(fails)), note
+    return ok, "%d checks, %d failed" % (checks, len(fails)), note, sum(seconds)
 
 
 def run_sd_sectors():
@@ -510,7 +513,7 @@ def main():
     ap.add_argument("--only", default="", help="run benches whose name contains this")
     ap.add_argument("--mutants", action="store_true", help="show that the benches catch broken sources")
     ap.add_argument("--keep", action="store_true",
-                    help="keep tb/build (it is always kept after a failure, for the logs)")
+                    help="keep the folder in tb/build (it is always kept after a failure, for the logs)")
     opt = ap.parse_args()
     os.makedirs(os.path.join(BUILD, "logs"), exist_ok=True)
     prepare_sources()
@@ -521,7 +524,7 @@ def main():
     jobs["qa_test_move"] = lambda: run_qa("test_move")
     jobs["tb_irq"] = run_irq
     jobs["klaus_6502_interrupt"] = run_klaus_int
-    jobs.update({"tb_" + n: (lambda n=n: run_module(n)) for n in MODULES})
+    jobs.update({"tb_" + n: None for n in MODULES})
     jobs["sd_sectors"] = run_sd_sectors
     if opt.mutants:
         jobs = {"mutant_" + n: (lambda n=n: run_mutant(n)) for n in MUTANTS}
@@ -536,10 +539,10 @@ def main():
         name, fn = item
         t0 = time.time()
         try:
-            ok, count, note = fn()
+            ok, count, note, *secs = fn()
         except Exception as e:  # a bench that cannot run is a failure
-            ok, count, note = False, "-", str(e)
-        secs = time.time() - t0
+            ok, count, note, secs = False, "-", str(e), []
+        secs = secs[0] if secs else time.time() - t0
         label = "PASS" if ok else "FAIL"
         print("%-5s %-24s %-42s %7.1f s" % (label, name, count, secs), flush=True)
         if note:
@@ -547,12 +550,22 @@ def main():
             print("      " + note, flush=True)
         return ok
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(timed, jobs.items()))
+    # The variants of the modules come first: the 5 baud rates of tb_uart are the longest
+    # simulations. The threads of waiting only wait for them and print the results.
+    with ThreadPoolExecutor(3) as pool, ThreadPoolExecutor(len(MODULES)) as waiting:
+        done = []
+        for name in MODULES:
+            if "tb_" + name in jobs:
+                variants = [pool.submit(run_variant, name, k) for k in range(len(MODULES[name][2]))]
+                done.append(waiting.submit(timed, ("tb_" + name, lambda n=name, v=variants: module_result(n, v))))
+        done += [pool.submit(timed, job) for job in jobs.items() if job[1]]
+        results = [d.result() for d in done]
     failed = results.count(False)
     print("%d bench(es) failed" % failed if failed else "all benches passed")
     if not failed and not opt.keep:
         shutil.rmtree(BUILD, ignore_errors=True)
+        with contextlib.suppress(OSError):      # another runner still works there
+            os.rmdir(os.path.dirname(BUILD))
     return failed
 
 

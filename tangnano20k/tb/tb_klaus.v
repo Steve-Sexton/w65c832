@@ -21,10 +21,14 @@
 // no opcode fetch for 20000 clocks (decode with no next state, STATE_ERROR,
 // STATE_HALTED). On FAIL the last 24 instructions are printed.
 `timescale 1ns/1ps
+`ifdef VERILATOR
+module tb_klaus(input clk);             // fast_klaus.cpp makes the clock: faster than a delay
+`else
 module tb_klaus;
 
 reg clk = 0;
 always #18.518 clk = ~clk;
+`endif
 
 reg button_reset = 0;
 // ADAPT: this core calls the CPU step enable cpu_enable (the sibling: cpu_ce).
@@ -145,11 +149,10 @@ initial begin
   if (!$value$plusargs("errvar=%h", errvar)) errvar = 16'h000b;
   use_tc = $value$plusargs("tc=%h", tc_addr);
   if (!$value$plusargs("maxinstr=%d", maxinstr)) maxinstr = 100000000;
-  repeat (8) @(posedge clk);
-  button_reset = 1;
 end
 
 always @(posedge clk) cycle <= cycle + 1;
+always @(posedge clk) if (cycle == 7) button_reset = 1;
 
 // Skip the power-up delay loop and set the start PC.
 always @(negedge clk) if (!started && button_reset) begin
