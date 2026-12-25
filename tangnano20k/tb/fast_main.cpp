@@ -14,12 +14,19 @@
 #include <vector>
 
 #define PIXEL_CLOCK top->rootp->monitor_top__DOT__video_clocks_0__DOT__pixel_clock
+#define HCOUNT top->rootp->monitor_top__DOT__text_core_0__DOT__u_timing__DOT__hcount
 static const int LIMIT = 4000000;
 static int BIT;                                  // LINK_CLKS_PER_BIT of the design
 static Vmonitor_top *top;
 static unsigned long long clocks = 0, frames = 0;
 static std::vector<int> frame, complete;
 static std::deque<int> received;
+// The picture needs most of the time, and most pictures are never read. So look = false jumps
+// over the dots 8 to 1271 of each line: the pixel clock stands still for as long as they take,
+// and then goes on at dot 1272, still inside the picture. The ends of the lines, the vertical
+// blank and the page change come at the same clocks as without the jump.
+static bool look = false;
+static const int JUMP_FROM = 8, JUMP_TO = 1272;
 
 double sc_time_stamp() { return 0; }          // Verilator wants it
 void pixel(int color) { frame.push_back(color); }
@@ -27,13 +34,16 @@ void frame_end() { complete.swap(frame); frame.clear(); frames++; }
 
 static void tick() {
   static int count = 0, bits = 0;               // of the byte that comes in
-  static int phase = 0;
+  static int phase = 0, skip = 0;               // skip: pixel clocks to jump over
   top->clk = 1; top->eval();
   // 64.8 MHz and 27 MHz: 12 pixel clocks in 5 clocks.
   for (phase += 12; phase >= 5; phase -= 5) {
+    if (skip) { skip--; continue; }
     PIXEL_CLOCK = 1; top->eval();
     PIXEL_CLOCK = 0; top->clk = 0; top->eval();
+    if (!look && HCOUNT == JUMP_FROM) { HCOUNT = JUMP_TO; skip = JUMP_TO - JUMP_FROM; }
   }
+  if (top->clk) { top->clk = 0; top->eval(); }
   clocks++;
   if (count == 0) {
     if (!top->uart_tx) count = 1;
@@ -79,7 +89,9 @@ int main(int argc, char **argv) {
     else if (command == 5) {
       top->s1 = number & 1; top->s2 = number >> 1 & 1;
     } else if (command == 6) {
+      look = true;                              // the second frame from here is complete
       for (unsigned long long end = frames + 2; frames < end; ) tick();
+      look = false;
       FILE *file = fopen("frame.bin", "wb");
       for (int color : complete) fwrite(&color, 1, 3, file);
       fclose(file);

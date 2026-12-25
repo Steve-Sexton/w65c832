@@ -1,26 +1,28 @@
 """The simulated monitor design as the serial port of the PC tools, for run_link_tb.py and
 run_lcd_tb.py. SimLink: Icarus Verilog, without the video, 250,000 clocks in a second.
 FastLink: Verilator, the whole design but the HDMI signal."""
-import glob
 import os
 import random
 import shutil
 import subprocess
 
 import build
+import fast_build
 import run_cpu_tests
 import run_monitor_tb
 
 TB = os.path.dirname(os.path.abspath(__file__))
 GXX = os.environ.get("SST_GXX", r"C:\altera_lite\25.1std\questa_fse\gcc-7.4.0-mingw64vc16\bin\g++.exe")
+FLAGS = ["-O2", "-std=gnu++17", "-w", "-DVERILATOR=1", "-DVM_COVERAGE=0", "-DVM_SC=0", "-DVM_TRACE=0"]
 
 
 class SimLink:
     """tb_monitor_pc as the serial port of the PC tools."""
     CLOCKS = 250000             # for each second that a tool sleeps
 
-    def __init__(self, vvp):
-        self.start(["vvp", "-n", os.path.basename(vvp)], os.path.dirname(vvp))
+    def __init__(self, bench):
+        """bench: a .vvp file for Icarus Verilog, or a program of fast_build.compile_bench."""
+        self.start([bench] if bench.endswith(".exe") else ["vvp", "-n", os.path.basename(bench)], os.path.dirname(bench))
 
     def start(self, command, folder):
         self.process = subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -113,14 +115,7 @@ def verilate(work, real=False):
 
     tool("verilator_bin", "--cc", "-O3", "--threads", "1", "--x-assign", "fast", "-Wno-fatal", "-Wno-lint", "-Wno-style",
          "-Wno-MULTIDRIVEN", "-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-Isrc", "--top-module", "monitor_top",
-         "--Mdir", "obj", os.path.join(TB, "fast_stubs.v"), *sources)
-    include = os.path.join(root, "include")
-    files = [os.path.join(TB, "fast_main.cpp"), *glob.glob(os.path.join(work, "obj", "*.cpp")),
-             *(os.path.join(include, name) for name in ("verilated.cpp", "verilated_dpi.cpp", "verilated_threads.cpp"))]
-    objects = ["%d.o" % n for n in range(len(files))]
-    flags = ["-O2", "-std=gnu++17", "-w", "-DVERILATOR=1", "-DVM_COVERAGE=0", "-DVM_SC=0", "-DVM_TRACE=0", "-Iobj",
-             "-I" + include, "-I" + os.path.join(include, "vltstd")]
-    for source, name in zip(files, objects):
-        tool(GXX, *flags, "-c", source, "-o", name)
-    tool(GXX, "-static", "-o", "fast.exe", *objects, "-lpthread", "-lpsapi", "-lbcrypt")
+         "--Mdir", "obj", os.path.join(TB, "fast_main.vlt"), os.path.join(TB, "fast_stubs.v"), *sources)
+    shutil.copy(os.path.join(TB, "fast_main.cpp"), work)
+    fast_build.compile_model(lambda command, _: tool(*command), GXX, FLAGS, work, "fast_main.cpp", "fast.exe", os.path.dirname(work))
     return os.path.join(work, "fast.exe")
