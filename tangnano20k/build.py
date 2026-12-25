@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the Tang Nano 20K bitstreams with the open source tools.
 
-  python build.py [system] [cputest] [sst] [iotest]   (default: all, in parallel)
+  python build.py [system] [cputest] [sst] [iotest]   (default: these 4, in parallel)
+  python build.py hdmitest      the HDMI test picture
   python build.py cputest:2     another placement (seed 2), build/cputest_2.fs
   python build.py clean         delete everything that builds and tests made
 
@@ -10,6 +11,8 @@
   sst      the CPU for single instruction test vectors
   iotest   the whole design with an SD card model, SPI loops and a speaker
            counter inside the FPGA
+  hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, or color
+           bars while S2 is down. No CPU
 
 Needs yosys, nextpnr-himbaechel and gowin_pack (OSS CAD Suite) and naken_asm
 (system and iotest only; or set NAKEN_ASM). Output: build/<name>.fs and the report of
@@ -31,6 +34,8 @@ DEVICE = "GW2AR-LV18QN88C8/I7"
 CPU = ["../src/" + f for f in ("w65c832.v", "addressing_mode.v", "reg_mode.v")]
 SYSTEM = ["../src/" + f for f in ("memory_bus.v", "peripherals.v", "ram.v", "rom.v",
                                   "sd_card.v", "spi.v", "uart.v")]
+VIDEO = ["rtl/video/" + f for f in ("hdmi_phy.v", "tmds_encoder.v", "vid_dpram.v", "video_clocks.v",
+                                    "video_core.v", "video_timing.v")]
 BUILDS = {
     "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
     "cputest": ("cputest_top", "cputest.cst",
@@ -39,7 +44,10 @@ BUILDS = {
             ["rtl/cputest_top.v", "rtl/sst_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "iotest": ("iotest_top", "tang20k.cst",
                ["rtl/iotest_top.v", "rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
+    "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v"] + VIDEO),
 }
+DEFAULT = ["system", "cputest", "sst", "iotest"]
+NO_CPU = ["hdmitest"]
 DEFINES = "-DTANG_NANO -DRGB_LED"
 
 
@@ -91,13 +99,19 @@ def build(name):
         with open(os.path.join(HERE, "build", "iotest.asm"), "w") as fp:
             fp.write(iotest_source())
         note = ", ROM %d bytes" % assemble("build/iotest.asm", "build/iotest")
+    if name == "hdmitest":
+        tool(sys.executable, "tools/layout.py")
+    if name not in NO_CPU:
+        sources = sources + CPU
+    clocks = pins.replace(".cst", ".sdc")
     base = "build/" + name + (seed and "_" + seed)
     tool("yosys", "-q", "-l", base + ".ylog", "-p",
          "read_verilog -defer %s -I../src %s; synth_gowin -top %s -family gw2a -json %s.json"
-         % (DEFINES, " ".join(sources + CPU), top, base))
+         % (DEFINES, " ".join(sources), top, base))
     log = tool("nextpnr-himbaechel", "--json", base + ".json", "--write", base + "_pnr.json",
                "--freq", "27", "--vopt", "family=GW2A-18C", "--vopt", "cst=" + pins,
-               "--device", DEVICE, *(["--seed", seed] if seed else []))
+               "--device", DEVICE, *(["--seed", seed] if seed else []),
+               *(["--sdc", clocks] if os.path.exists(os.path.join(HERE, clocks)) else []))
     with open(os.path.join(HERE, base + ".nlog"), "w") as fp:
         fp.write(log)
     if os.path.exists(os.path.join(HERE, base + ".fs")):
@@ -106,9 +120,9 @@ def build(name):
     for end in (".json", "_pnr.json", ".ylog"):
         os.remove(os.path.join(HERE, base + end))
     used = dict(re.findall(r"(LUT4|DFF|BSRAM):\s+(\d+)/", log))
-    speed = re.findall(r"Max frequency for clock.*?: ([\d.]+) MHz", log)[-1]
-    return "%-8s %s.fs, max %s MHz (needs 27), LUT4 %s, DFF %s, BSRAM %s%s" % (
-        name, base, speed, used.get("LUT4"), used.get("DFF"), used.get("BSRAM", 0), note)
+    speed, needs = re.findall(r"Max frequency for clock.*?: ([\d.]+) MHz \(\w+ at ([\d.]+)", log)[-1]
+    return "%-8s %s.fs, max %s MHz (needs %g), LUT4 %s, DFF %s, BSRAM %s%s" % (
+        name, base, speed, float(needs), used.get("LUT4"), used.get("DFF"), used.get("BSRAM", 0), note)
 
 
 def clean():
@@ -121,7 +135,7 @@ def clean():
 
 
 def main():
-    names = sys.argv[1:] or list(BUILDS)
+    names = sys.argv[1:] or DEFAULT
     if names == ["clean"]:
         return clean()
     if set(n.partition(":")[0] for n in names) - set(BUILDS):
