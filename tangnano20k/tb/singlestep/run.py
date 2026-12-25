@@ -14,8 +14,11 @@ Exit 0 when nothing is in the "fail" column and every test ran.
 Output: per-opcode table and totals on the screen, details in build/results/.
 Nothing in src/ is changed. See the header of sst_main.cpp for what is compared.
 """
-import argparse, collections, concurrent.futures as cf, fnmatch, glob, hashlib
+import argparse, collections, concurrent.futures as cf, fnmatch, hashlib
 import os, re, shutil, subprocess, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fast_build  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.normpath(os.path.join(HERE, '..', '..', '..', 'src'))
@@ -102,13 +105,7 @@ def build(name, mutate=None, mode_none=7):
             sys.exit(f'BUILD FAILED ({name}: {what}), log {out}\\build.log')
     tool([os.path.join(OSS, 'bin', 'verilator_bin.exe')] + VFLAGS +
          ['sst_top.v', 'w65c832.v', 'addressing_mode.v', 'reg_mode.v'], 'verilator')
-    inc = os.path.join(vroot, 'include')
-    srcs = ['sst_main.cpp'] + sorted(glob.glob(os.path.join(out, 'obj', '*.cpp'))) + \
-           [os.path.join(inc, f) for f in ('verilated.cpp', 'verilated_dpi.cpp', 'verilated_threads.cpp')]
-    objs = [os.path.basename(s)[:-4] + '.o' for s in srcs]
-    with cf.ThreadPoolExecutor(6) as ex:
-        list(ex.map(lambda so: tool([GXX] + CXXFLAGS + ['-Iobj', '-I' + inc, '-I' + os.path.join(inc, 'vltstd'), '-c', so[0], '-o', so[1]], so[0]), zip(srcs, objs)))
-    tool([GXX, '-static', '-o', 'sst.exe'] + objs + ['-lpthread', '-lpsapi', '-lbcrypt'], 'link')
+    fast_build.compile_model(tool, GXX, CXXFLAGS, out, 'sst_main.cpp', 'sst.exe', BUILD)
     with open(keyfile, 'w') as h:
         h.write(key)
     return exe
@@ -161,12 +158,12 @@ assert len(MNEM) == 256
 
 def selftest(vectors, limit, jobs):
     """Every broken copy must fail tests that the real core passes."""
-    good = build('core')
+    with cf.ThreadPoolExecutor(jobs) as ex:
+        good, *broken = ex.map(lambda b: build(*b), [('core',)] + [(f'broken{i}', m[1:3]) for i, m in enumerate(MUTATIONS)])
     names = sorted({f for m in MUTATIONS for f in m[3]})
     ref = run(good, [os.path.join(vectors, f + '.json') for f in names], limit, jobs)
     bad = list(ref[3])
-    for i, (name, old, new, files) in enumerate(MUTATIONS):
-        exe = build(f'broken{i}', (old, new))
+    for (name, _, _, files), exe in zip(MUTATIONS, broken):
         st, gr, _, err = run(exe, [os.path.join(vectors, f + '.json') for f in files], limit, jobs)
         bad += err
         for f in files:

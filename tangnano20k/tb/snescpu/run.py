@@ -13,7 +13,7 @@ Output: tests that did not pass and totals on the screen, all in build/results/.
 build/ is deleted after a pass. Nothing in src/ is changed and the ROM is not
 written to disk. Tools and core copy are those of ../singlestep/run.py.
 """
-import argparse, collections, concurrent.futures as cf, glob, hashlib, importlib.util
+import argparse, collections, concurrent.futures as cf, hashlib, importlib.util
 import os, re, shutil, subprocess, sys, threading, time, zipfile
 
 sys.dont_write_bytecode = True
@@ -153,14 +153,7 @@ def build(name, mutate=None, keep_key=True):
             sys.exit(f'BUILD FAILED ({name}: {what}), log {out}\\build.log')
     tool([os.path.join(sst.OSS, 'bin', 'verilator_bin.exe')] + VFLAGS +
          ['snes_top.v', 'sst_top.v', 'w65c832.v', 'addressing_mode.v', 'reg_mode.v'], 'verilator')
-    inc = os.path.join(vroot, 'include')
-    srcs = ['snes_main.cpp'] + sorted(glob.glob(os.path.join(out, 'obj', '*.cpp'))) + \
-           [os.path.join(inc, f) for f in ('verilated.cpp', 'verilated_dpi.cpp', 'verilated_threads.cpp')]
-    objs = [os.path.basename(s)[:-4] + '.o' for s in srcs]
-    with cf.ThreadPoolExecutor(6) as ex:
-        list(ex.map(lambda so: tool([sst.GXX] + sst.CXXFLAGS + ['-Iobj', '-I' + inc, '-I' + os.path.join(inc, 'vltstd'),
-                                    '-c', so[0], '-o', so[1]], so[0]), zip(srcs, objs)))
-    tool([sst.GXX, '-static', '-o', 'snes.exe'] + objs + ['-lpthread', '-lpsapi', '-lbcrypt'], 'link')
+    sst.fast_build.compile_model(tool, sst.GXX, sst.CXXFLAGS, out, 'snes_main.cpp', 'snes.exe', BUILD)
     with open(keyfile, 'w') as h:
         h.write(key)
     return exe
