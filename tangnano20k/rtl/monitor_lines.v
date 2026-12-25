@@ -12,6 +12,7 @@ module monitor_lines
   input             clk,
   input             start,
   output reg        painting = 0,
+  output reg        ready = 0,     // one clock, after the last line
   input      [23:0] address,       // NEXT: PBR and PC
   input      [9:0]  flags,
   output     [2:0]  index,         // to and from monitor_history.v
@@ -52,6 +53,7 @@ wire [4:0]  row = is_next ? NEXT_ROW : HISTORY_ROW - 1 + line;
 
 always @(posedge clk) begin
   request <= 0;
+  ready <= 0;
   text_write <= 0;
   if (!painting) begin
     painting <= start;
@@ -66,7 +68,10 @@ always @(posedge clk) begin
     else if (done) begin
       line <= line + 1;
       part <= 0;
-      if (line == 8) painting <= 0;
+      if (line == 8) begin
+        painting <= 0;
+        ready <= 1;
+      end
     end
   end else begin
     text_write <= 1;

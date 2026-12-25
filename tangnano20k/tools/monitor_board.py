@@ -180,6 +180,44 @@ again:
   stp
 """
 
+PAGE_2 = START + """
+  ldx.b #0
+send:
+  lda text, x
+  beq lcd
+  sta 0x800b       ; serial port
+wait:
+  lda 0x800d
+  and.b #1
+  bne wait
+  inx
+  bra send
+lcd:
+  ldx.b #0
+send_lcd:
+  lda lcd_text, x
+  beq end
+  sta 0x800e       ; SPI port 1
+  lda.b #0
+  sta 0x8011
+  lda.b #2
+  sta 0x8010
+wait_lcd:
+  lda 0x8010
+  and.b #1
+  bne wait_lcd
+  lda.b #1
+  sta 0x8011
+  inx
+  bra send_lcd
+end:
+  bra end
+text:
+  .db "first line", 13, 10, "second line", 0
+lcd_text:
+  .db "|-this is the text LCD", 0
+"""
+
 SECOND_START = START + "here:\n  jmp here\n.org 0xc000\n  nop\nthere:\n  jmp there\n"
 
 
@@ -527,6 +565,26 @@ def screen_test(board):
     for want in (r"\bA +%08X " % state.a, r"\bX +%08X " % state.x, r"\bY +%08X " % state.y, r"\bPC +%04X " % state.pc):
         check(monitor.re.search(want, text, monitor.re.I), "not on the screen: " + want)
     return "title, A, X, Y, PC"
+
+
+def page_test(board):
+    """page 2 has the text of the program and the text LCD"""
+    link = board.link
+    board.begin(PAGE_2)
+    link.run()
+    link.page(1)
+    try:
+        board.sleep(0.2)
+        board.sleep(board.PICTURE)
+        screen = link.screen()
+        check(screen is not None, "the design cannot read the screen")
+        lines = screen[0]
+        check("PAGE 2" in lines[0], "it is not page 2: %r" % lines[0])
+        for row, column, want in ((10, 1, "first line"), (11, 1, "second line"), (14, 2, "this is the text LCD")):
+            check(lines[row][column:column + len(want) + 1].rstrip(" \xb3") == want, "row %d is %r" % (row, lines[row]))
+    finally:
+        link.page(0)
+    return "2 lines of text, 1 line of the LCD"
 
 
 def stops_test(board):

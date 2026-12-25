@@ -38,6 +38,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "tools")]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
 import layout  # noqa: E402
 import run_cpu_tests  # noqa: E402
+import lcd_models  # noqa: E402
 import run_disasm_tb  # noqa: E402  (its model of the disassembler)
 
 SOURCES = build.BUILDS["hdmitest"][2]
@@ -260,11 +261,14 @@ def monitor_folder(number, program, change):
         if name.startswith("rtl/"):
             shutil.copy(os.path.join(HERE, name), os.path.join(work, name))
     shutil.copy(os.path.join(HERE, program), os.path.join(work, "build", "program.asm"))
-    if change:
-        path = os.path.join(work, change[0])
+    # change: (file, text, new text), and more texts with their new text, or more files
+    for name, *texts in [change] if change and isinstance(change[0], str) else change or []:
+        path = os.path.join(work, name)
         text = run_cpu_tests.read(path)
-        assert text.count(change[1]) == 1, change
-        run_cpu_tests.write(path, text.replace(change[1], change[2]))
+        for old, new in zip(texts[::2], texts[1::2]):
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+        run_cpu_tests.write(path, text)
     base = os.path.join(work, "build", "program")
     disasm_table = os.path.join(HERE, "tools", "disasm_table.py")
     build.tool(sys.executable, disasm_table, run_disasm_tb.OPTABLE, os.path.join(work, "build", "disasm_table.hex"))
@@ -321,7 +325,7 @@ def last_access(accesses):
 
 def screens(work):
     """The screens of a run, one after the other: the values that the screen must show (for
-    layout.page1), and the text and the colors that the design made. The values come from
+    layout.page1 or page2), and the text and the colors that the design made. The values come from
     the events in screens.txt and the program. The last item has no text: it gives a set of
     all that the run showed."""
     with open(os.path.join(work, "build", "program.bin"), "rb") as fp:
@@ -335,7 +339,8 @@ def screens(work):
     history = []                # (kind, address, flags), the newest one first
     frozen = missed = False     # the painter works, and the CPU started something
     reads = skip = 0            # reads of this instruction, and how many are no data
-    accesses, data, old_data = [], (0, 0, 0, None), (0, 0, 0, None)
+    accesses, data = [], (0, 0, 0, None)
+    program_text, text_lcd = lcd_models.TextArea(), lcd_models.TextLcd()
 
     def lines(address, flags):
         code = [memory[layout.place(address + n & 0xFFFF)] for n in range(5)]
@@ -386,7 +391,15 @@ def screens(work):
                 seen.add("8 passes")
             if target < 0x10000:
                 written.add(layout.place(target))
+        elif word[0] == "U":
+            program_text.send(int(word[1], 16))
+        elif word[0] == "L":
+            text_lcd.send(int(word[1], 16))
+        elif word[0] == "K":
+            shown.output, shown.lcd = program_text.lines(), text_lcd.lines()
         elif word[0] == "Z":
+            program_text.reset()
+            text_lcd.reset()
             count = dict(instructions=0, irq=0, nmi=0, brk=0)
             last = move = None
             last_steps = 0
@@ -414,6 +427,7 @@ def screens(work):
             v = types.SimpleNamespace(**vars(v))
             speed, status, v.reason = (int(t) for t in word[1:4])
             v.speed = speed
+            v.page = int(word[16]) + 1
             v.hits = int(word[4])
             types_, addresses, op = int(word[5], 16), int(word[6], 16), int(word[7], 16)
             v.points = [(types_ >> 2 * i & 3, addresses >> 24 * i & 0xFFFFFF) for i in range(4)]
@@ -434,7 +448,11 @@ def screens(work):
         elif word[0] == "E":
             frozen = False
         elif word[0] == "T":
-            yield shown, bytes.fromhex(word[1]), bytes.fromhex(log[n + 1].split(" ")[1])
+            memories = bytes.fromhex(word[2]), bytes.fromhex(log[n + 1].split(" ")[1])
+            assert int(word[1]) + 1 == shown.page, "the design shows the other page"
+            seen |= {"page %d" % shown.page} | ({"text LCD"} if shown.lcd[0].strip() else set())
+            yield (shown, *(bytes(memory[layout.memory_place(shown.page, row, col)] for row in range(layout.ROWS)
+                                  for col in range(layout.COLUMNS)) for memory in memories))
     yield shown, None, seen
 
 
@@ -444,9 +462,18 @@ def monitor(number, run, change):
         compile_monitor(work, "tb_monitor", LOG + SYSTEM, "-Ptb_monitor.CLOCK=%d" % CLOCK)
         failed, _ = run_bench(work, "tb_monitor", "+rates")
         return failed, "1, 2, 5, 10 and 50 instructions each second" + "".join(". " + f for f in failed[:1])
-    program, args, wanted = RUNS[run]
+    return monitor_run(number, *RUNS[run], change)
+
+
+def drawing(v):
+    return (layout.page1, layout.page2)[v.page - 1](v)
+
+
+def monitor_run(number, program, args, wanted, change=None, flags=()):
+    """A run of tb_monitor.v. Each screen must be the one of the model."""
     work = monitor_folder(number, program, change)
-    compile_monitor(work, "tb_monitor", LOG + SYSTEM, *(["-Ptb_monitor.CLOCK=%d" % CLOCK] if "+free" in args else []))
+    flags = [*flags, *(["-Ptb_monitor.CLOCK=%d" % CLOCK] if "+free" in args else [])]
+    compile_monitor(work, "tb_monitor", LOG + SYSTEM, *flags)
     failed, text = run_bench(work, "tb_monitor", *args)
     speed = 5 if "+speed=5" in args else 2
     # At full speed the bytes of memory can change while the painter works.
@@ -459,12 +486,12 @@ def monitor(number, run, change):
         if text_bytes is None:
             missing = wanted - colors
             break
-        page = layout.page1(v)
+        page = drawing(v)
         shown += 1
         for row in range(layout.ROWS):
             for col in range(layout.COLUMNS):
                 want = ord(page.text[row][col]), page.attr[row][col]
-                if want != (text_bytes[row * 80 + col], colors[row * 80 + col]) and (row, col) not in skip:
+                if want != (text_bytes[row * 80 + col], colors[row * 80 + col]) and (v.page == 2 or (row, col) not in skip):
                     wrong += 1
                     first = first or "screen %d row %d column %d" % (shown, row, col)
     if wrong:
@@ -477,30 +504,44 @@ def monitor(number, run, change):
     return failed, note + "".join(". " + f for f in failed[:3])
 
 
-def monitor_pins(number, stop, e16, e8, change=None):
-    work = monitor_folder(number, DEMO, change)
+def pins_run(number, program, args, change=None, prepare=None):
+    """A run of tb_monitor_pins.v: the whole monitor. All characters on the HDMI pins must be
+    those of the model, and the PC must read the same ones. Returns the faults, the values and
+    the folder. prepare(folder) can add files."""
+    work = monitor_folder(number, program, change)
     for block in [*range(8, 16), *range(24, 32)]:
         shutil.copy(os.path.join(work, "build", "program_%02d.txt" % block),
                     os.path.join(work, "build", "monitor_demo_%02d.txt" % block))
+    if prepare:
+        prepare(work)
     compile_monitor(work, "tb_monitor_pins", LOG + RTL + [os.path.join(TB, "hdmi_screen.v"),
                                                           os.path.join(TB, "gowin_prims_sim.v")])
-    failed, _ = run_bench(work, "tb_monitor_pins", "+stop=%d" % stop)
+    failed, _ = run_bench(work, "tb_monitor_pins", *args)
     v = list(screens(work))[-1][0]
     if failed or v is None:
-        return failed or ["no values"], ", ".join(failed)
-    wrong = characters(read_frame(work), layout.page1(v))
+        return failed or ["no values"], None, work
+    page = drawing(v)
+    # rtl/monitor_window.v puts the color LCD over these characters.
+    wrong = [(row, col) for row, col in characters(read_frame(work), page)
+             if v.page == 1 or not (0 <= row - layout.LCD_ROW < 16 and 0 <= col - layout.LCD_COLUMN < 48)]
     if wrong:
-        failed.append("first at row %d column %d" % wrong[0])
+        failed.append("%d of 2400 characters wrong, first at row %d column %d" % (len(wrong), *wrong[0]))
     with open(os.path.join(work, "link.hex")) as fp:
         got = [int(line, 16) for line in fp]
-    page = layout.page1(v)
     want = [ord(c) for row in page.text for c in row] + [color for row in page.attr for color in row]
     if got != [ord("D")] + want:
         failed.append("the PC reads another screen: %d bytes wrong" % (sum(a != b for a, b in zip(got[1:], want))))
+    return failed, v, work
+
+
+def monitor_pins(number, stop, e16, e8, change=None):
+    failed, v, _ = pins_run(number, DEMO, ["+stop=%d" % stop], change)
+    if v is None:
+        return failed, ", ".join(failed)
     if (v.e16, v.e8) != (e16, e8):
         failed.append("not the wanted mode")
-    return failed, "E16 = %d, E8 = %d, PC = %04X: %d of 2400 characters wrong%s" % (
-        v.e16, v.e8, v.pc, len(wrong), "".join(". " + f for f in failed))
+    return failed, "E16 = %d, E8 = %d, PC = %04X: %s" % (
+        v.e16, v.e8, v.pc, ". ".join(failed) or "0 of 2400 characters wrong")
 
 
 def main():

@@ -93,8 +93,10 @@ class SimLink:
     CLOCKS = 250000             # for each second that a tool sleeps
 
     def __init__(self, vvp):
-        self.process = subprocess.Popen(["vvp", "-n", os.path.basename(vvp)], cwd=os.path.dirname(vvp),
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.start(["vvp", "-n", os.path.basename(vvp)], os.path.dirname(vvp))
+
+    def start(self, command, folder):
+        self.process = subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.closed = False
 
     def _send(self, *numbers):

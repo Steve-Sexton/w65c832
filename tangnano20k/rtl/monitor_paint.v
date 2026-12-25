@@ -1,5 +1,6 @@
-// The painter: writes the live fields of the screen to the text memory of video_core. The
-// lines NEXT and HISTORY come after it, from monitor_lines.v.
+// The painter: writes the live fields of a page to the text memory of video_core. After it,
+// monitor_lines.v writes the lines NEXT and HISTORY, and monitor_copy.v the text of the
+// program and of the text LCD.
 // It works through a table in block RAM, one field character after the other. The labels
 // are already in the text memory. tools/layout.py makes the table and the labels.
 //
@@ -15,6 +16,7 @@
 //     4  read the byte at stack + offset 20:15 (nothing is written)
 //     5  read the byte at window + offset 20:15
 //     6  character   as 1, but written if the fact is not true
+//     7  on page 2 go to the entry 24:15. So both pages have the entries of the title
 //
 // Digits 135 to 138 are the address of the byte, 139 and 140 the byte. I/O and other banks
 // are not read: the byte shows as "--". Groups: 0 to 27 as in monitor_values.v, 28 the byte
@@ -28,6 +30,8 @@ module monitor_paint
 (
   input          clk,
   input          start,
+  input          page,            // 0 = page 1
+  output reg     page_now = 0,    // the page that it paints: page at the last start
   output reg     painting = 0,
   output reg     done = 0,        // one clock, after the last entry
   input  [539:0] digits,
@@ -49,7 +53,8 @@ module monitor_paint
   output reg [7:0]  text_data = 0
 );
 
-localparam END = 0, CHAR = 1, HEX = 2, DECIMAL = 3, STACK = 4, WINDOW = 5, CHAR_NOT = 6;
+localparam END = 0, CHAR = 1, HEX = 2, DECIMAL = 3, STACK = 4, WINDOW = 5, CHAR_NOT = 6,
+           JUMP = 7;
 localparam LABEL = 8'h07, VALUE = 8'h0f, CHANGED = 8'h0e, UNUSED = 8'h08, TITLE = 8'h1f,
            GREEN_BOX = 8'h2f, WAIT_BOX = 8'h6f, RED_BOX = 8'h4f;
 
@@ -114,6 +119,7 @@ always @(posedge clk) begin
   done <= 0;
   if (!painting) begin
     painting <= start;
+    if (start) page_now <= page;
     item <= 0;
     phase <= 0;
   end else begin
@@ -132,6 +138,10 @@ always @(posedge clk) begin
           if (kind == END) begin
             painting <= 0;
             done <= 1;
+          end
+          if (kind == JUMP) begin
+            item <= page_now ? entry[24:15] : item + 1;
+            phase <= 0;
           end
         end
       3: begin

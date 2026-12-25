@@ -61,6 +61,8 @@ module video_core #(
     parameter ATTR_INIT     = "",
     parameter BMP_INIT      = "",
     parameter ENABLE_GFX    = 0,            // 1 adds the bitmap (5 BSRAM)
+    parameter PAGES         = 1,            // 2: text and colors of two pages, in the
+                                            // order of ../screen_place.v, no scroll
     parameter [7:0] CTRL_RESET   = 8'h31,   // text on, cursor on + blink
     parameter [7:0] GFXCOL_RESET = 8'hF0,   // 1-bits white, 0-bits black
     parameter [7:0] KEY_RESET    = 8'h00,
@@ -87,7 +89,13 @@ module video_core #(
     output reg         hsync,
     output reg         vsync,
     output reg         de,
-    output wire        vblank         // pixel-domain vblank (for LEDs etc.)
+    output wire        vblank,        // pixel-domain vblank (for LEDs etc.)
+    // ---- for a second picture source (see ../monitor_window.v) ----
+    input  wire        page,          // 1 = page 2, any clock. Shown from the next
+                                      // vertical blank on, so never inside a frame
+    output reg         page_shown = 0,
+    output wire [10:0] x,             // 4 clocks before red, green and blue
+    output wire [9:0]  y
 );
     // =====================================================================
     // CPU-domain registers
@@ -258,12 +266,26 @@ module video_core #(
         end
     end
     initial pix_vblank_r = 1'b1;
+
+    reg page_meta = 0;
+    always @(posedge pix_clk) begin
+        page_meta <= page;
+        if (vb0 && !vb0_d) page_shown <= page_meta;
+    end
+    assign x = h0;
+    assign y = v0;
     assign vblank = pix_vblank_r;
 
     // text RAM address: buffer row = screen row + scroll (mod 32)
     wire [4:0]  brow0  = v0[8:4] + s_scroll;
     wire [6:0]  col0   = h0[9:3];
-    wire [11:0] taddr0 = {brow0, col0};
+    wire [11:0] taddr0;
+    generate
+        if (PAGES > 1)
+            screen_place u_place (.page(page_shown), .row(v0[8:4]), .column(col0), .place(taddr0));
+        else
+            assign taddr0 = {brow0, col0};
+    endgenerate
 
     // bitmap address: y*40 + byte column (both modes share the multiplier)
     wire [7:0]  gy0    = mode4 ? {v0[8:2], 1'b0} : v0[8:1];

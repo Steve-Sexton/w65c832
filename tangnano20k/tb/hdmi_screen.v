@@ -106,7 +106,7 @@ task symbol;
         if (lines == 0 && now - vs_fell != (2 + 33) * 800) bad_vsync = bad_vsync + 1;
         de_rose = now;
       end
-      if (de && lines < 480 && now - de_rose < 640)
+      if (de && lines < 480 && now - de_rose < 640 && !done)
         frame[lines * 640 + now - de_rose] = { decode(w2), decode(w1), decode(w0) };
       if (!de && de_last) begin
         if (now - de_rose != 640) bad_line = bad_line + 1;

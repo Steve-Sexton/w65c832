@@ -19,6 +19,8 @@ import sys
 
 CROSSINGS = {
     r"^monitor\.control\.vblank_sync$": "the vertical blank, first of two flip-flops",
+    r"^video_core_0\.page_meta$": "the page, first of two flip-flops. The second one takes it only at the "
+                                  "start of the vertical blank, and it changes only after the painter",
 }
 # The page buffer of ../src/sd_card.v has an enable. It is the same in the system design, and
 # two-port blocks keep their output (apicula issue 649).

@@ -458,6 +458,22 @@ class Load(unittest.TestCase):
         self.assertEqual(text.count("Loaded good.asm"), 2)
         self.assertIn("No file name.", run("l\rq")[1])
 
+    def test_include_files(self):
+        head = ".65832\n.org 0x4000\n"
+        with Asm(lcd=head + '.include "lcd/ssd1331.inc"\n lda.b #SSD1331_DISPLAY_ON\n',
+                 project=head + '.include "test/registers.inc"\n nop\n') as path:
+            self.assertIn("Loaded project.asm", run("q", None, [path("project")])[1])
+            text = run("q", None, [path("lcd")])[1]
+            self.assertIn("lcd.asm needs the file lcd/ssd1331.inc. It is not in this project.", text)
+            self.assertIn("--include", text)
+            folder = os.path.join(os.path.dirname(path("lcd")), "include")
+            os.makedirs(os.path.join(folder, "lcd"))
+            with open(os.path.join(folder, "lcd", "ssd1331.inc"), "w") as fp:
+                fp.write("SSD1331_DISPLAY_ON equ 0xaf\n")
+            self.assertIn("Loaded lcd.asm, 2 bytes", run("q", None, [path("lcd"), "--include", folder])[1])
+            with mock.patch.dict(os.environ, {"NAKEN_INCLUDE": folder}):
+                self.assertIn("Loaded lcd.asm, 2 bytes", run("q", None, [path("lcd")])[1])
+
     def test_errors(self):
         head = ".65832\n.org 0x4000\n nop\n"
         with Asm(syntax=head + " foo #1\n", io=head + ".org 0x8000\n .db 1\n", sd=head + ".org 0x10000\n .db 1\n",
@@ -555,7 +571,7 @@ def session(port, sleep, folder):
                  r"IRQ sent", r"STOP   00:401A ", r"NMI sent", r"STOP   00:401E ", r"RUN    full speed",
                  r"Type to the program\. Esc ends this\.\nHello\nTyping ended\.", r"STOP   00:40", r"RUN    100 steps",
                  r"STOP   all steps done  00:40", r"Stop at NMI: on", r"BREAK  NMI  00:401E ", r"Stop at NMI: off",
-                 r"Memory window: 00:0300", r"The screen has only page 1", r"Buttons: S1 = reset", r"Reset\. Start at 4000",
+                 r"Memory window: 00:0300", r"Page 2", r"Buttons: S1 = reset", r"Reset\. Start at 4000",
                  r"z has no action", r"Bye\.\n$"):
         found = re.compile(want).search(text, place)
         if found:

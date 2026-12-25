@@ -4,6 +4,7 @@
   python monitor.py                    connect and show the keys
   python monitor.py program.asm        the same, but first load and run this program
   python monitor.py --port COM5        if there is more than one board
+  python monitor.py --include FOLDER   a folder with .inc files. Or set NAKEN_INCLUDE
 
 The FPGA must have the monitor design: python tools/board.py load build/monitor.fs
 Needs pyserial. A program needs naken_asm on the PATH, or set NAKEN_ASM.
@@ -39,6 +40,14 @@ MEMORY = [(0x0000, 0x4000), (0x4000, 0x8000), (0xC000, 0x10000)]
 FETCH, DECODE, ERROR, HALTED = 2, 4, 62, 63         # states of the core
 ENDED = {HALTED: "The program ended with STP. R = reset.",
          ERROR: "The CPU found an unknown instruction. R = reset."}
+
+
+PROJECT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LCD_FILE = """\
+%s needs the file %s. It is not in this project.
+It is in the folder "include" of naken_asm (https://github.com/mikeakohn/naken_asm).
+Tell this tool the folder, for example:  --include C:\\naken_asm\\include
+or set the variable NAKEN_INCLUDE. test/winbond_lcd.asm draws the same and does not need it."""
 
 
 class UserError(Exception):
@@ -317,22 +326,27 @@ def read_hex(text):
     return memory
 
 
-def assemble(path):
-    """Assemble a file with naken_asm -> {address: byte}. Include files can be next to it."""
+def assemble(path, includes=()):
+    """Assemble a file with naken_asm -> {address: byte}. Include files can be next to it, in
+    the folder of this project, or in the folders includes."""
     path = os.path.abspath(path)
     if not os.path.isfile(path):
         raise UserError("File not found: " + path)
     naken = os.environ.get("NAKEN_ASM") or shutil.which("naken_asm")
     if not naken:
         raise UserError("naken_asm not found. Put it on the PATH or set NAKEN_ASM.")
+    includes = [os.path.dirname(path), PROJECT, *includes, *filter(None, [os.environ.get("NAKEN_INCLUDE")])]
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "program.hex")
         try:
-            result = subprocess.run([naken, "-q", "-type", "hex", "-o", out, os.path.basename(path)],
+            result = subprocess.run([naken, *("-I" + name for name in includes), "-q", "-type", "hex", "-o", out, os.path.basename(path)],
                                     cwd=os.path.dirname(path), capture_output=True, text=True, errors="replace")
         except OSError:
             raise UserError("naken_asm does not start: %s. Check NAKEN_ASM." % naken) from None
         text = result.stdout + result.stderr
+        missing = re.search(r"include file '(.*?)'", text)
+        if missing and missing[1].startswith("lcd/"):
+            raise UserError(LCD_FILE % (os.path.basename(path), missing[1]))
         errors = [x.strip() for x in text.splitlines() if re.search("error|cannot", x, re.I) and "**" not in x]
         if result.returncode or errors or not os.path.exists(out):
             raise UserError("%s: %s" % (os.path.basename(path), errors[0] if errors else "naken_asm failed"))
@@ -472,8 +486,9 @@ class Tool:
     WATCH = 25                          # ticks from one look at a running program to the next
     PATIENCE = 120                      # ticks until a stop must come: more than 1 second
 
-    def __init__(self, link, keys, screen, sleep=time.sleep):
+    def __init__(self, link, keys, screen, sleep=time.sleep, includes=()):
         self.link, self.keys, self.screen, self.sleep = link, keys, screen, sleep
+        self.includes = includes
         self.file = None
         self.watching = False           # the CPU runs: tell the user when it stops
         self.counting = False           # it runs a number of steps
@@ -744,7 +759,7 @@ class Tool:
             path = path.strip('"') or self.file
             if not path:
                 raise UserError("No file name. Press L again.")
-        memory = assemble(path)
+        memory = assemble(path, self.includes)
         self.file = path
         start = load(self.link, memory)
         self.link.run()
@@ -762,13 +777,15 @@ def main(arguments=None, port=None, keys=None, out=None, sleep=time.sleep):
     parser = argparse.ArgumentParser(description="Control the CPU monitor on the Tang Nano 20K.")
     parser.add_argument("program", nargs="?", help=".asm file to load and run")
     parser.add_argument("--port", help="serial port, for example COM5")
+    parser.add_argument("--include", metavar="FOLDER", action="append", default=[],
+                        help="folder with .inc files, for example the folder include of naken_asm")
     options = parser.parse_args(arguments)
     screen = Screen(out or sys.stdout)
     try:
         keys = keys or Keys()
         port = port or open_port(options.port)
         try:
-            tool = Tool(Link(port, screen.program, sleep), keys, screen, sleep)
+            tool = Tool(Link(port, screen.program, sleep), keys, screen, sleep, options.include)
             tool.help()
             if options.program:
                 try:

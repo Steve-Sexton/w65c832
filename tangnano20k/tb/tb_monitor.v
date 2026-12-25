@@ -1,14 +1,15 @@
 // The monitor design without the video. The bench asks for a new screen after each
 // instruction, as the vertical blank does, and adds the text memory to the log of
 // monitor_log.v:
-//   T <2400 characters>    then the same for the colors:
-//   C <2400 colors>
+//   T <page> <the 4096 characters of both pages>    then the same for the colors:
+//   C <4096 colors>
 // run_monitor_tb.py makes the expected screens from the log and from tools/layout.py.
 //
 //   +screens=<n>  end after n screens
 //   +speed=5      full speed, after some slow instructions. The bench does not wait
 //   +free         the bench does not wait for the CPU: a new screen each 5000 clocks
 //   +commands     commands of the PC and both buttons at some screens
+//   +pages        page 2 for 40 screens, then page 1 for 40 screens, and so on
 //   +rates        only count the instructions in each second for each speed
 //   +demo         a wait for the SD card, STP and a stop with an error are failures
 //   +irq=<n>, +nmi=<n>, +pulse=<n>   the key IRQ or NMI before screen n. pulse: an IRQ
@@ -17,38 +18,37 @@
 `define SYSTEM tb_monitor.dut
 module tb_monitor;
 parameter CLOCK = 100;
+parameter UART = 234;
 parameter LIMIT = 10000;                // clocks for the painter
 reg clk = 0, vblank = 0, s1 = 0, s2 = 0;
 always #18.5 clk = ~clk;
-wire text_write;
+wire text_write, text_page, page_shown;
 wire [12:0] text_address;
 wire [7:0]  text_data;
-monitor_system #(.CLOCK (CLOCK), .ROM_FILE ("build/program")) dut(
+monitor_system #(.CLOCK (CLOCK), .UART_CLKS_PER_BIT (UART), .ROM_FILE ("build/program")) dut(
   .clk(clk), .s1(s1), .s2(s2), .vblank(vblank),
-  .text_write(text_write), .text_address(text_address), .text_data(text_data),
+  .text_write(text_write), .text_page(text_page), .page_shown(page_shown), .text_address(text_address), .text_data(text_data),
   .screen_address(), .screen_data(8'd0), .ioport(), .rgb(), .uart_tx(), .uart_rx(1'b1),
   .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3());
 integer out = 0;
 monitor_log log(clk, out);
 
-reg [7:0] text_0 [0:2047], text_1 [0:2047], attr_0 [0:2047], attr_1 [0:2047];
+reg [7:0] text [0:4095], attr [0:4095];
+wire [11:0] place;
+screen_place screen_place_0(.page(text_page), .row(text_address[11:7]), .column(text_address[6:0]), .place(place));
 initial begin
-  $readmemh("build/monitor_text_0.hex", text_0);
-  $readmemh("build/monitor_text_1.hex", text_1);
-  $readmemh("build/monitor_attr_0.hex", attr_0);
-  $readmemh("build/monitor_attr_1.hex", attr_1);
+  $readmemh("build/monitor_text_0.hex", text, 0, 2047);
+  $readmemh("build/monitor_text_1.hex", text, 2048, 4095);
+  $readmemh("build/monitor_attr_0.hex", attr, 0, 2047);
+  $readmemh("build/monitor_attr_1.hex", attr, 2048, 4095);
 end
 always @(posedge clk) if (text_write)
-  case (text_address[12:11])
-    0: text_0[text_address[10:0]] <= text_data;
-    1: text_1[text_address[10:0]] <= text_data;
-    2: attr_0[text_address[10:0]] <= text_data;
-    3: attr_1[text_address[10:0]] <= text_data;
-  endcase
+  if (text_address[12]) attr[place] <= text_data; else text[place] <= text_data;
 
 integer errors = 0, i, screens = 200, n = 0, irq_at = -1, nmi_at = -1, pulse_at = -1;
 integer starts = 0, paint_clocks = 0, longest = 0;
-reg read_while_write = 0, waits = 0;
+reg read_while_write = 0, waits = 0, pages = 0, page_last = 0;
+reg [3:0] painting_last = 0;
 wire demo_stops = dut.cpu.mem_bus_halted || dut.cpu.state >= 62;
 task fail(input [511:0] what);
   begin
@@ -62,7 +62,7 @@ always @(posedge clk) begin
     starts <= starts + 1;
     if (dut.painting && dut.speed != 5) fail("an instruction starts while the painter works");
   end
-  if (dut.copy && dut.step && dut.cpu.state != 2) fail("the copy comes inside an instruction");
+  if (dut.copy && dut.step && !dut.reset && dut.cpu.state != 2) fail("the copy comes inside an instruction");
   if (demo_stops && !waits && !dut.reset && $test$plusargs("demo")) begin
     fail("the demo does not go on: SD card, STP or error");
     waits <= 1;
@@ -71,23 +71,25 @@ always @(posedge clk) begin
   read_while_write <= dut.cpu.mem_write_enable;
   if (dut.painter.painting && dut.painter.phase == 4 && dut.painter.reads && read_while_write)
     fail("the painter uses a byte that it read during a write");
+  page_last <= page_shown;
+  painting_last <= { painting_last[2:0], dut.painting };
+  if (page_shown != page_last && (dut.painting || painting_last == 0)) fail("the page changes before it is painted");
   paint_clocks <= dut.painting ? paint_clocks + 1 : 0;
   if (paint_clocks > longest) longest <= paint_clocks;
 end
 
 task screen;
   begin
+    if (pages) force dut.page = n / 40 % 2 == 0;
     vblank = 1;
     @(posedge dut.painting);
-    @(negedge dut.painting);
+    @(negedge clk) while (dut.painting) @(negedge clk);   // painting can have glitches
     repeat (3) @(negedge clk);
     vblank = 0;
-    $fwrite(out, "T ");
-    for (i = 0; i < 30 * 80; i = i + 1)
-      $fwrite(out, "%h", i / 80 < 16 ? text_0[i / 80 * 128 + i % 80] : text_1[i / 80 * 128 + i % 80 - 2048]);
+    $fwrite(out, "T %0d ", page_shown);
+    for (i = 0; i < 4096; i = i + 1) $fwrite(out, "%h", text[i]);
     $fwrite(out, "\nC ");
-    for (i = 0; i < 30 * 80; i = i + 1)
-      $fwrite(out, "%h", i / 80 < 16 ? attr_0[i / 80 * 128 + i % 80] : attr_1[i / 80 * 128 + i % 80 - 2048]);
+    for (i = 0; i < 4096; i = i + 1) $fwrite(out, "%h", attr[i]);
     $fwrite(out, "\n");
     n = n + 1;
     repeat (5) @(negedge clk);
@@ -169,6 +171,7 @@ integer rate, expected, first, full = 0, with_commands;
 initial begin
   out = $fopen("screens.txt", "w");
   with_commands = $test$plusargs("commands");
+  pages = $test$plusargs("pages");
   i = $value$plusargs("screens=%d", screens);
   i = $value$plusargs("irq=%d", irq_at);
   i = $value$plusargs("nmi=%d", nmi_at);

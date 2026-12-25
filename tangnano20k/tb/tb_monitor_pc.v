@@ -17,7 +17,7 @@ localparam BIT = 4, UART = 35, SECOND = 250000, LIMIT = 100000;
 reg clk = 0;
 always #18.518 clk = ~clk;
 
-wire pc_tx, tx, text_write;
+wire pc_tx, tx, text_write, text_page, page_shown;
 wire [12:0] text_address, screen_address;
 wire [7:0] text_data;
 reg [7:0] screen_data = 0;
@@ -26,7 +26,7 @@ reg [1:0] buttons = 0;
 integer line = 0;
 monitor_system #(.ROM_FILE (ROM_FILE), .TABLE_FILE ("monitor_table"), .DISASM_FILE ("disasm_table.hex"),
                  .CLOCK (SECOND), .UART_CLKS_PER_BIT (UART), .LINK_CLKS_PER_BIT (BIT)) dut(
-  .clk(clk), .s1(buttons[0]), .s2(buttons[1]), .vblank(vblank), .text_write(text_write), .text_address(text_address),
+  .clk(clk), .s1(buttons[0]), .s2(buttons[1]), .vblank(vblank), .text_write(text_write), .text_page(text_page), .page_shown(page_shown), .text_address(text_address),
   .text_data(text_data), .screen_address(screen_address), .screen_data(screen_data), .ioport(), .rgb(),
   .uart_tx(tx), .uart_rx(pc_tx), .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3()
 );
@@ -36,15 +36,19 @@ always @(posedge clk) begin
   vblank <= line < 5000;
 end
 
-// The page at the start, and what the painter writes.
+// The pages at the start, and what the painter writes.
 reg [7:0] text [0:8191];
+wire [12:0] address = text_write ? text_address : screen_address;
+wire [11:0] place;
+screen_place screen_place_0(.page(text_write ? text_page : page_shown), .row(address[11:7]), .column(address[6:0]),
+  .place(place));
 initial begin
   $readmemh("monitor_text_0.hex", text, 0, 2047);
   $readmemh("monitor_text_1.hex", text, 2048, 4095);
   $readmemh("monitor_attr_0.hex", text, 4096, 6143);
   $readmemh("monitor_attr_1.hex", text, 6144, 8191);
 end
-always @(posedge clk) if (text_write) text[text_address] <= text_data; else screen_data <= text[screen_address];
+always @(posedge clk) if (text_write) text[{ address[12], place }] <= text_data; else screen_data <= text[{ address[12], place }];
 
 // ---- The PC ----
 wire [7:0] got;

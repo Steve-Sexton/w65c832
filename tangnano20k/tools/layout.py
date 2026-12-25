@@ -5,12 +5,12 @@
     page<n>_text_<part>.hex, page<n>_attr_<part>.hex, page<n>.txt
                       the drawings with example values. Page 1 is the picture of hdmitest
     monitor_text_<part>.hex, monitor_attr_<part>.hex
-                      page 1 of the monitor design, with spaces for the live fields
+                      both pages of the monitor design, with spaces for the live fields
     monitor_table_lo.hex, monitor_table_hi.hex
                       the table of the painter, see ../rtl/monitor_paint.v
 
-In the text and color files, the address of a character is row * 128 + column. A part
-has 2048 bytes. Text is code page 437. A color byte is 16 * background + foreground.
+In the files page<n>, the address of a character is row * 128 + column. In the files of the
+monitor design it is memory_place(). A part has 2048 bytes. Text is code page 437. A color byte is 16 * background + foreground.
 """
 import os
 import types
@@ -23,11 +23,12 @@ TITLE, KEYS, LCD_WINDOW, GOES, WAITS = 0x1F, 0x70, 0x18, 0x2F, 0x6F
 
 # The painter table, see ../rtl/monitor_paint.v. The lists have the order of the lists in
 # ../rtl/monitor_values.v.
-CHAR, HEX, DECIMAL, READ_STACK, READ_WINDOW, CHAR_NOT = 1, 2, 3, 4, 5, 6
+CHAR, HEX, DECIMAL, READ_STACK, READ_WINDOW, CHAR_NOT, JUMP = 1, 2, 3, 4, 5, 6, 7
 CHAR_COLORS = [LABEL, VALUE, TITLE, GOES, WAITS, BREAK, None, CHANGED]
 FLAG_COLOR = 6                  # VALUE for a fact that is true, UNUSED for false
 FLAGS = "CZIDXMVN"
-KEY_BAR = "S1 IRQ  S2 NMI  S1+S2 1 s: reset   PC: SPACE run/stop  S step  +- speed  ? keys"
+KEY_BAR = "S1 IRQ S2 NMI both 1 s: reset  SPACE run/stop  S step  +- speed  P page  ? keys"
+LCD_ROW, LCD_COLUMN = 13, 31    # the color LCD on page 2, 16 x 48 characters
 SIZES = [("a", 8), ("x", 8), ("y", 8), ("s", 4), ("d", 4), ("pc", 4), ("pbr", 2), ("dbr", 2), ("p", 2),
          *((flag, 1) for flag in FLAGS), ("e8", 1), ("e16", 1), ("instructions", 10), ("clocks", 10),
          ("irq", 5), ("nmi", 5), ("brk", 5), ("hits", 5), ("data_address", 6), ("data", 8), ("count", 1),
@@ -67,6 +68,7 @@ class Page:
         self.text = [[" "] * COLUMNS for _ in range(ROWS)]
         self.attr = [[LABEL] * COLUMNS for _ in range(ROWS)]
         self.table = []         # entries of the painter
+        self.title = []         # its entries of the title, the same for both pages
         self.live = {}          # the places that it writes, with the color of a space there
         self.lines = []         # the places of the characters that monitor_lines.v writes
 
@@ -161,23 +163,31 @@ def example():
         state="BREAK", speed=3, reason=2, hits=1, points=[(1, 0x4012), (2, 0x300), (0, 0), (0, 0)], op=(0, 0), sw=1,
         s1=0, s2=0, irq_waits=1, masked=1, nmi_waits=0, data=(0x210, 0x5678, 2, "write"),
         next=("00:4012", "9D 00 00", "STA 0000,X"),
+        output=[""] * 4 + ["W65C832 demo", "mode 6502: ok", "mode 65816: ok", "mode 65832: ok", "count 0042"],
+        lcd=["Tang Nano running", "w65c832 (32bit 6502)", "code", ""],
         history=[("00:4011", "INX"), ("00:400F", "BNE 4020"), ("00:400C", "STA 0000,X"), ("00:400B", "INX"),
                  ("00:4008", "LDA #5678"), ("00:4005", "LDX #00000200"), ("00:4003", "REP #30"), ("00:4002", "XFE")])
 
 
-def page1(v=None):
-    """Page 1 with the values v, or the drawing with an example in each field."""
-    drawing = v is None
-    v = v or example()
-    p = Page()
+def title(p, v, number):
+    """The first and the last line, the same on both pages but for the number."""
     p.attr[0] = [TITLE] * COLUMNS
     p.put(0, 1, "W65C832 MONITOR", TITLE)
     p.choice(0, 19, [("", " " * 10, TITLE), *((name, " %s " % name, color) for name, color in STATES)], v.state)
     p.choice(0, 30, [("", "", TITLE), *((text, text, TITLE) for text in REASONS)], REASONS[v.reason - 1] if v.reason else "")
     p.put(0, 51, "speed", TITLE)
     p.choice(0, 57, [("", "", TITLE), *((text, text, TITLE) for text in SPEEDS)], SPEEDS[v.speed])
-    p.put(0, 71, "PAGE 1", TITLE)
+    p.put(0, 71, "PAGE %d/2" % number, TITLE)
+    p.title, p.table = p.table, []
+    p.attr[29] = [KEYS] * COLUMNS
+    p.put(29, 1, KEY_BAR, KEYS)
 
+
+def page1(v=None):
+    """Page 1 with the values v, or the drawing with an example in each field."""
+    v = v or example()
+    p = Page()
+    title(p, v, 1)
     a, x = sizes(v)
     p.head(2, 1, "REGISTERS")
     for i, (name, size) in enumerate((("a", a), ("x", x), ("y", x), ("s", 0), ("d", 0), ("pc", 0), ("pbr", 0),
@@ -281,48 +291,64 @@ def page1(v=None):
     p.choice(27, 62, [("", "none", LABEL), ("nmi waits", "waits", CHANGED)], "nmi waits" if v.nmi_waits else "")
 
     p.put(28, 1, "OUTPUT")
-    p.put(28, 9, "count 0042" if drawing else "--", VALUE if drawing else LABEL)    # not live yet
-    p.attr[29] = [KEYS] * COLUMNS
-    p.put(29, 1, KEY_BAR, KEYS)
+    p.line(28, 8, 71, v.output[-1][:71], VALUE)
     return p
 
 
-def page2():
+def page2(v=None):
+    """The same for page 2. The place of the color LCD has spaces: rtl/monitor_window.v puts
+    the picture there."""
+    drawing = v is None
+    v = v or example()
     p = Page()
-    p.attr[0] = [TITLE] * COLUMNS
-    for col, text, color in (1, "W65C832 MONITOR", TITLE), (19, " BREAK ", BREAK), (28, "breakpoint 1", TITLE), \
-            (51, "speed 10 per s", TITLE), (71, "PAGE 2/2", TITLE):
-        p.put(0, col, text, color)
+    title(p, v, 2)
     p.head(2, 1, "PROGRAM OUTPUT")
     p.put(2, 17, "serial port, newest at the bottom")
-    for i, t in enumerate(["W65C832 demo", "mode 6502: ok", "mode 65816: ok", "mode 65832: ok", "count 0042"]):
-        p.put(3 + i, 1, t, VALUE)
+    for i, text in enumerate(v.output):
+        p.line(3 + i, 1, 78, text, VALUE)
     p.head(12, 1, "TEXT LCD")
     p.put(12, 11, "SPI port 1, 20 x 4")
     p.put(13, 1, chr(218) + chr(196) * 20 + chr(191))
-    for i, t in enumerate(["Tang Nano running", "w65c832 (32bit 6502)", "code", ""]):
+    for i, text in enumerate(v.lcd):
         p.put(14 + i, 1, chr(179))
-        p.put(14 + i, 2, t, LCD_TEXT)
+        p.line(14 + i, 2, 20, text, LCD_TEXT)
         p.put(14 + i, 22, chr(179))
     p.put(18, 1, chr(192) + chr(196) * 20 + chr(217))
     p.head(12, 31, "COLOR LCD")
     p.put(12, 42, "SPI port 0, 96 x 64, shown 4 x larger")
-    for r in range(13, 29):
-        p.attr[r][31:79] = [LCD_WINDOW] * 48
-    p.put(20, 48, "LCD WINDOW", TITLE)
+    if drawing:
+        for row in range(LCD_ROW, LCD_ROW + 16):
+            p.attr[row][LCD_COLUMN:LCD_COLUMN + 48] = [LCD_WINDOW] * 48
+        p.put(20, 48, "96 x 64 pixels", TITLE)
+
     p.head(20, 1, "REGISTERS")
-    for i, (n, v) in enumerate([("A", "00005678"), ("X", "00000210"), ("Y", "00002000")]):
-        p.put(21 + i, 1, n)
-        p.put(21 + i, 6, v, VALUE)
+    a, x = sizes(v)
+    for i, (name, size) in enumerate((("a", a), ("x", x), ("y", x))):
+        p.put(21 + i, 1, name.upper())
+        p.digits(21 + i, 6, name, getattr(v, name), v, used=size // 4)
     p.put(24, 1, "PC")
-    p.put(24, 7, "00:4012", VALUE)
+    p.digits(24, 7, "pbr", v.pbr, v)
+    p.put(24, 9, ":", VALUE)
+    p.digits(24, 10, "pc", v.pc, v)
     p.put(25, 1, "P")
-    p.put(25, 6, "nvmxdIzC", VALUE)
+    for i, name in enumerate(reversed(FLAGS)):
+        value = v.p >> FLAGS.index(name) & 1
+        p.when(25, 6 + i, name, name, VALUE, value)
+        p.when(25, 6 + i, name, name.lower(), VALUE, not value, CHAR_NOT)
     p.head(27, 1, "INSTRUCTIONS")
-    p.put(27, 15, "1234", VALUE)
-    p.attr[29] = [KEYS] * COLUMNS
-    p.put(29, 1, "SPACE run/stop  S step  T type to the program  +- speed  R reset  P page", KEYS)
+    p.decimal(27, 15, "instructions", v.instructions)
     return p
+
+
+def memory_place(page, row, col):
+    """The place of a character in the memory with both pages: rtl/screen_place.v."""
+    if page == 1:
+        return row * COLUMNS + col
+    if row < 13:
+        return 2400 + row * COLUMNS + col
+    if row == 29:
+        return 3440 + col
+    return 3520 + (row - 13) * 32 + col if col < 32 else 4095
 
 
 def hex_file(path, data, digits=2):
@@ -330,12 +356,14 @@ def hex_file(path, data, digits=2):
         fp.write("".join("%0*x\n" % (digits, n) for n in data))
 
 
-def write_page(folder, name, page):
+def write_pages(folder, name, pages, place):
+    """pages: {number: page}. place(number, row, column) is the address of a character."""
     text, attr = [0x20] * 4096, [LABEL] * 4096
-    for row in range(ROWS):
-        for col in range(COLUMNS):
-            text[row * 128 + col] = ord(page.text[row][col])
-            attr[row * 128 + col] = page.attr[row][col]
+    for number, page in pages.items():
+        for row in range(ROWS):
+            for col in range(COLUMNS):
+                text[place(number, row, col)] = ord(page.text[row][col])
+                attr[place(number, row, col)] = page.attr[row][col]
     for kind, data in (("text", text), ("attr", attr)):
         for part in range(2):
             hex_file(os.path.join(folder, "%s_%s_%d.hex" % (name, kind, part)), data[part * 2048:part * 2048 + 2048])
@@ -343,17 +371,24 @@ def write_page(folder, name, page):
 
 def write(folder):
     for n, page in ((1, page1()), (2, page2())):
-        write_page(folder, "page%d" % n, page)
+        write_pages(folder, "page%d" % n, {n: page}, lambda number, row, col: row * 128 + col)
         with open(os.path.join(folder, "page%d.txt" % n), "w", encoding="utf-8") as fp:
             for row in page.text:
                 fp.write(bytes(map(ord, row)).decode("cp437").rstrip() + "\n")
-    page = page1(example())
-    for (row, col), color in page.live.items():
-        page.text[row][col], page.attr[row][col] = " ", color
-    for row, col in page.lines:
-        page.text[row][col] = " "
-    write_page(folder, "monitor", page)
-    table = page.table + [0]    # 0 is the end
+    first, second = page1(example()), page2(example())
+    for page in (first, second):
+        for (row, col), color in page.live.items():
+            page.text[row][col], page.attr[row][col] = " ", color
+        for row, col in page.lines:
+            page.text[row][col] = " "
+    write_pages(folder, "monitor", {1: first, 2: second}, memory_place)
+    # The painter starts at entry 0. On page 1 it does this page, then the title. On page 2 it
+    # does the title, then this page. An entry 0 is the end.
+    assert first.title == second.title
+    at_title = 1 + len(first.table)
+    at_second = at_title + len(first.title) + 2
+    jump = lambda target: JUMP << 12 | target << 15
+    table = [jump(at_title), *first.table, *first.title, jump(at_second), 0, *second.table, 0]
     assert len(table) <= 1024
     table += [0] * (1024 - len(table))
     hex_file(os.path.join(folder, "monitor_table_lo.hex"), [n & 0xFFFF for n in table], 4)

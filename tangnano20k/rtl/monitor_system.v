@@ -1,5 +1,6 @@
 // The monitor without the video: the CPU with its memory, run control, the values for the
-// screen, and the painter. The output is a write port for the text memory of video_core.
+// screen, and the painter. The output is a write port for the text memory of video_core, and
+// the pins of the color LCD.
 //
 // The second port of the CPU memory has one user at a time. The first one that asks gets
 // it: the painter, the opcode breakpoint, the disassembler, the link to the PC. A read gets
@@ -23,11 +24,16 @@ module monitor_system
   input         s2,
   input         vblank,           // from the pixel clock
   output        text_write,
-  output [12:0] text_address,
+  output        text_page,        // the page of text_address, 0 = page 1
+  output [12:0] text_address,     // color, row, column
   output [7:0]  text_data,
+  output reg    page_shown = 0,   // the page for the screen. It changes after the painter
   output [12:0] screen_address,   // the PC reads the screen: address as text_address
   input  [7:0]  screen_data,      // see monitor_top.v
-  output [4:0]  ioport,
+  output        reset,            // of the CPU
+  output        lcd_clk,          // pins of the color LCD, SPI port 0
+  output        lcd_mosi,
+  output [4:0]  ioport,           // 1: reset of the LCD, 2: D/C, 3: CS
   output [23:0] rgb,
   output        uart_tx,          // to the PC
   input         uart_rx,
@@ -38,7 +44,7 @@ module monitor_system
 );
 
 wire [229:0] dbg;
-wire reset, irq, nmi, irq_taken, irq_waits, button_0, s1_down, s2_down;
+wire irq, nmi, irq_taken, irq_waits, button_0, s1_down, s2_down;
 
 // ---- The link to the PC and the buttons ----
 
@@ -51,6 +57,8 @@ wire [7:0]  op_value;
 wire        key_irq, key_nmi, key_reset;
 wire        core_tx, core_rx;
 wire        link_request, link_grant, link_write;
+wire        sent_valid;            // a byte that the program sent on its serial port
+wire [7:0]  sent_byte;
 wire [15:0] link_address;
 wire [7:0]  link_data, mem_data;
 wire [8:0]  query_address;
@@ -59,7 +67,8 @@ monitor_link #(
   .BIT_CLKS          (LINK_CLKS_PER_BIT),
   .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT),
   .TIMEOUT           (LINK_TIMEOUT),
-  .SCREEN            (1)
+  .SCREEN            (1),
+  .PAGES             (2)
 ) link(
   .clk             (clk),
   .reset           (reset),
@@ -91,8 +100,8 @@ monitor_link #(
   .program_select  (program_select),
   .core_tx         (core_tx),
   .core_rx         (core_rx),
-  .text_valid      (),
-  .text_byte       (),
+  .text_valid      (sent_valid),
+  .text_byte       (sent_byte),
   .mem_request     (link_request),
   .mem_address     (link_address),
   .mem_write       (link_write),
@@ -268,19 +277,70 @@ monitor_history history(
   .entry   (line_entry)
 );
 
-// ---- The painter: first the fields, then the lines NEXT and HISTORY ----
+// ---- Page 2: the text of the program, and a text LCD on SPI port 1 ----
 
-wire fields_painting, fields_done, fields_write, lines_painting, lines_write;
-wire [12:0] fields_text_address, lines_text_address;
-wire [7:0]  fields_text_data, lines_text_data;
-assign painting     = fields_painting || fields_done || lines_painting;
-assign text_write   = fields_write || lines_write;
-assign text_address = lines_write ? lines_text_address : fields_text_address;
-assign text_data    = lines_write ? lines_text_data : fields_text_data;
+wire copy_start, copy_painting;
+wire [3:0] copy_line;
+wire [6:0] copy_column;
+wire [7:0] text_char, lcd_char;
+wire spi_clk_1, spi_mosi_1, spi_cs_1;
+
+// While the painter copies the lines they must not move: a byte that comes then waits. The
+// copy needs less time than one byte on the serial port.
+reg       waits = 0;
+reg [7:0] waiting_byte = 0;
+wire      copying = copy_start || copy_painting;
+always @(posedge clk)
+  if (reset) waits <= 0;
+  else if (sent_valid && copying) begin
+    waits <= 1;
+    waiting_byte <= sent_byte;
+  end else if (!copying) waits <= 0;
+
+monitor_text program_text(
+  .clk        (clk),
+  .reset      (reset),
+  .text_valid ((sent_valid || waits) && !copying),
+  .text_byte  (waits ? waiting_byte : sent_byte),
+  .row        (copy_line),
+  .col        (copy_column),
+  .char       (text_char)
+);
+
+lcd_text text_lcd(
+  .clk      (clk),
+  .reset    (reset),
+  .spi_clk  (spi_clk_1),
+  .spi_mosi (spi_mosi_1),
+  .spi_cs   (spi_cs_1),
+  .row      (copy_line[1:0]),
+  .col      (copy_column[4:0]),
+  .char     (lcd_char)
+);
+
+// ---- The painter: the fields, then on page 1 the lines NEXT and HISTORY, then the text ----
+
+wire fields_painting, fields_done, fields_write, lines_painting, lines_ready, lines_write, copy_write;
+wire [12:0] fields_text_address, lines_text_address, copy_text_address;
+wire [7:0]  fields_text_data, lines_text_data, copy_text_data;
+assign copy_start   = text_page ? fields_done : lines_ready;
+assign painting     = fields_painting || fields_done || lines_painting || copying;
+assign text_write   = fields_write || lines_write || copy_write;
+assign text_address = lines_write ? lines_text_address : copy_write ? copy_text_address : fields_text_address;
+assign text_data    = lines_write ? lines_text_data : copy_write ? copy_text_data : fields_text_data;
+
+// The screen gets another page only when all of it is painted.
+reg copy_last = 0;
+always @(posedge clk) begin
+  copy_last <= copy_painting;
+  if (copy_last && !copy_painting) page_shown <= text_page;
+end
 
 monitor_paint #(.TABLE_FILE (TABLE_FILE)) painter(
   .clk           (clk),
   .start         (paint),
+  .page          (page),
+  .page_now      (text_page),
   .painting      (fields_painting),
   .done          (fields_done),
   .digits        (digits),
@@ -310,8 +370,9 @@ wire [4:0]  line_no_data, char_column;
 wire [7:0]  char;
 monitor_lines lines(
   .clk          (clk),
-  .start        (fields_done),
+  .start        (fields_done && !text_page),
   .painting     (lines_painting),
+  .ready        (lines_ready),
   .address      (next_address),
   .flags        (next_flags),
   .index        (line_index),
@@ -353,6 +414,20 @@ monitor_disasm #(.TABLE_FILE (DISASM_FILE)) disasm(
   .mem_data    (mem_data)
 );
 
+monitor_copy copier(
+  .clk          (clk),
+  .start        (copy_start),
+  .page         (text_page),
+  .painting     (copy_painting),
+  .line         (copy_line),
+  .column       (copy_column),
+  .text_char    (text_char),
+  .lcd_char     (lcd_char),
+  .text_write   (copy_write),
+  .text_address (copy_text_address),
+  .text_data    (copy_text_data)
+);
+
 // ---- The CPU ----
 
 w65c832 #(
@@ -375,12 +450,12 @@ w65c832 #(
   .button_halt           (1'b1),
   .button_program_select (program_select),
   .button_0              (button_0),
-  .spi_clk_0             (),
-  .spi_mosi_0            (),
+  .spi_clk_0             (lcd_clk),
+  .spi_mosi_0            (lcd_mosi),
   .spi_miso_0            (1'b1),
-  .spi_cs_1              (),
-  .spi_clk_1             (),
-  .spi_mosi_1            (),
+  .spi_cs_1              (spi_cs_1),
+  .spi_clk_1             (spi_clk_1),
+  .spi_mosi_1            (spi_mosi_1),
   .spi_miso_1            (1'b1),
   .uart_tx_0             (core_tx),
   .irq                   (irq),
