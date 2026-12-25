@@ -29,8 +29,8 @@ static void tick() {
   static int count = 0, bits = 0;               // of the byte that comes in
   static int phase = 0;
   top->clk = 1; top->eval();
-  // 89.1 MHz and 27 MHz: 33 pixel clocks in 10 clocks.
-  for (phase += 33; phase >= 10; phase -= 10) {
+  // 64.8 MHz and 27 MHz: 12 pixel clocks in 5 clocks.
+  for (phase += 12; phase >= 5; phase -= 5) {
     PIXEL_CLOCK = 1; top->eval();
     PIXEL_CLOCK = 0; top->clk = 0; top->eval();
   }

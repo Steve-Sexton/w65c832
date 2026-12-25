@@ -1,12 +1,13 @@
 // HDMI test picture for the Tang Nano 20K. There is no CPU in this design.
 //   normal    the drawing of monitor page 1 (tools/layout.py), 80 x 30 characters, with
-//             a white frame, 1 dot wide, at the edge of the picture, and
+//             a white frame, 1 dot wide, at the edge of the picture. The lower half of its
+//             left side is missing: on black, a wrong first dot is easy to see. And
 //             3 test fields in the lower right corner (row 28, columns 56 to 79):
 //             columns, lines and a chess board of 1 dot, black and white
 //   S2 down   8 color bars: black, blue, green, cyan, red, magenta, yellow, white
 //   LED 1     the PLL is locked
 //   LED 2     on and off, about 0.5 s each: the pixel clock runs
-// The picture is 1440 x 900 at 60 Hz, sent as DVI (no sound) on the HDMI connector.
+// The picture is 1280 x 720 at 60 Hz, sent as DVI (no sound) on the HDMI connector.
 module hdmi_test_top
 #(
   parameter TEXT_FILE = "build/page1_text",
@@ -21,7 +22,7 @@ module hdmi_test_top
   output [2:0] tmds_d_p,
   output [2:0] tmds_d_n
 );
-localparam WIDTH = 1440, HEIGHT = 900, CELL_W = 18, CELL_H = 30;
+localparam WIDTH = 1280, HEIGHT = 720, CELL_W = 16, CELL_H = 24;
 
 wire clk_ser, clk_pix, locked;
 video_clocks video_clocks_0(
@@ -74,7 +75,7 @@ always @(posedge clk_pix) begin
   else if (de_last && !de) y <= y + 11'd1;
 end
 
-// The bars are 180 dots wide. bar is { red, green, blue }.
+// The bars are 160 dots wide. bar is { red, green, blue }.
 reg [1:0] s2_sync = 0;
 reg [7:0] bar_x = 0;
 reg [2:0] bar = 0;
@@ -102,7 +103,7 @@ always @(posedge clk_pix) begin
   field0    <= x >= 56 * CELL_W && x < 63 * CELL_W;
   field1    <= x >= 64 * CELL_W && x < 71 * CELL_W;
   field2    <= x >= 72 * CELL_W;
-  edge_dot  <= x == 0 || x == WIDTH - 1 || y == 0 || y == HEIGHT - 1;
+  edge_dot  <= (x == 0 && y < HEIGHT / 2) || x == WIDTH - 1 || y == 0 || y == HEIGHT - 1;
   x0        <= x[0];
   y0        <= y[0];
   bar1      <= bar;

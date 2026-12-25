@@ -10,6 +10,9 @@ issues 647, 649 and 650), so no block may have them:
   - an enable that is not constant 1: then nothing depends on an output that keeps its
     value
 
+PLL: the phase detector runs at 27 MHz (IDIV_SEL = 0). With 13.5 MHz a busy CPU disturbed the
+picture on the board (../../docs/hdmi-monitor.md).
+
 Clocks: each flip-flop that takes data from a flip-flop of another clock must be in
 CROSSINGS. nextpnr does not check the time of these paths.
 
@@ -68,6 +71,10 @@ def check(path):
         for pin in ("CE", "CEA", "CEB", "OCE", "OCEA", "OCEB"):
             if pin in pins and pins[pin][0] not in ones and ENABLE_ALLOWED not in name:
                 errors.append("%s: %s is not constant 1" % (name, pin))
+
+    for name, cell in cells.items():
+        if cell["type"] == "rPLL" and int(cell["parameters"]["IDIV_SEL"], 2) != 0:
+            errors.append("%s: the phase detector does not run at 27 MHz: IDIV_SEL is not 0" % name)
 
     resets = set()
     drivers = {c["connections"]["Q"][0]: c for c in cells.values() if c["type"].startswith("DFF")}

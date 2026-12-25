@@ -76,9 +76,9 @@ class FastLink(SimLink):
             self.latency = lambda: rnd.randrange(2700, 54000)
 
     def frame(self):
-        """The next complete frame: 1440 x 900 colors."""
+        """The next complete frame: 1280 x 720 colors."""
         self._send(6)
-        assert self._answer() == ["1296000"]
+        assert self._answer() == ["921600"]
         with open(os.path.join(self.folder, "frame.bin"), "rb") as fp:
             data = fp.read()
         return [data[n] | data[n + 1] << 8 | data[n + 2] << 16 for n in range(0, len(data), 3)]

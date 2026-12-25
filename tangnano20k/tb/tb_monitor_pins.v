@@ -18,6 +18,7 @@ wire [7:0] got;
 reg send = 0;
 monitor_top dut(.clk(clk), .s1(1'b0), .s2(1'b0), .led_n(led_n), .uart_tx(uart_tx), .uart_rx(uart_rx), .sd_clk(), .sd_cmd(), .sd_dat0(1'b1),
   .sd_dat3(), .rgb_led(), .tmds_clk_p(clk_p), .tmds_clk_n(clk_n), .tmds_d_p(d_p), .tmds_d_n(d_n));
+defparam dut.video_clocks_0.STABLE = 4;     // the picture starts before the first instruction
 defparam dut.monitor.CLOCK = 100;           // the program runs faster than on the board
 defparam dut.monitor.UART_CLKS_PER_BIT = 8;
 defparam dut.monitor.LINK_CLKS_PER_BIT = 4;
@@ -49,10 +50,10 @@ endgenerate
 always @(posedge clk) begin
   if (dut.monitor.copy) arrived <= arrived + dut.monitor.step;
   // The text may change only in the vertical blank. Then the picture reads only place 4095.
-  if (dut.text_write && (line < 900 || dut.text_core_0.place1 != 4095)) bad_time = 1;
+  if (dut.text_write && (line < 720 || dut.text_core_0.place1 != 4095)) bad_time = 1;
   // Clocks from the start of the vertical blank to the last write, and to the picture.
-  blank_clocks <= line >= 900 ? blank_clocks + 1 : 0;
-  if (line < 900 && blank_clocks != 0 && whole_blank) blank_length = blank_clocks;
+  blank_clocks <= line >= 720 ? blank_clocks + 1 : 0;
+  if (line < 720 && blank_clocks != 0 && whole_blank) blank_length = blank_clocks;
   if (dut.text_write && blank_clocks > last_write) last_write = blank_clocks;
 end
 
@@ -61,7 +62,7 @@ task jump(input [10:0] to);
   begin
     @(negedge dut.clk_pix);
     dut.text_core_0.u_timing.vcount = to;
-    dut.text_core_0.u_timing.vblank = to >= 900;
+    dut.text_core_0.u_timing.vblank = to >= 720;
     dut.text_core_0.u_timing.vsync = 1;
   end
 endtask
@@ -84,17 +85,17 @@ initial begin
   repeat (page2 ? 5000 : 0) @(negedge clk);           // the last text of the program
   // Page 2 comes to the screen at the next vertical blank after the painter.
   repeat (page2 ? 2 : 1) begin
-    jump(898);
+    jump(718);
     @(posedge dut.monitor.painting);
     @(negedge clk) while (dut.monitor.painting) @(negedge clk);
   end
-  jump(900);                                // the vertical sync comes 3 lines later
+  jump(720);                                // the vertical sync comes 3 lines later
   clk_on = 1;
   if (page2) begin
     wait (in_frame);
-    wait (line == 450);
+    wait (line == 360);
     force dut.monitor.page = 0;
-    #1 wait (line == 750);
+    #1 wait (line == 600);
     force dut.monitor.page = 1;
   end
   wait (done);
@@ -103,7 +104,7 @@ initial begin
   out = 0;
   link = $fopen("link.hex", "w");
   @(negedge clk) while (dut.monitor.painting) @(negedge clk);   // painting can have glitches
-  jump(898);
+  jump(718);
   @(posedge dut.monitor.painting);
   whole_blank = 1;
   @(negedge clk) send = 1;

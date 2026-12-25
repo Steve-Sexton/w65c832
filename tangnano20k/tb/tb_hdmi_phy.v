@@ -16,9 +16,9 @@
 `default_nettype none
 
 module tb_hdmi_phy;
-    localparam real TPIX = 11.2233;      // 89.1 MHz
+    localparam real TPIX = 15.4321;      // 64.8 MHz
     reg clk_ser = 0, clk_pix = 0, rst = 1;
-    // 445.5 MHz serial clock; pixel clock = /5, rising edges aligned
+    // 324 MHz serial clock; pixel clock = /5, rising edges aligned
     initial forever #(TPIX / 10.0) clk_ser = ~clk_ser;
     integer sc = 0;
     real clock_delay = 0;                // of the pixel clock

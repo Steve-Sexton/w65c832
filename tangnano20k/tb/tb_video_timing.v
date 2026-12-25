@@ -1,4 +1,4 @@
-// tb_video_timing.v - self-checking test of video_timing (1440x900@60, reduced blanking).
+// tb_video_timing.v - self-checking test of video_timing (1280x720@60, reduced blanking).
 // Everything is measured from the hsync/vsync/de outputs alone (clock counts
 // between edges), then cross-checked against hcount/vcount/vblank.
 // From the TangNano9K project (MIT, Copyright (c) 2026 Steve Sexton, see
@@ -8,7 +8,7 @@
 
 module tb_video_timing;
     reg clk = 0, rst = 1;
-    always #5.612 clk = ~clk;        // 89.1 MHz
+    always #7.716 clk = ~clk;        // 64.8 MHz
 
     wire [10:0] h;
     wire [10:0] v;
@@ -44,8 +44,8 @@ module tb_video_timing;
         cyc = cyc + 1;
         // ---- horizontal ----
         if (!hs && hs_q) begin
-            if (hs_fall >= 0 && cyc - hs_fall != 1600) hs_period_bad = hs_period_bad + 1;
-            if (de_fall >= 0 && cyc - de_fall < 1600) begin
+            if (hs_fall >= 0 && cyc - hs_fall != 1440) hs_period_bad = hs_period_bad + 1;
+            if (de_fall >= 0 && cyc - de_fall < 1440) begin
                 hfp_seen = hfp_seen + 1;
                 if (cyc - de_fall != 48) hfp_bad = hfp_bad + 1;
             end
@@ -59,7 +59,7 @@ module tb_video_timing;
         if (de && !de_q) begin
             if (hs_rise >= 0 && cyc - hs_rise != 80) hbp_bad = hbp_bad + 1;
             de_rise = cyc;
-            if (de_fall < 0 || cyc - de_fall > 1600) begin
+            if (de_fall < 0 || cyc - de_fall > 1440) begin
                 // first active line of a frame: back porch from vsync end
                 if (frame < 4 && vs_rise >= 0) vbp[frame] = cyc - vs_rise;
             end
@@ -67,13 +67,13 @@ module tb_video_timing;
             if (h != 0) cnt_bad = cnt_bad + 1;
         end
         if (!de && de_q) begin
-            if (cyc - de_rise != 1440) de_len_bad = de_len_bad + 1;
+            if (cyc - de_rise != 1280) de_len_bad = de_len_bad + 1;
             de_fall = cyc;
             n_lines_de = n_lines_de + 1;
         end
         if (de) de_count = de_count + 1;
-        if (de && (h >= 1440 || v >= 900)) cnt_bad = cnt_bad + 1;
-        if (vb != (v >= 900)) vb_bad = vb_bad + 1;
+        if (de && (h >= 1280 || v >= 720)) cnt_bad = cnt_bad + 1;
+        if (vb != (v >= 720)) vb_bad = vb_bad + 1;
         // ---- vertical ----
         if (!vs && vs_q) begin
             if (vs_fall >= 0 && frame < 4) begin
@@ -113,22 +113,22 @@ module tb_video_timing;
         for (k = 1; k < 4; k = k + 1) begin
             $display("frame %0d: vs period %0d clk, vs width %0d clk, DE pixels %0d, hsync pulses %0d, vfp %0d clk, vbp %0d clk",
                      k, vs_period[k], vs_width[k], frame_de[k], frame_hs[k], vfp[k], vbp[k]);
-            check(vs_period[k] == 1600 * 926, "frame period = 1600*926 clocks");
-            check(vs_width[k]  == 6 * 1600,   "vsync width = 6 lines");
-            check(frame_de[k]  == 1440 * 900, "DE pixels per frame = 1440*900");
-            check(frame_hs[k]  == 926,       "hsync pulses per frame = 926");
+            check(vs_period[k] == 1440 * 741, "frame period = 1440*741 clocks");
+            check(vs_width[k]  == 5 * 1440,   "vsync width = 5 lines");
+            check(frame_de[k]  == 1280 * 720, "DE pixels per frame = 1280*720");
+            check(frame_hs[k]  == 741,       "hsync pulses per frame = 741");
             // last active pixel -> vsync start: rest of line (160) + 3 lines
-            check(vfp[k] == 160 + 3 * 1600,  "vertical front porch = 3 lines");
-            // vsync end -> first active pixel: 17 lines
-            check(vbp[k] == 17 * 1600,       "vertical back porch = 17 lines");
+            check(vfp[k] == 160 + 3 * 1440,  "vertical front porch = 3 lines");
+            // vsync end -> first active pixel: 13 lines
+            check(vbp[k] == 13 * 1440,       "vertical back porch = 13 lines");
         end
-        check(hs_period_bad == 0, "hsync period = 1600 clocks");
+        check(hs_period_bad == 0, "hsync period = 1440 clocks");
         check(hs_width_bad  == 0, "hsync width = 32 clocks (active high)");
         check(hbp_bad       == 0, "horizontal back porch = 80 clocks");
-        check(hfp_bad == 0 && hfp_seen >= 3 * 900, "horizontal front porch = 48 clocks");
-        check(de_len_bad    == 0, "DE = 1440 clocks per line");
+        check(hfp_bad == 0 && hfp_seen >= 3 * 720, "horizontal front porch = 48 clocks");
+        check(de_len_bad    == 0, "DE = 1280 clocks per line");
         check(cnt_bad       == 0, "hcount/vcount aligned with DE/vsync");
-        check(vb_bad        == 0, "vblank == (vcount >= 900)");
+        check(vb_bad        == 0, "vblank == (vcount >= 720)");
         $display("hsync period/width/front/back-porch errors: %0d/%0d/%0d/%0d (%0d front porches seen), DE length errors %0d",
                  hs_period_bad, hs_width_bad, hfp_bad, hbp_bad, hfp_seen, de_len_bad);
         if (errors == 0) $display("tb_video_timing: ALL TESTS PASSED");

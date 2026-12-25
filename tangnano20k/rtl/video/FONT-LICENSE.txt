@@ -1,10 +1,10 @@
-font_0.hex to font_7.hex hold 256 characters (code page 437) of a font with 16 x 32 dots.
-One line of a file = one row of 16 dots, the highest bit is the left dot. Row r of the
-character c is line c * 32 + r of all files together. Codes 1 to 31 and 127 have the pictures
-of a PC, for example 1 = a smiling face.
+font_0.hex to font_7.hex hold 256 characters (code page 437) of a font with 12 x 24 dots.
+One line of a file = one row, the highest 12 bits are the dots, the left one first. Row r of
+the character c is line c * 32 + r of all files together. Rows 24 to 31 are empty. Codes 1
+to 31 and 127 have the pictures of a PC, for example 1 = a smiling face.
 
-The dots are the unchanged ones of the file ter-u32b.bdf of Terminus Font 4.49.1, bold. Only
-the file format is another one. text_core.v does not show rows 0 and 1.
+The dots are the unchanged ones of the file ter-u24b.bdf of Terminus Font 4.49.1, bold. Only
+the file format is another one.
 
 Source:  https://terminus-font.sourceforge.net/
          https://downloads.sourceforge.net/project/terminus-font/terminus-font-4.49/terminus-font-4.49.1.tar.gz

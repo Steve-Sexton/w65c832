@@ -7,7 +7,7 @@
 //   uart_tx, uart_rx  serial port to the PC, 1,000,000 baud, for tools/monitor.py
 //   sd_*              microSD slot in SPI mode (0x010000 and up)
 //   rgb_led           color LED (WS2812), registers 0x8014 to 0x8016
-//   tmds_*            HDMI, 1440 x 900 at 60 Hz, sent as DVI
+//   tmds_*            HDMI, 1280 x 720 at 60 Hz, sent as DVI
 module monitor_top
 #(
   parameter ROM_FILE = "build/monitor_demo"

@@ -1,6 +1,6 @@
 // A screen on the HDMI pins, for the benches of the HDMI designs: it gets its bit clock
 // from the TMDS clock pins, finds the symbols, decodes them, measures the sync of
-// 1440 x 900 at 60 Hz, and keeps one full frame.
+// 1280 x 720 at 60 Hz, and keeps one full frame.
 //   in_frame  a frame started
 //   done      it is complete
 // The task finish writes it to frame.hex (one RGB value in each line) and prints a line
@@ -11,8 +11,8 @@ module hdmi_screen(
   output reg in_frame = 0, output reg done = 0
 );
 
-localparam H_ACTIVE = 1440, H_FP = 48, H_SYNC = 32, H_BP = 80;       // dots
-localparam V_ACTIVE = 900,  V_FP = 3,  V_SYNC = 6,  V_BP = 17;       // lines
+localparam H_ACTIVE = 1280, H_FP = 48, H_SYNC = 32, H_BP = 80;       // dots
+localparam V_ACTIVE = 720,  V_FP = 3,  V_SYNC = 5,  V_BP = 13;       // lines
 localparam H_BLANK = H_FP + H_SYNC + H_BP, H_TOTAL = H_ACTIVE + H_BLANK;
 localparam V_TOTAL = V_ACTIVE + V_FP + V_SYNC + V_BP;
 
@@ -23,7 +23,7 @@ integer bad_line = 0, bad_frame = 0, bad_clock = 0;
 realtime rose = 0, period = 0;
 reg locked = 0;
 always @(posedge clk_p) begin
-  if (locked && (period < 11.17 || period > 11.28)) bad_clock = bad_clock + 1;
+  if (locked && (period < 15.36 || period > 15.51)) bad_clock = bad_clock + 1;
   period = $realtime - rose;
   rose = $realtime;
 end
@@ -44,7 +44,7 @@ endfunction
 // the symbol edge.
 reg [9:0] w0 = 0, w1 = 0, w2 = 0;
 integer bits = 0, phase = 0, good = 0, i;
-always @(posedge clk_p) if (period > 8 && period < 20) begin     // not the first edge
+always @(posedge clk_p) if (period > 10 && period < 25) begin     // not the first edge
   #(period / 20.0);
   for (i = 0; i < 10; i = i + 1) begin
     if (i != 0) #(period / 10.0);

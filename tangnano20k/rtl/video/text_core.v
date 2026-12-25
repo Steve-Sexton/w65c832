@@ -1,16 +1,16 @@
-// The text picture: 80 x 30 characters on 1440 x 900 dots, two pages.
+// The text picture: 80 x 30 characters on 1280 x 720 dots, two pages.
 //
 // Each character has a code (code page 437) and a color: 16 * background + foreground, the
 // 16 colors of a PC. The memory has 4096 places, see ../screen_place.v. The other clock
 // writes and reads it: address bit 12 = 1 is the color, and data_out comes one clock later,
 // but not after a clock with a write.
 //
-// A cell has 18 x 30 dots. A glyph of the font has 16 x 32: its first 2 rows are not shown,
-// and it has 1 empty dot to its left and right. The line drawing codes 0xB0 to 0xDF go on to
+// A cell has 16 x 24 dots. A glyph of the font has 12 x 24, and 2 empty dots to its left
+// and right. The line drawing codes 0xB0 to 0xDF go on to
 // the edges of the cell, so that lines have no gaps.
 //
 // Font: 256 glyphs in 8 ROMs of 1024 x 16 bits. Address = glyph * 32 + row, bit 15 = left
-// dot. 16 bits wide and always enabled, see ../../../docs/hdmi-monitor.md ("Block RAM").
+// dot, rows 24 to 31 are empty. 16 bits wide and always enabled, see ../../../docs/hdmi-monitor.md ("Block RAM").
 //
 // In the vertical blank the picture reads only place 4095, which nobody writes. So all
 // other places can change in all of this time.
@@ -46,7 +46,7 @@ module text_core
   output reg         de = 0,
   output reg         vblank = 1
 );
-localparam CELL_W = 18, GLYPH_W = 16, CELL_H = 30, GLYPH_SKIP = 2;
+localparam CELL_W = 16, GLYPH_W = 12, CELL_H = 24;
 localparam LEFT = (CELL_W - GLYPH_W) / 2;
 
 wire hs0, vs0, de0, vb0;
@@ -98,7 +98,7 @@ reg [4:0]  glyph_row = 0;
 always @(posedge pix_clk) begin
   start     <= start_now;
   short     <= short_now;
-  glyph_row <= cy + GLYPH_SKIP;
+  glyph_row <= cy;
 end
 
 wire [11:0] place0;
@@ -153,7 +153,7 @@ always @(posedge pix_clk) begin
   den <= { den[6:1], de0 };
 
   place1 <= vb0 ? 12'd4095 : place0;
-  dot1   <= cx < LEFT ? 4'd0 : cx >= LEFT + GLYPH_W ? 4'd15 : cx - LEFT;
+  dot1   <= cx < LEFT ? 4'd0 : cx >= LEFT + GLYPH_W ? GLYPH_W - 1 : cx - LEFT;
   in1    <= cx >= LEFT && cx < LEFT + GLYPH_W;
 
   dot2 <= dot1;

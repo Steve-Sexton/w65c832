@@ -1,12 +1,12 @@
-// Puts the color LCD into the picture of page 2: 96 x 64 pixels, each 7 x 7 dots, in the
+// Puts the color LCD into the picture of page 2: 96 x 64 pixels, each 6 x 6 dots, in the
 // middle of the place that the text has for it (row 13, column 31, 48 x 16 characters =
-// 864 x 480 dots). Everything comes out one clock later than it comes in. x and y of a dot
+// 768 x 384 dots). Everything comes out one clock later than it comes in. x and y of a dot
 // come 8 clocks before its color at the input, as in video/text_core.v.
 module monitor_window
 #(
-  parameter SCALE = 7,
-  parameter LEFT = 31 * 18 + (48 * 18 - 96 * SCALE) / 2,
-  parameter TOP = 13 * 30 + (16 * 30 - 64 * SCALE) / 2
+  parameter SCALE = 6,
+  parameter LEFT = 31 * 16 + (48 * 16 - 96 * SCALE) / 2,
+  parameter TOP = 13 * 24 + (16 * 24 - 64 * SCALE) / 2
 )
 (
   input             pix_clk,

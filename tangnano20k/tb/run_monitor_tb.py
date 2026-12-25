@@ -5,7 +5,7 @@
   python run_monitor_tb.py <text>      only jobs with this text in their line
 
   pins             each port in the .cst file is on its pin, and there is no other
-  tb_video_timing  sync and picture times of 1440 x 900 at 60 Hz
+  tb_video_timing  sync and picture times of 1280 x 720 at 60 Hz
   tb_tmds_encoder  all byte values against the DVI rules
   tb_hdmi_phy      the serializers send each symbol, bit 0 first, and start right with all delays
   tb_hdmi_test     hdmitest. The bench reads the HDMI pins as a monitor does. Each dot of
@@ -43,8 +43,8 @@ import run_disasm_tb  # noqa: E402  (its model of the disassembler)
 
 SOURCES = build.BUILDS["hdmitest"][2]
 FONT = ["rtl/video/font_%d.hex" % n for n in range(8)]
-WIDTH, HEIGHT = 1440, 900               # dots
-CELL_W, CELL_H = 18, 30                 # of a character
+WIDTH, HEIGHT = 1280, 720               # dots
+CELL_W, CELL_H = 16, 24                 # of a character
 # The ports of the design. No header pin.
 PINS = {"clk": 4, "s2": 87, **{"led_n[%d]" % n: 15 + n for n in range(6)},
         "tmds_clk_p": 33, "tmds_clk_n": 34, "tmds_d_p[0]": 35, "tmds_d_n[0]": 36,
@@ -62,7 +62,7 @@ TEXT_FILE = "build/page1_text_0.hex"          # rows 0 to 24
 TOP, TEXT = "rtl/hdmi_test_top.v", "rtl/video/text_core.v"
 SWAPPED = TOP, "{ out_red, out_green, out_blue } <=", "{ out_blue, out_green, out_red } <="
 WRONG_CELL = 22, 10     # row and column of the "R" of "REP #30"
-EXTRA_LINE = TIMING, "V_BP = 17", "V_BP = 18"
+EXTRA_LINE = TIMING, "V_BP = 13", "V_BP = 14"
 H_POLARITY = TIMING, "H_POL = 1", "H_POL = 0"
 V_POLARITY = TIMING, "V_POL = 0", "V_POL = 1"
 # (what is wrong, (file, text, new text), bench or view, checks that must fail)
@@ -81,7 +81,7 @@ DEFECTS = [
     ("vsync polarity", V_POLARITY, "page", {"vsync", "frame", "picture", "leds"}),
     ("red and blue swapped", SWAPPED, "page", {"picture"}),
     ("red and blue swapped", SWAPPED, "bars", {"picture"}),
-    ("the glyphs are one line too low", (TEXT, "GLYPH_SKIP = 2", "GLYPH_SKIP = 1"), "page", {"picture"}),
+    ("the glyphs are one line too low", (TEXT, "glyph_row <= cy;", "glyph_row <= cy - 1;"), "page", {"picture"}),
     ("the glyphs are mirrored", (TEXT, "dots5[~dot5]", "dots5[dot5]"), "page", {"picture"}),
     ("the frame has no right side", (TOP, " || x == WIDTH - 1", ""), "page", {"picture"}),
     ("a test field starts one dot too late", (TOP, "x >= 64 * CELL_W", "x > 64 * CELL_W"), "page", {"row 28 column 64"}),
@@ -100,16 +100,16 @@ FONT_WORDS = []
 
 
 def glyph(code):
-    """The dots of a character: 30 lines of 18 dots. The line drawing codes go on to the edges."""
+    """The dots of a character: 24 lines of 16 dots. The line drawing codes go on to the edges."""
     if not FONT_WORDS:
         for name in FONT:
             with open(os.path.join(HERE, name)) as fp:
                 FONT_WORDS.extend(int(line, 16) for line in fp)
     lines = []
-    for word in FONT_WORDS[code * 32 + 2:code * 32 + 32]:
-        dots = [word >> 15 - x & 1 for x in range(16)]
-        left, right = (dots[0], dots[15]) if 0xB0 <= code < 0xE0 else (0, 0)
-        lines.append((left, *dots, right))
+    for word in FONT_WORDS[code * 32:code * 32 + 24]:
+        dots = [word >> 15 - x & 1 for x in range(12)]
+        left, right = (dots[0], dots[11]) if 0xB0 <= code < 0xE0 else (0, 0)
+        lines.append((left, left, *dots, right, right))
     return lines
 
 
@@ -131,7 +131,8 @@ def drawn(page):
 
 
 def test_picture():
-    """The same for hdmitest: page 1, the 3 test fields and the white frame."""
+    """The same for hdmitest: page 1, the 3 test fields and the white frame. The lower half of the
+    left side of the frame is missing."""
     picture = drawn(layout.page1())
     for y in range(28 * CELL_H, 29 * CELL_H):
         for x in range(56 * CELL_W, WIDTH):
@@ -139,7 +140,9 @@ def test_picture():
             dot = x & 1 if column < 63 else y & 1 if 64 <= column < 71 else (x ^ y) & 1 if column >= 72 else 0
             picture[y][x] = 0xFFFFFF * dot
     for y, line in enumerate(picture):
-        line[0] = line[-1] = 0xFFFFFF
+        line[-1] = 0xFFFFFF
+        if y < HEIGHT // 2:
+            line[0] = 0xFFFFFF
         if y in (0, HEIGHT - 1):
             line[:] = [0xFFFFFF] * WIDTH
     return picture
@@ -231,6 +234,7 @@ RTL = [n for n in build.BUILDS["monitor"][2] if n.startswith("rtl/")]
 LOG = [os.path.join(TB, "monitor_log.v"), os.path.join(TB, "sd_card_model.v")]
 SYSTEM = [n for n in RTL if not n.startswith("rtl/video") and n not in ("rtl/monitor_top.v", "rtl/ws2812.v")]
 DEMO, MODES, HOLD, STALL = "asm/monitor_demo.asm", "tb/tb_monitor.asm", "tb/tb_hold.asm", "tb/tb_stall.asm"
+BUSY = "asm/monitor_busy.asm"
 ALL_MODES = {(1, 1, 1, 1)} | {(e16, e8, m, x) for e16, e8 in ((1, 0), (0, 0), (0, 1)) for m in (0, 1) for x in (0, 1)}
 # (program, arguments, what the screens must show at least one time). There is no SD card.
 # With +demo the CPU must never wait for it or stop. The run at full speed must do 8 passes
@@ -247,6 +251,7 @@ RUNS = [
     (STALL + ":sta.l", ["+screens=330", "+card"], {"SLOW", "BUS WAIT"}),
     (DEMO, ["+demo", "+screens=400", "+stops=1"], {"STEP", "BREAK", "irq", "nmi"}),
     (HOLD, ["+screens=20", "+stops=2"], {"STOPPED"}),
+    (BUSY, ["+demo", "+screens=8", "+speed=5"], {"RUN"}),
 ]
 RATES = len(RUNS)               # one more run: only the 5 slow speeds
 CLOCK = 20000                   # clocks in a second for the runs +free and +rates

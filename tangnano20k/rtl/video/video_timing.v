@@ -1,16 +1,16 @@
-// The raster: 1440 x 900 at 60 Hz with a short blank (VESA CVT, reduced blanking). All
+// The raster: 1280 x 720 at 60 Hz with a short blank (VESA CVT, reduced blanking). All
 // outputs come from flip-flops and tell of the same dot.
 //
-// 1600 x 926 dots in total. hsync: 32 dots, 48 dots after the picture, active high. vsync:
-// 6 lines, 3 lines after the picture, active low. With 89.1 MHz: 60.1 pictures each second.
+// 1440 x 741 dots in total. hsync: 32 dots, 48 dots after the picture, active high. vsync:
+// 5 lines, 3 lines after the picture, active low. With 64.8 MHz: 60.7 pictures each second.
 //
 // From the TangNano9K project (MIT, Copyright (c) 2026 Steve Sexton, see LICENSE), with
 // other values, and less logic between the flip-flops.
 `default_nettype none
 module video_timing
 #(
-  parameter H_ACTIVE = 1440, H_FP = 48, H_SYNC = 32, H_BP = 80,
-  parameter V_ACTIVE = 900,  V_FP = 3,  V_SYNC = 6,  V_BP = 17,
+  parameter H_ACTIVE = 1280, H_FP = 48, H_SYNC = 32, H_BP = 80,
+  parameter V_ACTIVE = 720,  V_FP = 3,  V_SYNC = 5,  V_BP = 13,
   parameter H_POL = 1, V_POL = 0                // level of the sync pulse
 )
 (
