@@ -47,7 +47,7 @@ If the tool does not find the serial port, add `--port COM9` (your port).
 | `sst` | The CPU for single instruction test vectors |
 | `iotest` | The full design with test devices inside the FPGA |
 | `monitor` | The CPU with an HDMI screen that shows its registers, memory and more. See [below](#hdmi-monitor) |
-| `hdmitest` | A test picture for the HDMI screen. No CPU |
+| `hdmitest` | A test picture for the HDMI screen, 1440 x 900. No CPU |
 
 `python build.py` builds the first four. Give the other two by name.
 
@@ -55,7 +55,7 @@ Designs are loaded into SRAM only. A power cycle brings back what was in flash.
 
 ## HDMI monitor
 
-1. Connect the board and the screen with an HDMI cable.
+1. Connect the board and the screen with an HDMI cable. The picture is 1440 x 900 at 60 Hz.
 2. Run these commands from this folder:
 
        python build.py monitor

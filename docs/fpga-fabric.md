@@ -11,7 +11,7 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 - `sst` is the largest of the four: 50% of LUT4.
 - `cputest` uses the most block RAM of the four: 32 of 46 blocks.
 - None of the four uses a PLL. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
-- `monitor` is the largest design of all: 59% of LUT4, 38 of 46 blocks and one PLL.
+- `monitor` is the largest design of all: 64% of LUT4, 44 of 46 blocks and one PLL.
 - All designs pass at 27 MHz (tool estimate).
 
 ![Bars for the used and free part of LUT4, flip-flops, ALU cells, block RAM and LUT RAM in the four designs. The same numbers are in the tables below.](images/fpga-fabric.svg)
@@ -149,19 +149,19 @@ In `sst`, only 10,368 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Resource | Total | `monitor` | `hdmitest` |
 |---|---|---|---|
-| LUT4 | 20,736 | 12,298 (59%) | 290 (1%) |
-| Flip-flops | 15,552 | 3,702 (24%) | 142 (1%) |
-| ALU | 15,552 | 2,960 (19%) | 136 (1%) |
+| LUT4 | 20,736 | 13,215 (64%) | 583 (3%) |
+| Flip-flops | 15,552 | 3,955 (25%) | 372 (2%) |
+| ALU | 15,552 | 2,974 (19%) | 274 (2%) |
 | LUT RAM cells | 648 | 24 (4%) | 0 |
-| Block RAM | 46 | 38 (83%) | 5 (11%) |
+| Block RAM | 46 | 44 (96%) | 8 (17%) |
 | Multipliers | 48 | 0 | 0 |
 | PLLs | 2 | 1 | 1 |
 | Clock dividers | 8 | 1 | 1 |
 
 | Clock | Needs | `monitor` | `hdmitest` |
 |---|---|---|---|
-| CPU | 27 MHz | 63.78 MHz | No CPU |
-| Picture | 25.2 MHz | 83.93 MHz | 172.38 MHz |
+| CPU | 27 MHz | 71.26 MHz | No CPU |
+| Picture | 89.1 MHz | 168.41 MHz | 219.97 MHz |
 
 The CPU in `monitor` also has a debug port. The CPU in the other designs does not have it.
 
@@ -211,7 +211,7 @@ These statements come only from the numbers above.
 - `system` has 14,697 free flip-flops. That is 17 times what it uses now.
 - `system` has 41 free block RAM blocks. `cputest` has only 14.
 - Both PLLs are free in all four designs. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
-- `sst` has the least free logic of the four: 10,368 LUT4 places. `monitor` has 8,438.
+- `sst` has the least free logic of the four: 10,368 LUT4 places. `monitor` has 7,521.
 
 A free count does not prove that new logic fits. Routing and timing can fail before the count reaches 100%. Only a build shows the result.
 

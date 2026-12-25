@@ -284,15 +284,15 @@ Verilator and g++.
 
 | Runner | What it shows | Time |
 |---|---|---|
-| `run_monitor_tb.py` | Each character of page 1 is right after each instruction, also on the HDMI pins. The sync times. The CPU gives the same results with and without stops | 7 min |
-| `run_link_tb.py` | The serial link, each key of `monitor.py`, all tests of `monitor_board.py`, the buttons and the demo work on the simulated design. Also with an SD card that does not answer | 7 min |
-| `run_lcd_tb.py` | Page 2: each character, and each pixel of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 6 min |
+| `run_monitor_tb.py` | Each character of page 1 is right after each instruction, and each of its dots on the HDMI pins. The sync times. The CPU gives the same results with and without stops | 15 min |
+| `run_link_tb.py` | The serial link, each key of `monitor.py`, all tests of `monitor_board.py`, the buttons and the demo work on the simulated design. Also with an SD card that does not answer | 13 min |
+| `run_lcd_tb.py` | Page 2: each dot of the characters and of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 13 min |
 | `run_control_tb.py` | Breakpoints, steps, speeds, buttons, and interrupts at each clock | 3 min |
 | `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
 | `check_debug_port.py` | Without the debug port, `src/w65c832.v` is the same as before | 1 s |
 
 Run one runner after the other. `run_cpu_tests.py` deletes the folder `tb/build` of all of
-them. All 5 runners also test planted defects: 41, 28, 32, 35 and 24.
+them. All 5 runners also test planted defects: 47, 28, 33, 35 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27
@@ -358,13 +358,14 @@ SD card at 0x00C000. It does not check them. Without a card, press S1 after it.
 If the script does not find the serial port, give it with `--port`. For
 `board.py`, put it before the command: `board.py --port COM9 irq`.
 
-These results are from 2026-12-24, with the bitstreams of commit `33fb1b9`. A
-person pressed S1 and looked at the color LED: off, blue, then green.
+These results are from 2026-12-25, with the bitstreams of commit `6a2378f`. They are the same
+as on 2026-12-24 with `33fb1b9`. Only the test with `--buttons` was not repeated: its result is
+from `33fb1b9`. There a person pressed S1 and looked at the color LED: off, blue, then green.
 
-| Test | Checks | Result at `33fb1b9` |
+| Test | Checks | Result at `6a2378f` |
 |---|---|---|
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
-| `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass |
+| `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass, at `33fb1b9` |
 | `board.py klaus` | Klaus functional, 65C02 extended, decimal, interrupt | Pass |
 | `board.py irq` | An interrupt at every clock, in 4 CPU modes, also next to `42 FB`. The write order of 9 instructions. STP and WAI in 4 modes | 0 errors |
 | `board.py ram` | A write changes only its own byte, all 64 KB | 0 errors in 1,806,336 writes |
@@ -395,7 +396,9 @@ python tools/monitor_board.py
 
 It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
-On 2026-12-25 all 14 tests passed on a real board (v3923). In simulation they also pass.
+On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
+`6a2378f`. The monitor with the 1440 x 900 picture is not yet tested on a board. In simulation
+it passes the same 14 tests.
 
 ## Known limits
 

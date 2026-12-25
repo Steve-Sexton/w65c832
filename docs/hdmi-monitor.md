@@ -10,14 +10,18 @@ makes them.
 
 ## Stages
 
+The picture has 1440 x 900 dots. Before 2026-12-25 it had 640 x 480. The board results in this
+table are from the **640 x 480** version. **The 1440 x 900 monitor is not yet seen on a board.**
+Only a test picture in the new size was seen there.
+
 | Stage | State | What it adds |
 |---|---|---|
-| 1. Test picture | Done. Seen on a real screen on 2026-12-24 | Design `hdmitest`: page 1 as a fixed picture, and color bars |
+| 1. Test picture | Done. Seen on a real screen on 2026-12-24. The new size: a trial with the same picture, on 2026-12-25 | Design `hdmitest`: page 1 as a fixed picture with a white frame and 3 test fields, and color bars |
 | 2. Live registers | Done. An early build was seen on a real screen on 2026-12-24 | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
 | 3. Run control | Done. Tested on the board on 2026-12-25 | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
-| 4. Buttons | Done. S1 and S2 tested on the board on 2026-12-25. The reset with both buttons: only in simulation | S1 = IRQ, S2 = NMI, both for 1 s = reset |
-| 5. Text and LCD | Done. Program output and text LCD tested on the board on 2026-12-25. The color LCD: only in simulation | Page 2: program output, text LCD, color LCD. Key P |
-| 6. LCD programs | Done in simulation. Not yet on the board | Repaired `test/serlcd_tang_nano.asm`, `test/lcd.asm` and `test/winbond_lcd.asm` |
+| 4. Buttons | Done. S1, S2 and the reset with both buttons tested on the board on 2026-12-25 | S1 = IRQ, S2 = NMI, both for 1 s = reset |
+| 5. Text and LCD | Done. Program output, text LCD and color LCD tested on the board on 2026-12-25 | Page 2: program output, text LCD, color LCD. Key P |
+| 6. LCD programs | Done. `serlcd_tang_nano.asm` and `winbond_lcd.asm` seen on the board on 2026-12-25. `lcd.asm`: only in simulation | Repaired `test/serlcd_tang_nano.asm`, `test/lcd.asm` and `test/winbond_lcd.asm` |
 
 ## Stage 1: the test picture
 
@@ -30,6 +34,8 @@ Run these commands in `tangnano20k`:
 | Part | What you must see |
 |---|---|
 | Screen | Page 1, 80 x 30 characters. Nothing on it moves |
+| Edge | One white line, 1 dot wide, on all four sides. If a side is missing, the screen cuts the picture: use its automatic adjustment |
+| Lower right corner | 3 test fields of black and white, each 1 dot: columns, lines, a chess board. Gray stripes or spots in them = the screen changes the size of the picture |
 | Hold S2 | 8 color bars: black, blue, green, cyan, red, magenta, yellow, white |
 | LED 1 | On: the PLL is locked |
 | LED 2 | Blinks about one time each second: the pixel clock runs |
@@ -43,15 +49,22 @@ If the screen stays black:
 | LED 1 on, LED 2 does not blink | The pixel clock does not run. This is a fault of the design |
 | LED 1 on, LED 2 blinks | Select the correct input on the screen. Push the plug in again. Try a different cable, then a different screen or TV. Do not use an adapter |
 
-Some screens do not accept 640 x 480 or a DVI signal on HDMI. Then the next thing
-to try is 720 x 480 with a 27 MHz pixel clock.
+The simulation reads the 8 HDMI pins as a screen does, and compares each dot. It does not
+check the voltage levels, the cable or a real screen.
 
-The simulation reads the 8 HDMI pins as a screen does, and compares each character
-and each pixel. It does not check the voltage levels, the cable or a real screen.
+**Which picture sizes work.** The screen of the user is an Acer AL2216W with 1680 x 1050
+dots. All of these sizes were right in the simulation. On the real board:
 
-On 2026-12-24 a user saw page 1 on a real screen, and color bars with S2 down. The user said
-that the font may be a little fuzzy. This screen has 1680 x 1050 pixels, so it must stretch
-the picture.
+| Size | Pixel clock | Result |
+|---|---|---|
+| 640 x 480 | 25.2 MHz | Picture. The font was a little fuzzy, because the screen must stretch it much |
+| 1280 x 720 | 74.25 MHz | Picture |
+| **1440 x 900, short blank** | **89.1 MHz** | **Picture, steady, white line on all four sides (2026-12-25). The two HDMI designs use this size** |
+| 1440 x 900, normal blank | 106.2 MHz | No picture |
+| 1680 x 1050 | 118.8 MHz | No picture |
+
+So do not make the pixel clock faster without a test on the board. Other screens can refuse
+1440 x 900, or a DVI signal on HDMI.
 
 ## Use the monitor
 
@@ -130,9 +143,17 @@ are yellow, and the speed is good. `BUS WAIT` was seen too: Instructions stood s
 Clocks went on. No person compared the values with the right ones. The simulation does this
 for each character.
 
-The complete monitor ran on a real board on 2026-12-25. `monitor_board.py` passed 14 of 14
-tests. A person used S2, single steps and breakpoints, and they worked as described here. The
-IRQ counter counted S1.
+The complete monitor ran on a real board on 2026-12-25, with the 640 x 480 picture (commit
+`6a2378f`). `monitor_board.py` passed 14 of 14 tests. A person saw all of this work as described
+here:
+
+- S2, single steps and breakpoints. The IRQ counter counted S1.
+- S1 and S2 for 1 second: a reset, and the counters went back to 0.
+- `serlcd_tang_nano.asm`: its 3 lines on the text LCD.
+- `winbond_lcd.asm`: the Mandelbrot picture on the color LCD.
+
+`lcd.asm` ran only in simulation. **Not yet done: the monitor with the 1440 x 900 picture on
+the board.** Only a test picture in this size was seen there.
 
 ## Programs with an LCD
 
@@ -189,18 +210,19 @@ ends the tool.
 `tools/layout.py` has the place, the label and the source of each field. It makes the
 table of the painter. `tools/disasm_table.py` makes the table of the disassembler. The
 painter writes only to text memory (row and column), so it does not depend on the video
-mode. The timing, the size of a character (8 x 16) and the font are only in `rtl/video`. If
-the timing changes, look at the time for the painter again.
+mode. The timing, the size of a character (18 x 30) and the font are only in `rtl/video`, and
+the place of the color LCD in `monitor_window.v`. If the timing changes, look at the time for
+the painter again.
 
 ## Tests
 
-Run these commands in `tangnano20k`. They need no board. Together they take about 23 minutes.
+Run these commands in `tangnano20k`. They need no board. Together they take about 45 minutes.
 
 | Command | What it tests | Time |
 |---|---|---|
-| `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, the HDMI pins, and stops at each instruction | 7 minutes |
-| `python tb/run_link_tb.py` | The link, the PC tool with each key, `monitor_board.py`, the buttons and the demo, all on the simulated design. The most important ones also with the real times of the board | 7 minutes |
-| `python tb/run_lcd_tb.py` | Page 2: text, both LCDs, the change of the page, and the 4 programs with an LCD | 6 minutes |
+| `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, each dot on the HDMI pins, and stops at each instruction | 15 minutes |
+| `python tb/run_link_tb.py` | The link, the PC tool with each key, `monitor_board.py`, the buttons and the demo, all on the simulated design. The most important ones also with the real times of the board | 13 minutes |
+| `python tb/run_lcd_tb.py` | Page 2: text, both LCDs, the change of the page, and the 4 programs with an LCD | 13 minutes |
 | `python tb/run_control_tb.py` | Run control and buttons: breakpoints, steps, interrupts at each clock | 3 minutes |
 | `python tb/run_disasm_tb.py` | Disassembler and history: all opcodes in all modes, against naken_asm and the CPU | 1 minute |
 
@@ -257,7 +279,7 @@ command also has planted defects. Each of them must be found.
  mode 65816: ok
  mode 65832: ok
  count 0042
- TEXT LCD  SPI port 1, 20 x 4  COLOR LCD  SPI port 0, 96 x 64, shown 4 x larger
+ TEXT LCD  SPI port 1, 20 x 4  COLOR LCD  SPI port 0, 96 x 64, shown 7 x larger
  ┌────────────────────┐
  │Tang Nano running   │
  │w65c832 (32bit 6502)│
@@ -277,7 +299,8 @@ command also has planted defects. Each of them must be found.
  S1 IRQ S2 NMI both 1 s: reset  SPACE run/stop  S step  +- speed  P page  ? keys
 ```
 
-The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
+The place for the color LCD has 864 x 480 dots. The picture in its middle has 672 x 448:
+96 x 64 pixels, each 7 x 7 dots. That is the largest whole number that fits.
 
 ## What the fields mean
 
@@ -321,7 +344,8 @@ not all changes since the stop before.
   file is equal to the old file, byte for byte. `python tb/check_debug_port.py` checks
   this.
 - The `.fs` files can still change, because yosys makes names from line numbers. So
-  the board tests must run one more time.
+  the board tests of the other designs ran again on 2026-12-25. All passed, see
+  [testing.md](testing.md#board-tests).
 - `formal/run.py` proves the hold: while the CPU is held, no register changes, the bus is
   idle, an NMI is kept, and reset works. A block move that is cut goes on correctly.
 
@@ -372,34 +396,46 @@ wire to the peripherals or the SD card, so a look at memory does not change them
 | Clock | From | Used by |
 |---|---|---|
 | 27 MHz | Pin 4 | CPU, memory, run control |
-| 126 MHz | PLL, 27 x 14 / 3 | Serializers |
-| 25.2 MHz | 126 / 5 | Picture |
+| 445.5 MHz | PLL, 27 x 33 / 2 | Serializers |
+| 89.1 MHz | 445.5 / 5 | Picture |
 
-- The picture is 640 x 480 at 60 Hz, sent as DVI.
+- The picture is 1440 x 900 at 60 Hz, sent as DVI. It has a short blank (VESA CVT with reduced
+  blanking): 1600 x 926 dots in total.
+
+| | Picture | Before the sync | Sync | After the sync | Level of the sync |
+|---|---|---|---|---|---|
+| Dots of a line | 1440 | 48 | 32 | 80 | High |
+| Lines | 900 | 3 | 6 | 17 | Low |
+
+- A character has 18 x 30 dots. The glyph of the font has 16 x 32. Its first 2 rows are not
+  shown: they are empty in all letters and digits of ASCII.
+- The TMDS clock comes from a serializer, as the data. So all 4 pairs have the same delay.
 - The HDMI pins are 33 to 40: clock 33 34, blue 35 36, green 37 38, red 39 40.
   Pins 25, 26, 52 and 53 of the connector stay unassigned.
 - The RGB LCD connector has the same pins. Do not use both at the same time.
 - `iotest` drives pin 53, the DDC clock of HDMI. **Disconnect the HDMI cable before
   `iotest_board.py`.** `system` reads pin 53 at reset. A screen that pulls it low
   starts the SD card program.
-- The video code is from the TangNano9K project (MIT). The font is unscii-16 (public
-  domain). The notes are in `tangnano20k/rtl/video`.
+- The video code is from the TangNano9K project (MIT). The font is Terminus Bold 16 x 32 (SIL
+  Open Font License 1.1). The notes are in `tangnano20k/rtl/video`.
 
 **No torn picture:** in the vertical blank, the monitor copies all values in one clock,
 between two instructions. Then it writes the text memory. This takes at most
 5,800 clocks (0.21 ms). No instruction starts in this time. An instruction that does not end (WAI, STP,
 no SD card) is copied after 512 clocks.
 
-The painter must be ready before line 512. From there the picture reads row 0 again. It has
-27,000 clocks for this. The tests fail above 10,000 clocks: then it also fits in the short
-vertical blank of 1680 x 1050.
+The painter must be ready when the blank ends. The blank has 26 lines, that is 12,600 clocks
+of 27 MHz (0.47 ms). The tests fail above 10,000 clocks. They also fail if a write comes while
+the picture is on. On the HDMI pins, the last write came 5,732 clocks after the start of the
+blank, and the picture 12,602 clocks after it. In the blank, the picture reads only a place of
+the text memory that nobody writes.
 
 **Two pages:** one memory of 4096 characters has both pages. The cells behind the color LCD
 have no place in it. After key P, the painter first writes all of the new page. Then the
 picture changes to it at the next vertical blank. So a page never shows old values, and it
 never changes in the middle of a picture.
 
-**Two clocks:** the CPU part runs at 27 MHz, the picture at 25.2 MHz. Two signals go from
+**Two clocks:** the CPU part runs at 27 MHz, the picture at 89.1 MHz. Two signals go from
 one to the other through two flip-flops: the vertical blank, and the number of the page. The
 text, the colors and the LCD picture go through block RAM with two clocks. `tb/check_netlist.py` finds each other path between the
 clocks. `build.py` runs it and stops if there is one.
@@ -409,9 +445,9 @@ same script checks that the HDMI designs do not have them.
 
 | Fault | How the HDMI designs avoid it |
 |---|---|
-| 1 bit wide blocks: a write also changes a second byte ([README](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks)) | All memories that are written are made of 2048 x 8 parts. yosys makes 4 bit wide blocks from a 4096 x 8 memory, so text, colors and font are split too |
+| 1 bit wide blocks: a write also changes a second byte ([README](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks)) | All memories that are written are made of 2048 x 8 parts. yosys makes 4 bit wide blocks from a 4096 x 8 memory, so text and colors are split too |
 | Byte enables, and the output register of narrow blocks ([647](https://github.com/YosysHQ/apicula/issues/647)) | Not used. A 16 bit wide block that is written needs them, so the LCD picture is made of 8 bit wide blocks |
-| The output does not keep its value while the enable is 0. Word 0 of a 32 bit wide ROM is wrong ([649](https://github.com/YosysHQ/apicula/issues/649)) | All enables are 1. The data is taken in the next clock. The painter table is two ROMs of 16 bits. The page buffer of the SD card has an enable, as in `system` |
+| The output does not keep its value while the enable is 0. Word 0 of a 32 bit wide ROM is wrong ([649](https://github.com/YosysHQ/apicula/issues/649)) | All enables are 1. The data is taken in the next clock. The painter table is two ROMs of 16 bits, and the font is 8. The page buffer of the SD card has an enable, as in `system` |
 | nextpnr stops at narrow two-port blocks with output registers ([650](https://github.com/YosysHQ/apicula/issues/650)) | No output registers |
 
 A memory with two write ports needs `(* no_rw_check *)`. Without it, yosys builds it from
@@ -425,9 +461,10 @@ makes two blocks from one, with an enable. The rule for the writes of the link i
 
 | Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
 |---|---|---|---|---|---|
-| `hdmitest` | 290 of 20,736 | 142 | 5 of 46 | No CPU | 172 MHz (needs 25.2) |
-| `monitor`, stage 2 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
-| `monitor`, stages 3 to 6 | 12,298 of 20,736 | 3,702 | 38 of 46 | 64 MHz (needs 27) | 84 MHz (needs 25.2) |
+| `hdmitest`, 1440 x 900 | 583 of 20,736 | 372 | 8 of 46 | No CPU | 220 MHz (needs 89.1) |
+| **`monitor`, 1440 x 900** | **13,215 of 20,736** | **3,955** | **44 of 46** | **71 MHz (needs 27)** | **168 MHz (needs 89.1)** |
+| Before: `monitor`, stage 2, 640 x 480 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
+| Before: `monitor`, stages 3 to 6, 640 x 480 | 12,298 of 20,736 | 3,702 | 38 of 46 | 64 MHz (needs 27) | 84 MHz (needs 25.2) |
 
-8 blocks are free. The LCD picture has 16 bits for each pixel (6 blocks). With
+Only 2 blocks are free. The font uses 8. The LCD picture has 16 bits for each pixel (6 blocks). With
 `COLOR_BITS` = 8 in `lcd_ssd1331.v` it needs 3 blocks less.
