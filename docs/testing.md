@@ -395,7 +395,7 @@ python tools/monitor_board.py
 
 It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
-There is no result from a real board yet. In simulation all 14 tests pass.
+On 2026-12-25 all 14 tests passed on a real board (v3923). In simulation they also pass.
 
 ## Known limits
 

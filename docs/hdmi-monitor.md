@@ -14,9 +14,9 @@ makes them.
 |---|---|---|
 | 1. Test picture | Done. Seen on a real screen on 2026-12-24 | Design `hdmitest`: page 1 as a fixed picture, and color bars |
 | 2. Live registers | Done. An early build was seen on a real screen on 2026-12-24 | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
-| 3. Run control | Done in simulation. Not yet on the board | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
-| 4. Buttons | Done in simulation. Not yet on the board | S1 = IRQ, S2 = NMI, both for 1 s = reset |
-| 5. Text and LCD | Done in simulation. Not yet on the board | Page 2: program output, text LCD, color LCD. Key P |
+| 3. Run control | Done. Tested on the board on 2026-12-25 | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
+| 4. Buttons | Done. S1 and S2 tested on the board on 2026-12-25. The reset with both buttons: only in simulation | S1 = IRQ, S2 = NMI, both for 1 s = reset |
+| 5. Text and LCD | Done. Program output and text LCD tested on the board on 2026-12-25. The color LCD: only in simulation | Page 2: program output, text LCD, color LCD. Key P |
 | 6. LCD programs | Done in simulation. Not yet on the board | Repaired `test/serlcd_tang_nano.asm`, `test/lcd.asm` and `test/winbond_lcd.asm` |
 
 ## Stage 1: the test picture
@@ -129,6 +129,10 @@ Seen on a real board on 2026-12-24, with an early build of stage 2: the numbers 
 are yellow, and the speed is good. `BUS WAIT` was seen too: Instructions stood still, and
 Clocks went on. No person compared the values with the right ones. The simulation does this
 for each character.
+
+The complete monitor ran on a real board on 2026-12-25. `monitor_board.py` passed 14 of 14
+tests. A person used S2, single steps and breakpoints, and they worked as described here. The
+IRQ counter counted S1.
 
 ## Programs with an LCD
 
