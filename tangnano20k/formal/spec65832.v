@@ -1,6 +1,6 @@
 // What one W65C832 instruction (or an IRQ/NMI entry) must do. Combinational.
-// Written from README.md, the 65816 rules and rules R1-R25 of w65c832_32bit.md,
-// not from src/w65c832.v. It shares no code and no tables with the core.
+// Written from README.md, the 65816 rules and rules R1-R25 of
+// docs/w65c832-rules.md, not from src/w65c832.v. It shares no code and no tables with the core.
 //
 // rd holds the bytes that memory returned, byte i = the i-th read. The outputs
 // say which address each read and each write must use, in order, and the new

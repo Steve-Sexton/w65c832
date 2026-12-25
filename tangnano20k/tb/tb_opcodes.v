@@ -2071,7 +2071,7 @@ initial begin
   $display("   (32-bit: %0d stalled clock enables, %0d in STATE_DECIMAL)", stall_all, stall_dec);
 
   // ======== T42 N2-N5 (found by tb_65832): operand bank wrap, X-sized LDX/LDY/CPX/CPY ========
-  // docs/w65c832_32bit.md R11: every byte of a direct-page, stack-relative or
+  // docs/w65c832-rules.md R11: every byte of a direct-page, stack-relative or
   // PEI operand is in bank 0 and wraps from $00FFFF to $000000. R12: abs, long
   // and the result of the indexed/indirect modes carry into the next bank.
   // R13: operand bytes wrap inside the program bank. flat_memory_bus ignores

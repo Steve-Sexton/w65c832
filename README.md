@@ -21,6 +21,7 @@ Overview
 More documents:
 
 * [Architecture](docs/architecture.md): CPU, data bus, memory map, modules
+* [CPU rules](docs/w65c832-rules.md): what each instruction does in the 65832 modes, and where each rule comes from
 * [Testing](docs/testing.md)
 * [Tang Nano 20K](tangnano20k/README.md)
 * Tang Nano 20K, what is used and what is free: [FPGA fabric](docs/fpga-fabric.md),
@@ -35,9 +36,9 @@ Folders
 |---|---|
 | `src` | Verilog source of the core and its modules |
 | `tangnano20k` | Tang Nano 20K build, tests and formal proofs |
-| `test` | Assembly programs for the ROM |
+| `test` | Assembly programs for the ROM. See [Programs](#programs) |
 | `qa` | Assembly tests of the instructions |
-| `tools` | Python helper scripts |
+| `tools` | Python helper scripts, and the optional [naken_asm patches](docs/naken-asm.md) |
 | `docs` | Documents and graphics |
 
 Build
@@ -63,10 +64,35 @@ time: [from a fresh clone to a green LED](tangnano20k/README.md#quick-start).
 
 The color LED is blue while the self test runs, then green.
 
-The root `Makefile` also has a `tang_nano` target. It connects the two board
-buttons directly to reset and halt. These buttons are high when pressed, but
-the core needs a low level. So the buttons do not work correctly with this
-target. Use `build.py`: the tests use it too.
+The root `Makefile` also has a `tang_nano` target. **It does not build.** Its
+pin file `tangnano20k.cst` has no pins for the SD card, so nextpnr stops with
+`Unconstrained IO:sd_card_di_OBUF_O`. Use `build.py`: the tests use it too.
+
+Programs
+--------
+
+No tool or test runs the programs in `test` automatically. To run one, put it
+into the ROM:
+
+* iceFUN: for example `make blink`, then `make`.
+* Tang Nano 20K: see [the example](tangnano20k/README.md#example-set-the-color).
+
+The programs in `qa` run in the
+[simulation](docs/testing.md#cpu-benches-tbrun_cpu_testspy).
+
+These programs do not do all that you can expect:
+
+| Program | State |
+|---|---|
+| `test/simple.asm` | Stops at the `brk` in line 25. The code after it does not run |
+| `test/read_winbond.asm` | Reads address 0xc000, then ends at a `brk` |
+| `test/serlcd_tang_nano.asm` | **Does not work.** It prints only the first letter. `spi_send_data` sets X and Y to 8 bits, and this clears the high bytes of the text pointer in X |
+| `test/winbond_lcd.asm` | **Does not work.** naken_asm makes the labels after `mandelbrot_stop` 2 bytes too low, so each `jsr` to them goes to a wrong address. It is made for a flash chip that no design uses |
+| `test/winbond_data.asm` | Only data, no code |
+
+`brk` does not stop the CPU. It is a software interrupt and jumps through its
+[vector](#vectors). The vectors are on the SD card. Without a card, the CPU waits
+for ever. To stop a program, use `stp` or a loop that jumps to itself.
 
 Registers
 =========
@@ -125,6 +151,15 @@ Register / Memory Fetch Sizes
 M flag sets the size of A and memory fetches.
 X flag sets the size of X and Y, and of the memory operand of LDX, LDY,
 CPX and CPY.
+
+Each byte of an operand is one memory access:
+
+| Access | Order |
+|---|---|
+| Reads and stores | Low byte first |
+| The write of asl, lsr, rol, ror, inc, dec, tsb and trb | High byte first |
+
+The order is important only for I/O registers.
 
 E16 and E8 change the emulation mode. At startup, all 4 flags are 1.
 
@@ -579,6 +614,23 @@ is no ABORT input.
 
 With the memory map below, the vectors are in Bank 3 (SD card), so a program
 that uses interrupts has to put them there.
+
+Differences from the WDC data sheet
+-----------------------------------
+
+| Item | WDC data sheet | This core |
+|---|---|---|
+| mvn and mvp with 8 bit X/Y in a W65C832 mode | 1 byte | 3 bytes, as with 16 bit X/Y |
+| Reset | Reads the start address at 0xfffc | Starts at 0x4000 or 0xc000. Reads no vector |
+| Cycle counts | Its own table | Different. One CPU step takes 2 clocks |
+| ABORT | Input and vectors | None |
+| dbr after an interrupt, brk or cop in W65C02 emulation | 0 | Does not change. The SingleStepTests vectors for the 65816 have the same result for brk and cop |
+| jsl and jsr (abs, x) | Push before the last operand byte is read | Read all operand bytes, then push |
+| brk and cop | Read the second byte | Skip the second byte |
+
+The data sheet does not answer all questions, for example the opcode of xfe.
+[CPU rules](docs/w65c832-rules.md#choices-of-this-project) has all choices of
+this project, with the reasons.
 
 Memory Map
 ----------

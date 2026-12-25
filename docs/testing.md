@@ -5,6 +5,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 
 - How the core works: [architecture.md](architecture.md)
 - How to build and use the board: [tangnano20k/README.md](../tangnano20k/README.md)
+- What each instruction must do: [w65c832-rules.md](w65c832-rules.md)
 - Why the core has its CPU rules: [research/README.md](research/README.md)
 
 ![The CPU core in the middle, tested by simulation, by formal proof and on the Tang Nano 20K board, with the runner scripts, memory bus stand-ins, tools and test sources of each](images/test-setup.svg)
@@ -99,6 +100,20 @@ read it from the next page.
 Two test sources that say they ran on real hardware want the same page:
 gilyon/snes-tests (on a SNES) and Acid800. We found no published trace of a real
 W65C816S for this case.
+
+## What "proved" and "tested" mean
+
+| Word | Meaning here |
+|---|---|
+| Proved | The CPU source in `src/` does exactly what the specification `formal/spec65832.v` says, for all values of registers and memory. MVN and MVP have their specification in `formal/fv_move.v`. `formal/run.py` prints the assumptions |
+| Tested | The core gave the right result for the cases that ran |
+
+- **A proof is not better than its specification.** The specification follows the [CPU rules](w65c832-rules.md). Some of
+  these rules are choices of this project.
+- **The FPGA bits are only tested.** Synthesis, placement and the bitstream have no proof. The board tests cover them.
+- **The 65832 modes have no outside test.** SingleStepTests, snes-tests and the Klaus suites use only 6502 emulation and
+  65816 mode. For the 65832 modes, the proof, `tb_65832` and the 32 bit board vectors all use the rules of this project.
+- More: [research/20-audit-proofs.md](research/20-audit-proofs.md).
 
 ## Results
 

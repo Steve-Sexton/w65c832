@@ -67,7 +67,14 @@ Then build naken_asm as its own README says.
 Not tested:
 
 - The complete test suite of naken_asm. The build was a small Windows build with only the msp430 and 65816/65832 parts.
-- `test/lcd.asm`. It needs `lcd/ssd1331.inc`, which is not in this project.
+- `test/lcd.asm`, with the patches. The 20 and the 17 programs in the table do not include it.
+
+`test/lcd.asm` needs `lcd/ssd1331.inc`. This file is in the `include` folder of naken_asm, not in this project. With that
+folder, the program assembles with the official naken_asm:
+
+```
+naken_asm -l -type bin -o rom.bin -I<naken_asm folder>/include test/lcd.asm
+```
 
 ## Licence
 

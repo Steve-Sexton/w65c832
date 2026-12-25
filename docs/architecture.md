@@ -1,6 +1,7 @@
 # Architecture
 
 This text goes with two graphics. All facts come from the code in `src/`.
+What each instruction must do: [CPU rules](w65c832-rules.md).
 
 ## CPU
 
