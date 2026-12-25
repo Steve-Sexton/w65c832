@@ -45,9 +45,9 @@ RT_MASK equ 0x38
 RT_BAD  equ 0x3c
 BYTES   equ 0x40
 
-;; One pass of delay_x is about 94 clocks at 27 MHz.
-TICK_DELAY equ 65533      ; about 0.23 s per LED step
-GAP_DELAY  equ 512        ; about 1.8 ms after each line
+;; One pass of delay_x is about 60 clocks at 27 MHz.
+TICK_DELAY equ 98000      ; about 0.22 s per LED step
+GAP_DELAY  equ 768        ; about 1.7 ms after each line
 
 .org 0x4000
 start:
