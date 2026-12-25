@@ -669,8 +669,19 @@ All addresses from 0x010000 to 0xFFFFFF also go to the SD card. The card is
 read 512 bytes at a time into a buffer in the FPGA. The byte address on the
 card is the CPU address. The CPU waits while a page loads.
 
-The reader (`src/sd_card.v`) sends byte addresses, so SDHC and SDXC cards do
-not work.
+Build with the define `SD_SECTORS`, for example `-DSD_SECTORS=4`, for a faster reader
+(`src/sd_cache.v`):
+
+* The buffer holds this number of pages (2, 4, 8 ...). A new page takes the place of the
+  oldest one. A program that uses a few pages in turn does not load them again.
+* The CPU goes on when its byte is there. It does not wait for the full page.
+* A write to the card area does not load a page.
+
+Without the define the buffer holds one page. `tangnano20k/build.py` sets 4 for `system` and
+`iotest`.
+
+Both readers (`src/sd_card.v` and `src/sd_cache.v`) send byte addresses, so SDHC and
+SDXC cards do not work.
 
 On start up the chip will execute code from Bank 1. If the program
 select button is pushed on reset code will start from location 0xc000

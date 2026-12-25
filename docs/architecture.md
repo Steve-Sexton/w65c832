@@ -102,6 +102,13 @@ Only the SD card reader uses `bus_halt`.
 3. The state machine stops. The bus signals do not change. The CPU looks at `bus_halt` on each 2nd `raw_clk` edge.
 4. The reader loads the page. Then `bus_halt` goes to 0 and the CPU goes on.
 
+With the define `SD_SECTORS`, `memory_bus` uses `src/sd_cache.v` in place of `src/sd_card.v`:
+
+- The buffer holds `SD_SECTORS` pages. The oldest one goes first.
+- `bus_halt` goes to 0 when the byte of the CPU is there. The other bytes of the page come while
+  the CPU runs. If the CPU needs another new page in this time, it waits for the end of the load.
+- A write does not use the reader, so it does not halt.
+
 The first load also starts the card. Without a card, the CPU waits and does not go on.
 
 ## Memory map

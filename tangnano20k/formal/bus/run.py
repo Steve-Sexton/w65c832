@@ -36,9 +36,14 @@ D = {
     'spi': Design({'spi': 'fv_spi'}, clocks=600000),
     'uart': Design({'uart': 'fv_uart'}, cpb=[1250, 234, 586, 256, 15], sim_cpb=15, clocks=400000),
     'memory_bus': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], clocks=20000),
+    # with the card reader sd_cache.v
+    'memory_bus_cache': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], ['SIM_memory_bus', 'SD_SECTORS=4'], clocks=20000),
     'bus_ram': Design({'memory_bus': 'fv_bus_ram', 'ram': 'fv_ram'}, ['bus_rules.v', 'models.v'], ['SIM_BUS', 'REAL_RAM']),
     'sd_card': Design({'sd_card': 'fv_sd_card'}, ['bus_rules.v'], ['SIM_BUS'],
                       cpb=[12000000, 67500000], sim_cpb=12000000, clocks=600000),
+    # The CLOCK and the number of sectors. The first one is the reader of the Tang Nano 20K.
+    'sd_cache': Design({'sd_cache': 'fv_sd_cache'}, ['bus_rules.v'], ['SIM_BUS'],
+                       cpb=[(67500000, 4), (12000000, 4), (12000000, 2)], sim_cpb=12000000, clocks=1600000),
     'peripherals': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'], ['SIM_BUS'],
                           cpb=[1250, 234], sim_cpb=15, clocks=800000),
     # peripherals with the color LED registers
@@ -47,7 +52,7 @@ D = {
     'w65c832': Design({'w65c832': 'fv_w65c832', 'addressing_mode': None, 'reg_mode': None},
                       ['bus_rules.v', '../fv_memory_bus.v'], ['FV_CPU', 'FV_STALL', 'TANG_NANO'], clocks=400000),
 }
-MODULE = {'bus_ram': 'memory_bus', 'peripherals_rgb': 'peripherals'}                  # top module, if it is not the name
+MODULE = {'bus_ram': 'memory_bus', 'memory_bus_cache': 'memory_bus', 'peripherals_rgb': 'peripherals'}                  # top module, if it is not the name
 
 
 def tool(name, args, cwd, ok=(0,)):
@@ -119,8 +124,12 @@ def prove(name, files, work, cpb):
     top = MODULE.get(name, name)
     defs = ' '.join('-D' + x for x in D[name].defines)
     param = {'uart': 'CLKS_PER_BIT', 'sd_card': 'CLOCK'}.get(name, 'UART_CLKS_PER_BIT')
-    param = f'chparam -set {param} {cpb} {top}; ' if cpb else ''
-    if name == 'memory_bus':
+    if name == 'sd_cache':
+        cpb = f'CLOCK {cpb[0]} -set SECTORS {cpb[1]}'
+        param, cpb = f'chparam -set {cpb} {top}; ', cpb.replace(' -set ', '_').replace(' ', '')
+    else:
+        param = f'chparam -set {param} {cpb} {top}; ' if cpb else ''
+    if name.startswith('memory_bus'):
         param = f'chparam -set ROM_FILE "fv_rom.hex" -set UART_CLKS_PER_BIT 77 -set CLOCK 88 {top}; '
     smt2 = f'{name}_{cpb}.smt2'
     (work / f'{name}_{cpb}.ys').write_text(
@@ -251,6 +260,10 @@ Proven for runs of any length, from power-up (induction over one clock):
                note starts within its half period. After reset the tone is off.
   sd_card      At 12 MHz (default) and 67.5 MHz. 512 byte buffer, real shift register and delays.
                The CPU gets the byte of the card at its address, for any address and card content. Commands, order, 80 clocks before CS.
+  sd_cache     The same for the reader with SECTORS sectors: 4 at 67.5 and 12 MHz, and 2 at 12 MHz. Also: the CPU
+               goes on 5 clocks after the card sent its byte, or earlier. A sector stays until SECTORS more loads
+               began. No load of a sector that is in the buffer. A load ends also when the CPU does not wait for it.
+               With it (design memory_bus_cache) a write to the card area does not reach the reader or halt the CPU.
 Assumed:
   - Inputs are synchronous to raw_clk. (tang20k_system.v has registers for uart_rx and the button.
     The core has none.) The UART line is high at power-up.

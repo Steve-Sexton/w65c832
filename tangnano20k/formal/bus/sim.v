@@ -66,7 +66,9 @@ wire step = !enable || waited;                          // the clock enable of t
 reg [23:0] addr = 0; reg [7:0] data = 0;
 wire halt; wire [7:0] q;
 reg [23:0] next; reg next_we;
-`ifdef SIM_sd_card
+`ifdef SIM_sd_cache
+wire stop = r[18:0] == 5 || (n > 200000 && n < 400000 && r[12:0] == 5 && dut.m_token);
+`elsif SIM_sd_card
 wire stop = r[17:0] == 5 || (n > 200000 && r[12:0] == 5 && dut.m_token);
 `else
 wire stop = r[17:0] == 5;
@@ -163,6 +165,34 @@ sd_card #(.CLOCK(`CPB)) dut (.address(addr), .data_out(q), .busy(halt), .enable(
   .spi_di(dut.m_need ? dut.m_di : r[6]), .spi_cs(), .spi_clk(), .spi_do(), .load_count());
 initial begin
   dut.spi_clk = 0; dut.spi_do = 0; dut.rx_buffer = $random;
+  dut.f_addr = 24'h5a75c3; dut.f_byte = 8'h2c;
+end
+always @(posedge clk) #1 case ($random & 7)             // bytes that matter come more often
+  0: dut.m_any = 8'h01;  1: dut.m_any = 8'hfe;  2: dut.m_any = 8'h00;  default: ;
+endcase
+`endif
+
+`ifdef SIM_sd_cache
+// Pages: the one of f_addr, the last 8 ones, and new ones. The CPU stays on a page for a while.
+reg [14:0] seen [0:7]; integer k = 0;
+initial for (k = 0; k < 8; k = k + 1) seen[k] = k * 7;
+always @(posedge clk) if (dut.m_cmd_end && dut.m_is_read) begin seen[k % 8] <= dut.n_page; k <= k + 1; end
+always @* begin
+  case (r[5:3])
+    0, 1: next = dut.f_addr;
+    2: next = n[17] || r[19:18] == 0 ? any(0) : { seen[r[8:6]], r[17:9] };
+    default: next = { seen[r[8:6]], r[17:9] };
+  endcase
+  if (r[31:20] > 200) next = { addr[23:9], dut.m_token && r[17] ? dut.m_count[8:0] + r[1:0] : r[16:8] };
+  if (r[31:20] > 200 && dut.f_addr[23:9] == addr[23:9] && r[19:18] == 0) next = dut.f_addr;
+  // Half of the time a page with one other bit in place of the one of f_addr, so that one goes.
+  if (n[17] && next[23:9] == dut.f_addr[23:9]) next[23] = ~next[23];
+  next_we = 0;
+end
+sd_cache #(.CLOCK(`CPB)) dut (.address(addr), .data_out(q), .busy(halt), .enable(enable), .clk(clk), .reset(reset),
+  .spi_di(dut.m_need ? dut.m_di : r[6]), .spi_cs(), .spi_clk(), .spi_do(), .load_count());
+initial begin
+  dut.spi_clk = 0; dut.rx_buffer = $random;
   dut.f_addr = 24'h5a75c3; dut.f_byte = 8'h2c;
 end
 always @(posedge clk) #1 case ($random & 7)             // bytes that matter come more often

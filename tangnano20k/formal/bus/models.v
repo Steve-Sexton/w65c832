@@ -41,3 +41,14 @@ assign load_count = any_count;
 assign { busy, spi_cs, spi_clk, spi_do } = pins;
 wire param_ok = CLOCK == 88;
 endmodule
+
+module sd_cache #(parameter CLOCK = 1, parameter SECTORS = 1) (input [23:0] address, output [7:0] data_out, output busy, output spi_cs,
+  output spi_clk, output spi_do, output [7:0] load_count, input spi_di, input enable, input clk, input reset);
+`ANYSEQ(8, any, clk)
+`ANYSEQ(8, any_count, clk)
+`ANYSEQ(4, pins, clk)
+assign data_out = any;
+assign load_count = any_count;
+assign { busy, spi_cs, spi_clk, spi_do } = pins;
+wire param_ok = CLOCK == 88 && SECTORS == 4;
+endmodule

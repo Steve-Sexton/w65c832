@@ -382,6 +382,10 @@ MODULES = {
     "rom_ram": (["rom.v", "ram.v"], [], [{}]),
     "memory_bus": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v"],
                    ["sd_card_model.v"], [{}]),
+    # -D: a define for all files
+    "sd_cache": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_cache.v", "spi.v", "uart.v"], ["sd_card_model.v"],
+                 [{"-DSD_SECTORS": 4, "-DRAW_CLK_HZ": 67500000}, {"-DSD_SECTORS": 4, "WAIT": 30},
+                  {"-DSD_SECTORS": 2}, {"-DSD_SECTORS": 8, "-DRAW_CLK_HZ": 27000000}]),
     "reset_bus": (BOARD, [], [{}, {"NO_POWER_UP": 1}]),
     "sd_miss": (BOARD, ["sd_card_model.v"], [{}]),
     "decoders": (["addressing_mode.v", "reg_mode.v"], [], [{}]),
@@ -397,15 +401,15 @@ def module_bench(name, srcdir, work, variants, log):
         pattern(os.path.join(work, "rom.txt"), 4096, lambda i: i * 11 + (i >> 8) + 3)
     if name in ("reset_bus", "sd_miss"):    # the bench writes its own program into the ROM
         pattern(os.path.join(work, "rom.txt"), 4096, lambda i: 0xEA)
-    if name == "memory_bus":
+    if name in ("memory_bus", "sd_cache"):
         pattern(os.path.join(work, "bus_rom.txt"), 4096, lambda i: i * 37 + (i >> 8))
-    if name in ("memory_bus", "sd_miss"):
+    if name in ("memory_bus", "sd_cache", "sd_miss"):
         pattern(os.path.join(work, "sd_image.txt"), 512 * 512, lambda i: i * 7 + (i >> 9) * 13 + 1)
     fails, info, checks, finished = [], [], 0, True
     for params in variants:
-        tag = "".join("_%s%s" % kv for kv in params.items())
+        tag = "".join("_%s%s" % kv for kv in params.items()).replace("-D", "")
         vvp = os.path.join(work, "tb%s.vvp" % tag)
-        flags = ["-Ptb_%s.%s=%s" % (name, k, v) for k, v in params.items()]
+        flags = [("%s=%s" % (k, v)) if k.startswith("-D") else "-Ptb_%s.%s=%s" % (name, k, v) for k, v in params.items()]
         must(["iverilog", "-g2012", "-DTANG_NANO", "-I.", "-s", "tb_" + name, "-o", vvp, *flags,
               os.path.join(TB, "tb_%s.v" % name)] + [os.path.join(TB, f) for f in extra] + rtl,
              cwd=srcdir, log="compile_" + log + tag)
@@ -445,6 +449,13 @@ MODULE_MUTANTS = {
     "sd_page_bit_23": ("memory_bus", "sd_card.v", "current_page == { 1'b0, page }",
                        "{ current_page[15], current_page[13:0] } == page[13:0]"),
     "sd_cmd0_checksum": ("memory_bus", "sd_card.v", "8'h95", "8'h00"),
+    "sdc_waits_for_sector": ("sd_cache", "sd_cache.v",
+                             "(state == STATE_DATA && oldest == i && address[8:0] < filled)", "1'b0"),
+    "sdc_byte_too_early": ("sd_cache", "sd_cache.v", "address[8:0] < filled", "address[8:0] <= filled"),
+    "sdc_newest_goes": ("sd_cache", "sd_cache.v", "oldest <= oldest + 1;", ""),
+    "sdc_page_bit_23": ("sd_cache", "sd_cache.v", "pages[i*15 +: 15] == page", "pages[i*15 +: 14] == page[13:0]"),
+    "sdc_places_mixed": ("sd_cache", "sd_cache.v", "place = place | n;", "place = n >> 1;"),
+    "sdc_write_loads": ("sd_cache", "memory_bus.v", "(flash_rom_enable && !write_enable)", "(flash_rom_enable)"),
     "wait_not_reset": ("reset_bus", "w65c832.v", "if (!button_reset) waited <= 1;", "if (0) waited <= 1;"),
     "sd_miss_no_wait": ("sd_miss", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
                         "assign cpu_enable = 1;"),

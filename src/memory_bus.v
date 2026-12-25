@@ -103,7 +103,12 @@ wire peripherals_enable;
 assign peripherals_enable = (bank == 2 && upper_page == 0) && bus_enable;
 
 wire flash_rom_busy;
+`ifdef SD_SECTORS
+// The card is read only. With sd_cache.v a write to it does not load a sector.
+assign bus_halt = flash_rom_enable && !write_enable && flash_rom_busy;
+`else
 assign bus_halt = flash_rom_enable && flash_rom_busy;
+`endif
 
 // Based on the selected bank of memory (address[14:13]) select if
 // memory should read from ram.v, rom.v, peripherals.v.
@@ -184,7 +189,15 @@ ram ram_1(
 );
 */
 
+// The define SD_SECTORS sets the number of sectors in the buffer of the card
+// reader: 2, 4, 8 ... Without it the reader holds one sector.
+`ifdef SD_SECTORS
+sd_cache #(.CLOCK (CLOCK), .SECTORS (`SD_SECTORS)) sd_card_0(
+  .enable      (flash_rom_enable && !write_enable),
+`else
 sd_card #(.CLOCK (CLOCK)) sd_card_0(
+  .enable      (flash_rom_enable),
+`endif
   .address     (address[23:0]),
   .data_out    (flash_rom_data_out),
   .busy        (flash_rom_busy),
@@ -194,7 +207,6 @@ sd_card #(.CLOCK (CLOCK)) sd_card_0(
   .spi_di      (sd_card_do),
   //.debug       (debug),
   .load_count  (load_count),
-  .enable      (flash_rom_enable),
   .clk         (raw_clk),
   .reset       (reset)
 );

@@ -8,7 +8,8 @@
 module sd_card_model
 #(parameter IMAGE_FILE = "build/sd_image.txt",
   parameter BLOCKS     = 512,
-  parameter INIT_BUSY  = 2)
+  parameter INIT_BUSY  = 2,
+  parameter WAIT       = 2)         // 0xFF bytes between R1 and the token
 (
   input  sclk,
   input  mosi,
@@ -68,7 +69,7 @@ always @(posedge sclk) if (!cs_n) begin
              end
           17: begin
                push(8'h00);
-               push(8'hff); push(8'hff);
+               for (k = 0; k < WAIT; k = k + 1) push(8'hff);
                push(8'hfe);
                for (k = 0; k < 512; k = k + 1) push(image[(arg + k) % (BLOCKS*512)]);
                push(8'h12); push(8'h34);               // CRC (ignored)
