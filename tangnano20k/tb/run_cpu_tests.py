@@ -330,6 +330,28 @@ MUTANTS = {
 }
 
 
+def run_until_found(vvp, cwd, known=()):
+    """Run a bench on a broken source, up to its third FAIL line that is not in known. Returns
+    these lines and all of the output. Without this stop a broken core can take hours: it runs
+    into the timeout of each check."""
+    # -i: unbuffered
+    proc = subprocess.Popen(["vvp", "-i", "-n", vvp], cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace")
+    watchdog = threading.Timer(1800, proc.kill)
+    watchdog.start()
+    fails, out = [], []
+    for line in proc.stdout:
+        out.append(line)
+        if line.startswith("FAIL") and line.strip() not in known:
+            fails.append(line.strip())
+            if len(fails) >= 3:
+                break
+    proc.kill()
+    proc.wait()
+    watchdog.cancel()
+    return fails, "".join(out)
+
+
 def run_mutant(name):
     """PASS means tb_irq reported a failure for the broken core."""
     file, old, new = MUTANTS[name]
@@ -344,21 +366,7 @@ def run_mutant(name):
     vvp = os.path.join(work, "tb_irq.vvp")
     must(["iverilog", "-g2012", "-DTANG_NANO", "-I.", "-s", "tb_irq", "-o", vvp,
           os.path.join(TB, "tb_irq.v")] + CPU, cwd=work, log="compile_mutant_" + name)
-    # -i: unbuffered, so the run can stop at the third FAIL line (a broken core can
-    # otherwise take hours: every sweep offset runs to its timeout).
-    proc = subprocess.Popen(["vvp", "-i", "-n", vvp], cwd=work, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, errors="replace")
-    watchdog = threading.Timer(1800, proc.kill)
-    watchdog.start()
-    fails = []
-    for line in proc.stdout:
-        if line.startswith("FAIL"):
-            fails.append(line.strip())
-            if len(fails) >= 3:
-                break
-    proc.kill()
-    proc.wait()
-    watchdog.cancel()
+    fails, _ = run_until_found(vvp, work)
     return bool(fails), "caught" if fails else "NOT caught", " | ".join(fails[:2])
 
 
@@ -386,8 +394,9 @@ MODULES = {
 }
 
 
-def module_bench(name, srcdir, work, variants, log):
-    """Compile and run tb_<name>. Returns (FAIL lines, INFO lines, checks, finished)."""
+def module_bench(name, srcdir, work, variants, log, known=None):
+    """Compile and run tb_<name>. Returns (FAIL lines, INFO lines, checks, finished).
+    known: the FAIL lines of the real source, for a run on a broken one. See run_until_found."""
     rtl, extra, _ = MODULES[name]
     os.makedirs(work, exist_ok=True)
     if name == "rom_ram":
@@ -407,8 +416,12 @@ def module_bench(name, srcdir, work, variants, log):
         must(["iverilog", "-g2012", "-DTANG_NANO", "-I.", "-s", "tb_" + name, "-o", vvp, *flags,
               os.path.join(TB, "tb_%s.v" % name)] + [os.path.join(TB, f) for f in extra] + rtl,
              cwd=srcdir, log="compile_" + log + tag)
-        _, out = sh(["vvp", "-n", vvp], cwd=work, log=log + tag)
         where = " [%s]" % tag[1:] if tag else ""
+        if known is None:
+            _, out = sh(["vvp", "-n", vvp], cwd=work, log=log + tag)
+        else:
+            _, out = run_until_found(vvp, work, [line.removesuffix(where) for line in known if line.endswith(where)])
+            write(os.path.join(BUILD, "logs", log + tag + ".log"), out)
         fails += [l + where for l in out.splitlines() if l.startswith("FAIL")]
         info += [l[6:] + where for l in out.splitlines() if l.startswith("INFO: ")]
         m = re.search(r"\((\d+) checks\)", out)
@@ -488,21 +501,28 @@ MODULE_MUTANTS = {
 }
 
 
-def run_module_mutant(name):
+def mutant_variants(bench):
+    return [{"CPB": 234}] if bench == "uart" else MODULES[bench][2]
+
+
+def run_real_module(bench):
+    """The FAIL lines of the real source, one time for all mutants of a bench."""
+    return module_bench(bench, SRC, os.path.join(BUILD, "mutants", "base_" + bench), mutant_variants(bench), "base_" + bench)[0]
+
+
+def run_module_mutant(name, base):
     """PASS means the broken source gives a FAIL line that the real source does not."""
     bench, file, old, new = MODULE_MUTANTS[name]
     work = os.path.join(BUILD, "mutants", name)
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(SRC, os.path.join(work, "src"))
-    variants = [{"CPB": 234}] if bench == "uart" else MODULES[bench][2]
-    base = module_bench(bench, SRC, os.path.join(work, "base"), variants, "base_" + name)[0]
     p = os.path.join(work, "src", file)
     text = read(p)
     if text.count(old) != 1:
         return False, "-", "text to break not found once: " + old
     write(p, text.replace(old, new))
     fails, _, _, finished = module_bench(bench, os.path.join(work, "src"), os.path.join(work, "run"),
-                                         variants, "mutant_" + name)
+                                         mutant_variants(bench), "mutant_" + name, base)
     new_fails = [f for f in fails if f not in base]
     caught = bool(new_fails) or not finished
     return caught, "caught" if caught else "NOT caught", " | ".join(new_fails[:2])
@@ -528,7 +548,7 @@ def main():
     jobs["sd_sectors"] = run_sd_sectors
     if opt.mutants:
         jobs = {"mutant_" + n: (lambda n=n: run_mutant(n)) for n in MUTANTS}
-        jobs.update({"mutant_" + n: (lambda n=n: run_module_mutant(n)) for n in MODULE_MUTANTS})
+        jobs.update({"mutant_" + n: None for n in MODULE_MUTANTS})
     jobs = {n: f for n, f in jobs.items() if opt.only in n}
 
     if any(n in KLAUS for n in jobs):
@@ -551,13 +571,23 @@ def main():
         return ok
 
     # The variants of the modules come first: the 5 baud rates of tb_uart are the longest
-    # simulations. The threads of waiting only wait for them and print the results.
-    with ThreadPoolExecutor(3) as pool, ThreadPoolExecutor(len(MODULES)) as waiting:
-        done = []
+    # simulations. The threads of waiting only wait for other jobs.
+    with ThreadPoolExecutor(3) as pool, ThreadPoolExecutor(len(MODULES) + len(MODULE_MUTANTS)) as waiting:
+        done, real = [], {}
+
+        def after(base, name):
+            base.exception()                    # only wait. The job shows it
+            return pool.submit(timed, ("mutant_" + name, lambda: run_module_mutant(name, base.result()))).result()
+
         for name in MODULES:
             if "tb_" + name in jobs:
                 variants = [pool.submit(run_variant, name, k) for k in range(len(MODULES[name][2]))]
                 done.append(waiting.submit(timed, ("tb_" + name, lambda n=name, v=variants: module_result(n, v))))
+        for name, (bench, *_) in MODULE_MUTANTS.items():
+            if "mutant_" + name in jobs:
+                if bench not in real:
+                    real[bench] = pool.submit(run_real_module, bench)
+                done.append(waiting.submit(after, real[bench], name))
         done += [pool.submit(timed, job) for job in jobs.items() if job[1]]
         results = [d.result() for d in done]
     failed = results.count(False)
