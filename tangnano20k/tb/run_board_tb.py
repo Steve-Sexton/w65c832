@@ -26,6 +26,7 @@
 Works in a temporary folder and deletes it.
 """
 import collections
+import glob
 import json
 import os
 import re
@@ -50,6 +51,7 @@ except ImportError:                 # the simulation does not need pyserial
     sys.modules["serial.tools"].list_ports = sys.modules["serial.tools.list_ports"]
 import board  # noqa: E402
 import build  # noqa: E402
+import fast_build  # noqa: E402
 import iotest_board  # noqa: E402
 import make_vectors  # noqa: E402
 import run_cpu_tests  # noqa: E402
@@ -62,22 +64,32 @@ SYSTEM = ["tang20k_system.v", "cpu_clock.v", "ws2812.v"]
 RTL = ["cputest_top.v", "serial.v", "ws2812.v"]
 
 
-def compile_bench(folder, bench, memory, name="", changes=()):
+def copy_sources(folder, name, changes):
     """changes: (file, text, new text) for a copy of the sources, in its own folder."""
-    out = os.path.join(folder, bench + name + ".vvp")
-    source = run_cpu_tests.SRC
-    if changes:
-        source = os.path.join(folder, bench + name)
-        shutil.copytree(run_cpu_tests.SRC, source)
+    source = os.path.join(folder, name)
+    shutil.copytree(run_cpu_tests.SRC, source)
     for file, old, new in changes:
         text = run_cpu_tests.read(os.path.join(source, file))
         if text.count(old) != 1:
             raise RuntimeError("%s: text found %d times in %s: %s" % (name, text.count(old), file, old))
         run_cpu_tests.write(os.path.join(source, file), text.replace(old, new))
+    return source
+
+
+def compile_bench(folder, bench, memory, name="", changes=()):
+    out = os.path.join(folder, bench + name + ".vvp")
+    source = copy_sources(folder, bench + name, changes) if changes else run_cpu_tests.SRC
     subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-I.", "-s", bench, "-o", out,
                     os.path.join(TB, bench + ".v")] + RTL + [memory] + run_cpu_tests.CPU,
                    cwd=source, check=True)
     return out
+
+
+def fast_bench(work, bench, sources, objects, *flags):
+    """The bench in Verilator, for a design with a defect. It is about 10 times faster than vvp,
+    but a signal that nobody set is 0 there, not x. So the design as it is runs in vvp."""
+    shutil.copy(os.path.join(TB, bench + ".v"), work)
+    return fast_build.compile_bench(work, bench, [bench + ".v", *sources], ["-DTANG_NANO", "-DRGB_LED", "-I.", *flags], objects)
 
 
 def simulate(folder, vvp, *args):
@@ -352,9 +364,13 @@ def link_groups(link, build, vectors):
 def tb_link(folder, build, vectors, number):
     """The PC tools on a build, or on one with a defect in the CPU."""
     _, name, expected, *change = CPU_DEFECTS[number] if number >= 0 else (0, "", [])
-    vvp = compile_bench(folder, "tb_link", build + "_memory_bus.v", "%s%d" % (build, number),
-                        FAST + ([tuple(change)] if change else []))
-    link = SimLink(["vvp", "-n", vvp])
+    memory, full_name = build + "_memory_bus.v", "%s%d" % (build, number)
+    changes = FAST + ([tuple(change)] if change else [])
+    if change and fast_build.has_msvc():
+        work = copy_sources(folder, "tb_link" + full_name, changes)
+        link = SimLink([fast_bench(work, "tb_link", RTL + [memory] + run_cpu_tests.CPU, folder)])
+    else:
+        link = SimLink(["vvp", "-n", compile_bench(folder, "tb_link", memory, full_name, changes)])
     try:
         failed, count = link_groups(link, build, vectors)
     finally:
@@ -390,6 +406,9 @@ IO_DEFECTS = [
     ([11], "ws2812.v", "T0_HIGH = 11", "T0_HIGH = 5"),
     ([11], "peripherals.v", "data_out <= rgb_value[15:8];", "data_out <= rgb_value[23:16];"),
 ]
+# Defects with a pin that nothing drives. Only Icarus Verilog knows the value z.
+OPEN_PINS = [n for n, defect in enumerate(IO_DEFECTS, 1) if defect[3] in (".sclk     ()", ".I(led_d), .O(led_p), .OEN(6'h20)")]
+assert len(OPEN_PINS) == 2
 
 
 def iotest(folder, number):
@@ -409,10 +428,20 @@ def iotest(folder, number):
             text = text.replace(*changed[1:])
         with open(os.path.join(work, name), "w") as fp:
             fp.write(text)
-    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", *SYSTEM_DEFINES, "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
-                    "-Ptb_iotest.ROM=\"../build/iotest.txt\"", "-o", "io.vvp",
-                    os.path.join(TB, "tb_iotest.v"), os.path.join(TB, "gowin_prims_sim.v")] + names, cwd=work, check=True)
-    simulate(work, "io.vvp")
+    prims = os.path.join(TB, "gowin_prims_sim.v")
+    rom = "=\"../build/iotest.txt\""
+    if number and number not in OPEN_PINS and fast_build.has_msvc():
+        # Verilator looks for a source in the -I folders first, so the files without the defect
+        # must not be in one of them.
+        for path in glob.glob(os.path.join(run_cpu_tests.SRC, "*.vinc")):
+            shutil.copy(path, work)
+        command = [fast_bench(work, "tb_iotest", [prims, *names], folder, *SYSTEM_DEFINES, "-GROM" + rom)]
+    else:
+        subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", *SYSTEM_DEFINES, "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
+                        "-Ptb_iotest.ROM" + rom, "-o", "io.vvp",
+                        os.path.join(TB, "tb_iotest.v"), prims] + names, cwd=work, check=True)
+        command = ["vvp", "-n", "io.vvp"]
+    subprocess.run(command, cwd=work, capture_output=True, text=True)
     with open(os.path.join(work, "iotest_out.txt"), encoding="latin-1", newline="") as fp:
         text = fp.read()
     lines = []
