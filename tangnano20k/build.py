@@ -35,7 +35,7 @@ if os.path.isdir(SUITE):
 DEVICE = "GW2AR-LV18QN88C8/I7"
 CPU = ["../src/" + f for f in ("w65c832.v", "addressing_mode.v", "reg_mode.v")]
 SYSTEM = ["../src/" + f for f in ("memory_bus.v", "peripherals.v", "ram.v", "rom.v",
-                                  "sd_card.v", "spi.v", "uart.v")]
+                                  "sd_card.v", "sd_cache.v", "spi.v", "uart.v")]
 VIDEO = ["rtl/video/" + f for f in ("hdmi_phy.v", "tmds_encoder.v", "vid_dpram.v", "video_clocks.v",
                                     "text_core.v", "video_timing.v")]
 BOARD = ["rtl/tang20k_system.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]
@@ -63,7 +63,8 @@ DEFINES = "-DTANG_NANO -DRGB_LED"
 # The clock of the CPU and of the parts around it, from a PLL (rtl/cpu_clock.v). Steps of
 # 13.5 MHz. tang20k.sdc has the same clock for nextpnr. The other designs run at 27 MHz.
 CPU_CLOCK = 67500000
-FAST = " -DRAW_CLK_HZ=%d" % CPU_CLOCK
+# SD_SECTORS: src/sd_cache.v keeps 4 sectors of the SD card. They fit in one block RAM.
+FAST = " -DRAW_CLK_HZ=%d -DSD_SECTORS=4" % CPU_CLOCK
 MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "iotest": FAST}
 # The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
 # Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.

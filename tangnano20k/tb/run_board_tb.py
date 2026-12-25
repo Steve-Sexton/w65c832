@@ -20,7 +20,7 @@
                with 9 defects. The clock must be the one in tang20k.sdc
   build.py     it must stop when nextpnr did not check the clock of the design
   tb_iotest    whole design with SD card model, SPI, speaker, color LED; also
-               with 18 defects, each of which must fail its own groups and no other
+               with 20 defects, each of which must fail its own groups and no other
   tb_irqtest is also run with a defect that only an IRQ next to 42 FB can find.
 
 Works in a temporary folder and deletes it.
@@ -56,7 +56,8 @@ import run_cpu_tests  # noqa: E402
 import singlestep_board  # noqa: E402
 
 
-CLOCK = "-DRAW_CLK_HZ=%d" % build.CPU_CLOCK
+# What build.py gives the system and iotest designs: the clock and the card reader.
+SYSTEM_DEFINES = build.MORE_DEFINES["system"].split()
 SYSTEM = ["tang20k_system.v", "cpu_clock.v", "ws2812.v"]
 RTL = ["cputest_top.v", "serial.v", "ws2812.v"]
 
@@ -369,13 +370,15 @@ IO_DEFECTS = [
     ([1, 11], "peripherals.v", "(spi_tx_buffer_0),", "(spi_tx_buffer_0 & 8'h7f),"),
     ([2], "peripherals.v", "speaker_value_m <= ~speaker_toggle", "speaker_value_m <= speaker_toggle"),
     ([2], "peripherals.v", "speaker_value_m <= ~speaker_toggle", "speaker_value_m <= 0"),
-    ([3], "sd_card.v", "<= address[23:16]", "<= { 1'b0, address[22:16] }"),
-    ([3], "sd_card.v", "current_page == { 1'b0, page }", "{ current_page[15], current_page[13:0] } == page[13:0]"),
-    ([4], "sd_card.v", "load_count <= load_count + 1", "load_count <= load_count + 2"),
+    ([3], "sd_cache.v", "{ 16'h5100, page", "{ 16'h5100, 1'b0, page[13:0]"),
+    ([3], "sd_cache.v", "pages[i*15 +: 15] == page", "pages[i*15 +: 14] == page[13:0]"),
+    ([4], "sd_cache.v", "load_count <= load_count + 1", "load_count <= load_count + 2"),
+    ([4], "sd_cache.v", "oldest <= oldest + 1;", ""),
+    ([4], "memory_bus.v", "(flash_rom_enable && !write_enable)", "(flash_rom_enable)"),
     ([5], "iotest_top.v", "(a[7:0] & a[15:8])", "(a[7:0] & a[15:8]) + (a == 24'h123700)"),
     ([6], "w65c832.v", "16'hfffa, 16'hffea, 16'hffda", "16'hfffa, 16'hffe8, 16'hffda"),
     ([6], "w65c832.v", "flags[FLAG_E8] <= flag_c;", "flags[FLAG_E8] <= flag_c || (!flag_v && !is_emulation_8);"),
-    ([3, 4, 5, 6, 7, 9, 11], "sd_card.v", "8'h95", "8'h00"),
+    ([3, 4, 5, 6, 7, 9, 11], "sd_cache.v", "48'h400000000095", "48'h400000000000"),
     ([8], "peripherals.v", ".sclk     (spi_clk_0)", ".sclk     ()"),
     # not divisor 3: the program reads the measured values with it
     ([8], "spi.v", "assign step = divisor == 0 ||", "assign step = divisor < 3 ||"),
@@ -394,7 +397,7 @@ def iotest(folder, number):
     work = os.path.join(folder, "iotest%d" % number)
     os.makedirs(work)
     rtl = ["iotest_top.v"] + SYSTEM
-    names = rtl + run_cpu_tests.BOARD
+    names = rtl + run_cpu_tests.BOARD + ["sd_cache.v"]
     expected, *changed = IO_DEFECTS[number - 1] if number else ([], "", "", "")
     for name in names:
         with open(os.path.join(HERE, "rtl", name) if name in rtl
@@ -406,7 +409,7 @@ def iotest(folder, number):
             text = text.replace(*changed[1:])
         with open(os.path.join(work, name), "w") as fp:
             fp.write(text)
-    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", CLOCK, "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
+    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", *SYSTEM_DEFINES, "-I", run_cpu_tests.SRC, "-s", "tb_iotest",
                     "-Ptb_iotest.ROM=\"../build/iotest.txt\"", "-o", "io.vvp",
                     os.path.join(TB, "tb_iotest.v"), os.path.join(TB, "gowin_prims_sim.v")] + names, cwd=work, check=True)
     simulate(work, "io.vvp")
@@ -451,8 +454,8 @@ TIME_DEFECTS = [
     ("the CPU is in reset", "tang20k_system.v", "(~(s1_sync[1] || reset))", "(~s1_sync[1])"),
     ("reset ends at an edge", "cpu_clock.v", "assign reset = unlocked[1];", "assign reset = !locked;"),
     ("UART baud rate", "tang20k_system.v", "(CLOCK + 57600) / 115200", "234"),
-    ("SD clock while the card starts, ns", "sd_card.v", "INIT_DELAY = CLOCK / 200000", "INIT_DELAY = 60"),
-    ("time for the answer of the card", "sd_card.v", "(CLOCK + 24999999) / 25000000 - 2", "0"),
+    ("SD clock while the card starts, ns", "sd_cache.v", "SLOW = CLOCK / 200000 + 2", "SLOW = 62"),
+    ("time for the answer of the card", "sd_cache.v", "(CLOCK + 24999999) / 25000000", "2"),
     ("pitch of the note", "peripherals.v", "assign tone_step = phase < 12000;", "assign tone_step = 1;"),
     ("LED high time", "tang20k_system.v", "ws2812 #(.CLOCK (CLOCK))", "ws2812"),
 ]
@@ -463,7 +466,7 @@ def times(folder, number):
     work = os.path.join(folder, "times%d" % number)
     os.makedirs(work)
     rtl = ["tang20k_top.v"] + SYSTEM
-    names = rtl + run_cpu_tests.BOARD
+    names = rtl + run_cpu_tests.BOARD + ["sd_cache.v"]
     expected, *changed = TIME_DEFECTS[number - 1] if number else ("", "", "", "")
     for name in names:
         text = run_cpu_tests.read(os.path.join(HERE, "rtl" if name in rtl else run_cpu_tests.SRC, name))
@@ -474,7 +477,7 @@ def times(folder, number):
         run_cpu_tests.write(os.path.join(work, name), text)
     build.assemble(os.path.join(TB, "tb_times.asm"), os.path.join(work, "times"))
     hex_file(os.path.join(work, "times_sd.txt"), bytes((a * 29 + (a >> 8) * 7 + 53) & 255 for a in range(97 * 512)))
-    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", CLOCK, "-I", run_cpu_tests.SRC, "-s", "tb_times",
+    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", *SYSTEM_DEFINES, "-I", run_cpu_tests.SRC, "-s", "tb_times",
                     "-o", "times.vvp"] + [os.path.join(TB, name) for name in (
                         "tb_times.v", "gowin_prims_sim.v", "sd_card_model.v")] + names, cwd=work, check=True)
     out = simulate(work, "times.vvp")

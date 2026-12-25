@@ -196,17 +196,28 @@ sector:
   cmp.b #SECTORS
   bne sector
 
-  ;; Two sectors in turn: 16 loads. The same sector again: none.
+  ;; The buffer holds 4 sectors. 5 sectors in turn, 4 times: 20 loads. The last 4 again:
+  ;; none. A write: none, and it throws no sector out.
   lda LOADS
   sta VALUE
-  ldy.l #8
+  ldy.l #4
 swap:
   lda.l 0x034200
   lda.l 0x056400
+  lda.l 0x078600
+  lda.l 0x09a800
+  lda.l 0x0bca00
   dey
   bne swap
-  lda.l 0x056401
+  lda.l 0x0bcbff         ; its last byte: no load runs after this
+  sta.l 0x034200
+  sta.l 0x0dee00
+  sta.l 0x034200
+  sta.l 0x0dee00
   lda.l 0x0565ff
+  lda.l 0x078601
+  lda.l 0x09a9ff
+  lda.l 0x0bca01
   lda LOADS
   sec
   sbc VALUE

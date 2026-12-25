@@ -17,7 +17,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | You changed | Run first | Then on the board |
 |---|---|---|
 | CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
-| Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `spi.v`, `sd_card.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
+| Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `spi.v`, `sd_card.v`, `sd_cache.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
 | PC tools: `tools/board.py`, `singlestep_board.py`, `make_vectors.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
 | Board top level and clock: `rtl/tang20k_top.v`, `tang20k_system.v`, `cpu_clock.v`, `iotest_top.v`, `ws2812.v`, `tang20k.sdc` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
 | CPU test designs: `rtl/cputest_*.v`, `rtl/sst_memory_bus.v`, `rtl/serial.v` | `tb/run_board_tb.py` | `board.py`, `singlestep_board.py` |
@@ -176,7 +176,7 @@ python formal/bus/run.py
 
 **Needs:** OSS CAD Suite.
 
-**Checks:** `memory_bus`, RAM, ROM, UART, SPI, the registers, the SD card reader
+**Checks:** `memory_bus`, RAM, ROM, UART, SPI, the registers, both SD card readers
 and the bus side of the CPU. It has three parts:
 
 1. A proof for runs of any length (induction).
@@ -207,7 +207,8 @@ images.
 - Small opcode programs, interrupts, and the decoders.
 - Klaus functional, 65C02 extended, decimal and interrupt suites.
 - The programs in `qa/`.
-- UART, SPI, registers, RAM, ROM, memory bus, SD card reader and reset.
+- UART, SPI, registers, RAM, ROM, memory bus, both SD card readers and reset. `tb_sd_cache` compares
+  each load with a model of the buffer.
 - A new sector of the SD card halts the CPU, and a clock without an access follows each access
   (`tb_sd_miss`).
 
@@ -275,7 +276,7 @@ SingleStepTests. It does not need the board.
 | `tb_ws2812` | The color LED driver at 27 and at 67.5 MHz: WS2812B times, bit order, color held in a frame. Also with 6 defects |
 | `tb_times` | The full `system` design from the 27 MHz pin, with a model of the PLL. It measures on the pins: the CPU clock, the end of the reset, the baud rate, the SPI and SD card clocks, 3 notes and the color LED. The SD card and the pins have a delay. Also with 9 defects |
 | `build.py` | It stops when nextpnr did not check the clock of the design, for example without the `.sdc` file |
-| `tb_iotest` | The full design with test devices, at 67.5 MHz and with a delay in each pin. Also with 18 defects |
+| `tb_iotest` | The full design with test devices, at 67.5 MHz and with a delay in each pin. Also with 20 defects |
 
 **Does not check:** synthesis, timing or the real board.
 
@@ -316,6 +317,32 @@ another program, because that simulation is too slow for a complete picture.
 
 **Does not check:** a real screen, the cable, the USB serial port, or a real SD card.
 
+## Benchmark: how fast do programs run?
+
+```
+python tb/bench/run.py
+python tb/bench/run.py --json old.json          before your change
+python tb/bench/run.py --compare old.json       after it
+python tb/bench/run.py --only card --profile    where the clocks go
+```
+
+**Needs:** Verilator, g++, naken_asm and the Klaus sources.
+
+**Time:** 1 to 3 minutes. The full Klaus test needs most of it.
+
+**Shows:** clocks, instructions, bus accesses, clocks in a bus halt and sector loads of 12 fixed
+programs: Klaus, the Mandelbrot of `test/winbond_lcd.asm`, block moves, serial output, and code and
+data on the SD card. It simulates the real core and the real `memory_bus` with the settings of
+`system`. The numbers are simulated clocks, so they are the same on each PC.
+
+Each program must also give the right result and the right number of instructions. If you change
+how the CPU steps, look at the two probe lines at the end of `tb/bench/bench_top.v`.
+
+`--define SD_SECTORS=-` measures the reader with one sector (`src/sd_card.v`). `--wait 400` is a
+card that needs about 0.3 ms before each sector.
+
+**Does not show:** the time of a real SD card. The card model answers at once.
+
 ## Self tests: does the test catch a broken core?
 
 These break **copies** of the source on purpose. `src/` does not change.
@@ -323,9 +350,9 @@ These break **copies** of the source on purpose. `src/` does not change.
 | Command | What must happen |
 |---|---|
 | `python formal/run.py` | 55 mutations fail (part of the normal run) |
-| `python formal/bus/run.py` | 115 defects fail (part of the normal run) |
-| `python tb/run_board_tb.py <vectors>` | 6 driver defects, 9 clock defects, 18 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
-| `python tb/run_cpu_tests.py --mutants` | 24 broken copies are caught. Runs only the mutants |
+| `python formal/bus/run.py` | 142 defects fail (part of the normal run) |
+| `python tb/run_board_tb.py <vectors>` | 6 driver defects, 9 clock defects, 20 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
+| `python tb/run_cpu_tests.py --mutants` | 30 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
 

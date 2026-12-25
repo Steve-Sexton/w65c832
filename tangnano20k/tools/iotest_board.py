@@ -72,8 +72,8 @@ def judge(text, first_note=60, sectors=17, show=print):
     got = values("sector")
     check("SD card: %d sectors of 512 bytes, every address bit" % len(got), got == want,
           "" if got == want else " first wrong: %s" % [x for x in zip(got, want) if x[0] != x[1]][:1])
-    check("SD card: 16 loads for 16 changes, none for the same sector", values("loads") == [["10"]],
-          "" if values("loads") == [["10"]] else " %s" % values("loads"))
+    check("SD card: 20 loads for 5 sectors in turn, none for the last 4 or for a write", values("loads") == [["14"]],
+          "" if values("loads") == [["14"]] else " %s" % values("loads"))
     want = [["%08X" % checksum(0x1235c1, 600)]]
     check("block move of 600 bytes from the SD card to RAM", values("move") == want)
     got = " ".join(sum(values("vectors"), []))

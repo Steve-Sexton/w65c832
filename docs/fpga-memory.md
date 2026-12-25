@@ -52,8 +52,8 @@ are a 9th bit for each byte. A block that is only partly filled is still used.
 |---|---|---|---|---|
 | `system`, `iotest` | RAM, 4 KB | 2 | 36 Kbit | 32 Kbit |
 | | ROM, 4 KB | 2 | 36 Kbit | 32 Kbit |
-| | SD card page buffer, 512 bytes | 1 | 18 Kbit | 4 Kbit |
-| | **Total** | **5** | **90 Kbit** | **68 Kbit** |
+| | SD card buffer, 4 pages of 512 bytes | 1 | 18 Kbit | 16 Kbit |
+| | **Total** | **5** | **90 Kbit** | **80 Kbit** |
 | `cputest` | RAM, 64 KB (32 parts of 2 KB) | 32 | 576 Kbit | 512 Kbit |
 | `sst` | Nothing | 0 | 0 | 0 |
 | `monitor` | RAM, 8 KB | 4 | 72 Kbit | 64 Kbit |
@@ -87,7 +87,7 @@ The CPU has 24 address bits, so it can address 16 MB (16,384 KB).
 | 0x000000 to 0x003FFF | RAM | 4 KB of block RAM, repeated 4 times |
 | 0x004000 to 0x007FFF | ROM | 4 KB of block RAM, repeated 4 times |
 | 0x008000 to 0x00BFFF | Peripheral registers | No memory block. The registers repeat every 64 bytes |
-| 0x00C000 to 0xFFFFFF | SD card only, read only | 16,336 KB on the card, through the 512 byte buffer |
+| 0x00C000 to 0xFFFFFF | SD card only, read only | 16,336 KB on the card, through a buffer of 512 bytes (`system`: 4 x 512 bytes) |
 
 - No card: a read from the SD range waits and does not end.
 - In `iotest`, the card model computes each byte. It does not store them.

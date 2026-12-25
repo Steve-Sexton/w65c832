@@ -117,6 +117,9 @@ These times follow `CPU_CLOCK`:
 | Speaker notes | The right pitch |
 | Color LED | The WS2812B times |
 
+The SD card reader keeps the last 4 pages of 512 bytes (`SD_SECTORS` in `build.py`). See
+[../README.md](../README.md#memory-map).
+
 These times are in clocks, so they are shorter than at 27 MHz:
 
 - **SPI ports.** Select the divisor for your device:
