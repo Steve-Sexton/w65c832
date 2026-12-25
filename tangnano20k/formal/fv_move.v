@@ -9,11 +9,14 @@
 //                  the next opcode, move complete (f_case = 1, only at k = A0)
 //                  this opcode, interrupt waiting (f_case = 2)
 //
+// With DEBUG_PORT, dbg_stop = 1 ends the move after a byte in the same way as an
+// interrupt, so it is one more reason for case 2.
+//
 // After case 2 the RTI starts the instruction again, with A, X, Y as they are:
 // the entry proof shows that the rest of the same move follows.
 // k grows by 1 for each byte and stops at A0, so the instruction ends after
 // exactly A0 + 1 bytes.
-module fv_move (input clk, input irq, input nmi);
+module fv_move (input clk, input irq, input nmi, input stop);
 
 (* anyconst *) wire [7:0] f_op;
 (* anyconst *) wire f_part;
@@ -22,6 +25,9 @@ module fv_move (input clk, input irq, input nmi);
 
 w65c832 dut (
   .raw_clk(clk), .irq(irq), .nmi(nmi),
+`ifdef DEBUG_PORT
+  .dbg_stop(stop), .dbg_mem_address(24'd0), .dbg_mem_data_in(8'd0), .dbg_mem_write(1'b0),
+`endif
   .button_reset(1'b1), .button_halt(1'b1), .button_program_select(1'b1), .button_0(1'b1),
   .sd_card_do(1'b0), .spi_miso_0(1'b0), .spi_miso_1(1'b0), .uart_rx_0(1'b1)
 );
@@ -121,7 +127,11 @@ reg irq_seen = 0;                  // an interrupt waits in the last step of the
 reg early = 0;
 always @(posedge clk) begin
   t <= t + 1;
-  irq_seen <= \dut.nmi_pending || (irq && !i_p[2]);     // I from before the MVN or MVP
+  irq_seen <= \dut.nmi_pending || (irq && !i_p[2])      // I from before the MVN or MVP
+`ifdef DEBUG_PORT
+              || stop
+`endif
+              ;
   if (!first && (\dut.state == S_FETCH || \dut.state == S_LOOP)) early <= 1;
   if (rd_now && nr != 4) begin
     ra[24 * nr +: 24] <= \dut.mem_address ;

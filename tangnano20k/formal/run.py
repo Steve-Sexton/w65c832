@@ -170,11 +170,13 @@ def build_spec():
 
 CORE = ('w65c832.v', 'addressing_mode.v', 'reg_mode.v', 'addressing_mode.vinc', 'reg_mode.vinc')
 CUT = ('assign cpu_enable = clock_div[0] == 0;', "assign cpu_enable = 1'b1;")
+CUT_DEBUG = ('assign cpu_enable = clock_div[0] == 0 && !dbg_hold;', CUT[1])
 BOOT_CHECK = ('memory_bus #(', '''always @* a_result: assert (state == STATE_RESET && !mem_bus_enable &&
   !mem_write_enable && mem_bus_reset && !nmi_pending && irq_masked);
 
 memory_bus #(''')
-REAL_CLOCK = ('fv_step', 'fv_boot')                 # designs with the real clock enable
+REAL_CLOCK = ('fv_step', 'fv_boot', 'fv_hold')      # designs with the real clock enable
+DEBUG = {'fv_hold': 'fv_hold', 'fv_move_stop': 'fv_move'}  # designs with DEBUG_PORT -> harness
 NOT_MAIN = {'leds_value', 'column_value', 'count', 'clock_div', 'nmi_last', 'nmi_pending'}
 
 
@@ -200,20 +202,24 @@ def build_design(top, out, mutate=None):
         if f == 'w65c832.v':
             main = write_regs(text, out)
             if top not in REAL_CLOCK:
-                assert text.count(CUT[0]) == 1
-                text = text.replace(*CUT)
+                cut = CUT_DEBUG if top in DEBUG else CUT
+                assert text.count(cut[0]) == 1
+                text = text.replace(*cut)
             if top == 'fv_boot':
                 assert text.count(BOOT_CHECK[0]) == 1
                 text = text.replace(*BOOT_CHECK)
         (out / f).write_text(text)
     spec = f'read_rtlil {q(build_spec())}; ' if top in ('fv_insn', 'fv_bcd', 'fv_irq') else ''
-    stall = {'fv_step': ' -DFV_STALL', 'fv_insn': ' -DFV_OPCODE'}.get(top, '')
+    stall = {'fv_step': ' -DFV_STALL', 'fv_hold': ' -DFV_STALL', 'fv_insn': ' -DFV_OPCODE'}.get(top, '')
+    stall += ' -DDEBUG_PORT' if top in DEBUG else ''
+    harness = DEBUG.get(top, top)
     core = ' '.join(q(out / f) for f in ('w65c832.v', 'addressing_mode.v', 'reg_mode.v'))
     smt2 = out / (top + '.smt2')
     # The core starts in any state, not in its power-up state (but for fv_boot).
     noinit = '' if top in ('fv_boot', 'fv_bcd', 'fv_irq') else 'setattr -unset init w65c832/w:*; select -assert-none w65c832/a:init; '
     yosys(f'read_verilog -sv -formal -DTANG_NANO{stall} -I{q(out)} {core} {q(HERE / "fv_memory_bus.v")}; {spec}'
-          f'read_verilog -sv -formal -I{q(out)} {q(HERE / (top + ".v"))}; hierarchy -check -top {top}; proc -norom; '
+          f'read_verilog -sv -formal{" -DDEBUG_PORT" if top in DEBUG else ""} -I{q(out)} {q(HERE / (harness + ".v"))}; '
+          f'hierarchy -check -top {harness}; proc -norom; '
           f'{noinit}flatten; opt -keepdc -fast; opt -keepdc -full; async2sync; dffunmap; chformal -lower; '
           f'opt_clean; check -assert; write_smt2 -wires {q(smt2)}; write_btor {q(out / (top + ".btor"))}', out / (top + '.ylog'))
     if top == 'fv_step':
@@ -238,6 +244,13 @@ LEMMAS = [
 ]
 
 
+HOLD_RULES = [
+    'no register of the CPU changes', 'no CPU step', 'the bus stays idle',
+    'an NMI edge is kept', 'a waiting NMI is kept', 'the clock divider runs', 'reset works',
+    'no hold anywhere else', 'dbg shows the registers',
+]
+
+
 IRQ_RULES = [
     'CLI PLP REP: one more instruction, then the entry',
     'SEI SEP: a waiting IRQ is still taken, I = 1 in the pushed P',
@@ -251,6 +264,7 @@ def step_tasks():
     out += [Task('decimal rules', f'{n} of valid BCD, {d} digits', 'fv_bcd', 'any', 0,
                  {'f_sub': sub, 'f_e16': e16, 'f_e8': e8}, {})
             for sub, n in ((0, 'ADC'), (1, 'SBC')) for d, e16, e8 in ((2, 1, 1), (4, 1, 0), (8, 0, 1))]
+    out += [Task('debug hold', f'hold: {n}', 'fv_hold', 'any', 2, {'f_rule': i}, {}) for i, n in enumerate(HOLD_RULES)]
     out += [Task('IRQ and I flag', n, 'fv_irq', 'any', 2, {'f_rule': i}, {}) for i, n in enumerate(IRQ_RULES)]
     return out + [Task('reset', 'power-up starts in RESET', 'fv_boot', 'any', 0, {}, {})]
 
@@ -264,6 +278,9 @@ def move_tasks():
             for part, case, n in ((0, 0, 'entry'), (1, 0, 'next byte'), (1, 1, 'last byte'), (1, 2, 'interrupt')):
                 out.append(Task('MVN MVP', f'{mn} {n} {mode}', 'fv_move', mode, 4 if part else 4 if wx == 4 else 7,
                                 dict(consts, f_part=part, f_case=case), {}))
+            for case, n in ((0, 'next byte'), (1, 'last byte'), (2, 'interrupt or stop')):
+                out.append(Task('debug move', f'{mn} {n} with dbg_stop {mode}', 'fv_move_stop', mode, 4,
+                                dict(consts, f_part=1, f_case=case), {}))
     return out
 
 
@@ -276,10 +293,11 @@ SORT = {'f_rule': 3, 'f_kind': 2, 'f_case': 2, 'f_op': 8, 'f_depth': 6, 'f_lemma
 
 def smtc(task):
     lines = ['initial']
+    sort = dict(SORT, f_rule=4) if task.design == 'fv_hold' else SORT
     for k, v in task.consts.items():
         k = k.replace('dut.memory_bus_0.f_op', 'f_op')
         if 'f_fixed' not in k:
-            lines.append(f'assume (= [{k}] ' + (f'#b{v:0{SORT[k]}b})' if k in SORT else 'true)' if v else 'false)'))
+            lines.append(f'assume (= [{k}] ' + (f'#b{v:0{sort[k]}b})' if k in sort else 'true)' if v else 'false)'))
     return '\n'.join(lines) + '\n'
 
 
@@ -444,6 +462,9 @@ Proven, for ALL values of A X Y S D DBR PBR PC P and of every byte read:
     entry before the handler clears I. No relation of irq_masked and I is assumed.
   - WAI and STP: any waiting time. NMI: an edge on any raw_clk is kept until it is taken, once.
   - A bus stall of any finite length, and the clock between two CPU steps, change nothing.
+  - With DEBUG_PORT: dbg_stop holds the CPU only before an instruction. Then no register
+    changes, the bus is idle, an NMI edge is kept and reset works. A block move that is cut
+    goes on with the rest of the same move. The other proofs are for DEBUG_PORT off.
   - Decimal ADC/SBC: all operands, also invalid BCD. The rules agree with plain arithmetic
     for valid BCD.
 Assumed:

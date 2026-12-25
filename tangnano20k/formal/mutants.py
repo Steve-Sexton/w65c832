@@ -82,4 +82,17 @@ MUTANTS = [
     ('reset', 'the clock divider is not reset', V, 'if (!button_reset) clock_div <= 0;', 'if (0) clock_div <= 0;',
      ['lemma18 reset starts the clock divider']),
     ('reset', 'I = 0 after reset', V, 'flags[FLAG_I]   <= 1;', 'flags[FLAG_I]   <= 0;', ['lemma04 RESET sets the registers']),
+    # The debug port (DEBUG_PORT).
+    ('debug port', 'the hold also stops the NMI edge detector', V, 'else if (nmi && !nmi_last)',
+     "else if (nmi && !nmi_last && (cpu_enable || clock_div[0]))", ['hold: an NMI edge is kept']),
+    ('debug port', 'the hold drops a waiting NMI', V, 'else if (cpu_enable && button_halt && !mem_bus_halted && state',
+     'else if (clock_div[0] == 0 && button_halt && !mem_bus_halted && state', ['hold: a waiting NMI is kept']),
+    ('debug port', 'the hold comes one state late', V, 'dbg_stop && state == STATE_FETCH_OP_0 &&',
+     'dbg_stop && state == STATE_FETCH_OP_1 &&', ['hold: no CPU step', 'hold: no hold anywhere else']),
+    ('debug port', 'the hold stops the reset', V, 'state == STATE_FETCH_OP_0 && button_reset;',
+     'state == STATE_FETCH_OP_0;', ['hold: reset works']),
+    ('debug port', 'a stop loses the rest of a move', V,
+     'else if (interrupt_request || dbg_stop) begin\n`else\n            else if (interrupt_request) begin\n`endif\n              pc <= pc - (size_x == SIZE_32 ? 1 : 3);',
+     'else if (interrupt_request || dbg_stop) begin\n`else\n            else if (interrupt_request) begin\n`endif\n              if (!dbg_stop) pc <= pc - (size_x == SIZE_32 ? 1 : 3);',
+     ['MVN interrupt or stop with dbg_stop 816-m0x0']),
 ]

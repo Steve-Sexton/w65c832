@@ -38,6 +38,12 @@ module memory_bus
   input  sd_card_do,
   output sd_card_clk,
   output sd_card_cs,
+`ifdef DEBUG_PORT
+  input  [23:0] dbg_address,
+  input  [7:0]  dbg_data_in,
+  input  dbg_write,
+  output [7:0]  dbg_data_out,
+`endif
   input  reset
 );
 

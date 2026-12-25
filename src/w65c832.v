@@ -63,6 +63,16 @@ module w65c832
   // Color LED registers: red 23:16, green 15:8, blue 7:0.
   output [23:0] rgb,
 `endif
+`ifdef DEBUG_PORT
+  // For the monitor. dbg_stop = 1 holds the CPU before the next instruction.
+  input          dbg_stop,
+  output [229:0] dbg,
+  // Second port of the memory. The core only passes it to memory_bus.
+  input  [23:0]  dbg_mem_address,
+  input  [7:0]   dbg_mem_data_in,
+  input          dbg_mem_write,
+  output [7:0]   dbg_mem_data_out,
+`endif
   input  uart_rx_0
 );
 
@@ -111,7 +121,12 @@ assign clk = clock_div[0];
 // rises. With clk itself as the clock, mem_read and mem_bus_halted (which
 // change on raw_clk) raced with it: hold time errors on the Tang Nano 20K.
 wire cpu_enable;
+`ifdef DEBUG_PORT
+wire dbg_hold;
+assign cpu_enable = clock_div[0] == 0 && !dbg_hold;
+`else
 assign cpu_enable = clock_div[0] == 0;
+`endif
 
 // Registers and stack.
 // A, X, Y.
@@ -665,6 +680,17 @@ always @(posedge raw_clk) begin
     nmi_pending <= 0;
 end
 
+`ifdef DEBUG_PORT
+// dbg_stop holds the CPU between two instructions. The bus is idle there, so
+// without cpu_enable nothing in the CPU changes, and a waiting NMI stays. Reset
+// must still work. A block move stops after the present byte, as it does for an
+// interrupt: PC goes back to the opcode.
+assign dbg_hold = dbg_stop && state == STATE_FETCH_OP_0 && button_reset;
+assign dbg = { mem_bus_halted, mem_write_enable, mem_bus_enable, cpu_enable, nmi_pending, irq_masked,
+               state, instruction, mem_read, mem_write, mem_address,
+               flags[9:0], dbr, pbr, pc, dr, sp, reg_y, reg_x, reg_a };
+
+`endif
 // STA, STX, STY and STZ. They must not read their target (it can be an I/O
 // register that changes when it is read). 0x89 is BIT #.
 wire is_store = (aaa == 3'b100 && instruction != 8'h89) ||
@@ -2150,7 +2176,11 @@ always @(posedge raw_clk) if (cpu_enable) begin
             reg_a <= reg_a - 1;
             if (reg_a == 0)
               state <= STATE_FETCH_OP_0;
+`ifdef DEBUG_PORT
+            else if (interrupt_request || dbg_stop) begin
+`else
             else if (interrupt_request) begin
+`endif
               // Back to the opcode: RTI then goes on with the rest of the move.
               pc <= pc - 1;
               state <= STATE_FETCH_OP_0;
@@ -2160,7 +2190,11 @@ always @(posedge raw_clk) if (cpu_enable) begin
             reg_a[15:0] <= reg_a[15:0] - 1;
             if (reg_a[15:0] == 0)
               state <= STATE_FETCH_OP_0;
+`ifdef DEBUG_PORT
+            else if (interrupt_request || dbg_stop) begin
+`else
             else if (interrupt_request) begin
+`endif
               pc <= pc - (size_x == SIZE_32 ? 1 : 3);
               state <= STATE_FETCH_OP_0;
             end else
@@ -2339,6 +2373,12 @@ memory_bus #(
   //.debug          (debug),
 `ifdef RGB_LED
   .rgb            (rgb),
+`endif
+`ifdef DEBUG_PORT
+  .dbg_address    (dbg_mem_address),
+  .dbg_data_in    (dbg_mem_data_in),
+  .dbg_write      (dbg_mem_write),
+  .dbg_data_out   (dbg_mem_data_out),
 `endif
   .reset          (mem_bus_reset)
 );
