@@ -289,8 +289,8 @@ Run these commands in `tangnano20k`. They need no board. Together they take abou
 | `python tb/run_control_tb.py` | Run control and buttons: breakpoints, steps, interrupts at each clock | 3 minutes |
 | `python tb/run_disasm_tb.py` | Disassembler and history: all opcodes in all modes, against naken_asm and the CPU | 1 minute |
 
-Do not run `tb/run_cpu_tests.py` at the same time: it deletes the folder `tb/build`. Each
-command also has planted defects. Each of them must be found.
+They can run side by side, but do not start the same one two times. Each command also has planted
+defects. Each of them must be found.
 
 ## Page 1
 

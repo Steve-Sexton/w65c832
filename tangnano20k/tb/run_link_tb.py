@@ -29,7 +29,6 @@ import shutil
 import subprocess
 import sys
 import types
-from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
 TB = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +43,7 @@ import monitor_board  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import run_monitor_tb  # noqa: E402
 from sim_link import FastLink, SimLink, verilate  # noqa: E402
+from slots import Pool  # noqa: E402
 
 LINK = os.path.join(HERE, "rtl", "monitor_link.v")
 SERIAL = os.path.join(HERE, "rtl", "serial.v")
@@ -450,7 +450,7 @@ def main():
         except Exception as error:      # a job that breaks must not stop the others
             return False, "%s: %s" % (type(error).__name__, error)
 
-    with ThreadPoolExecutor(10) as pool:
+    with Pool(10) as pool:
         for name, result in [(job[0], pool.submit(run, n, job[1])) for n, job in enumerate(jobs)]:
             good, text = result.result()
             failed += not good

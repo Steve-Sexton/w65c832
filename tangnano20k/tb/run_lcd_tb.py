@@ -27,7 +27,6 @@ import re
 import shutil
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
 TB = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +42,7 @@ import monitor  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import run_monitor_tb  # noqa: E402
 from sim_link import FastLink, verilate  # noqa: E402
+from slots import Pool  # noqa: E402
 from lcd_models import Ssd1331, TextArea, TextLcd, mandelbrot, rgb  # noqa: E402
 
 
@@ -596,7 +596,7 @@ def main():
         except Exception as error:      # a job that breaks must not stop the others
             return None, "%s: %s" % (type(error).__name__, error)
 
-    with ThreadPoolExecutor(10) as pool:
+    with Pool(10) as pool:
         results = [pool.submit(run, n, job[1], job[2]) for n, job in enumerate(jobs)]
         for (name, _, _, defect), result in zip(jobs, results):
             failed, note = result.result()

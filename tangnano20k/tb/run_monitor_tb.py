@@ -29,7 +29,6 @@ import shutil
 import subprocess
 import sys
 import types
-from concurrent.futures import ThreadPoolExecutor
 
 TB = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(TB)
@@ -41,6 +40,7 @@ import layout  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import lcd_models  # noqa: E402
 import run_disasm_tb  # noqa: E402  (its model of the disassembler)
+from slots import Pool  # noqa: E402
 
 SOURCES = build.BUILDS["hdmitest"][2]
 FONT = ["rtl/video/font_%d.hex" % n for n in range(8)]
@@ -678,7 +678,7 @@ def main():
         good, bad = pins(cst, ports), pins(cst.replace('"tmds_d_p[0]" 35', '"tmds_d_p[0]" 39'), ports)
         report(not good, "pins", "%s: %s" % (name, ", ".join(good) or "%d ports" % len(ports)))
         report(len(bad) == 1, "pins", "%s, defect one HDMI pin wrong: %s" % (name, ", ".join(bad)))
-    with ThreadPoolExecutor(10) as pool:
+    with Pool(10) as pool:
         results = pool.map(lambda item: item[1][2](item[0]), enumerate(jobs))
         for (bench, defect, _, expected), (failed, note) in zip(jobs, results):
             ok = not failed if expected is None else bool(failed) if expected is True else failed == expected
