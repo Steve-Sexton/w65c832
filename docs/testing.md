@@ -121,19 +121,20 @@ W65C816S for this case.
 ## Results
 
 The proofs and simulations were measured on 2026-12-25, with one CPU step for each
-clock. The board tests are from 2026-12-24 at commit `33fb1b9`: **no board has run this
-faster CPU yet.** The times are from an earlier run (commit `533c2ed`) on a 12 thread
-Windows PC, with the suites side by side. So they are approximate.
+clock, and with `system` and `iotest` at 67.5 MHz. **No board has run this faster CPU yet:**
+the board tests are from the version before (see below). The times are from an earlier
+run (commit `533c2ed`) on a 12 thread Windows PC, with the suites side by side. So they
+are approximate.
 
 | Suite | Result | Time |
 |---|---|---|
 | `formal/run.py` | PASS, 3940 tasks | 12 to 19 min |
-| `formal/bus/run.py` | PASS, 100 properties, 114 planted defects | 4 to 7 min |
+| `formal/bus/run.py` | PASS, 100 properties, 115 planted defects | 4 to 7 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
 | `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
-| Board tests | All automatic tests passed at `33fb1b9` (see below) | About 6 min |
+| Board tests | All automatic tests passed with the version before (see below) | About 6 min |
 
 ## Formal proof
 
@@ -371,6 +372,9 @@ If the script does not find the serial port, give it with `--port`. For
 These results are from 2026-12-25, with the bitstreams of commit `6a2378f`. They are the same
 as on 2026-12-24 with `33fb1b9`. Only the test with `--buttons` was not repeated: its result is
 from `33fb1b9`. There a person pressed S1 and looked at the color LED: off, blue, then green.
+
+**All of these tests must run again.** They ran with a CPU that makes one step for each 2 clocks,
+at 27 MHz. With that CPU, `selftest_board.py` and `iotest_board.py` passed at 67.5 MHz too.
 
 | Test | Checks | Result at `6a2378f` |
 |---|---|---|

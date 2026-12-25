@@ -86,6 +86,9 @@ The screen is an Acer AL2216W with 1680 x 1050 dots. All sizes were right in the
 A person looked at each size for about 1 minute or less. The final build was seen on 2026-12-25. Its `monitor.fs` has the sha256 `bca1773c1ea7...`. The
 busy CPU was `asm/monitor_busy.asm` at full speed.
 
+**Look at the screen again:** after that, the CPU changed (one step for each clock). The picture part is
+the same, but its placement is new. No person has seen this build yet.
+
 So 1280 x 720 has a reserve: the same clock parts were also clean with a 33% higher bit rate.
 The two sizes without a picture had the old start and a phase detector of 9 MHz and 27 MHz. So
 these two results do not prove a speed limit.
@@ -539,7 +542,7 @@ makes two blocks from one, with an enable. The rule for the writes of the link i
 | Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
 |---|---|---|---|---|---|
 | `hdmitest`, 1280 x 720 | 567 of 20,736 | 383 | 8 of 46 | No CPU | 190 MHz (needs 64.8) |
-| **`monitor`, 1280 x 720** | **13,077 of 20,736** | **3,966** | **44 of 46** | **73 MHz (needs 27)** | **173 MHz (needs 64.8)** |
+| **`monitor`, 1280 x 720** | **13,367 of 20,736** | **3,966** | **44 of 46** | **67 MHz (needs 27)** | **159 MHz (needs 64.8)** |
 | Before: `monitor`, stage 2, 640 x 480 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
 | Before: `monitor`, stages 3 to 6, 640 x 480 | 12,298 of 20,736 | 3,702 | 38 of 46 | 64 MHz (needs 27) | 84 MHz (needs 25.2) |
 

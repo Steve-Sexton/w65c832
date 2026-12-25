@@ -7,11 +7,11 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 - The four designs of `python build.py` are `system`, `cputest`, `sst` and `iotest`. The [HDMI
   designs](#hdmi-designs) have their own section.
 - Three of the four use one third of the LUT4 places or less.
-- `system` uses 30% of LUT4 and 5% of flip-flops.
+- `system` uses 30% of LUT4 and 6% of flip-flops.
 - `sst` is the largest of the four: 51% of LUT4.
 - `cputest` uses the most block RAM of the four: 32 of 46 blocks.
 - `system` and `iotest` use one PLL each. `cputest` and `sst` use none. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
-- `monitor` is the largest design of all: 63% of LUT4, 44 of 46 blocks and one PLL.
+- `monitor` is the largest design of all: 64% of LUT4, 44 of 46 blocks and one PLL.
 - `system` and `iotest` run at 67.5 MHz, the CPU of all other designs at 27 MHz. All pass (tool estimate).
 
 ![Bars for the used and free part of LUT4, flip-flops, ALU cells, block RAM and LUT RAM in the four designs. The same numbers are in the tables below.](images/fpga-fabric.svg)
@@ -60,10 +60,10 @@ What is inside the LUT4 line:
 
 | Design | Logic LUTs | ALU | LUT RAM (8 each) | LUT4 line |
 |---|---|---|---|---|
-| system | 4,633 | 1,480 | 0 | 6,113 |
-| cputest | 5,163 | 1,524 | 0 | 6,687 |
-| sst | 7,956 | 1,740 | 672 | 10,368 |
-| iotest | 5,000 | 1,884 | 0 | 6,884 |
+| system | 4,718 | 1,480 | 0 | 6,198 |
+| cputest | 5,225 | 1,524 | 0 | 6,749 |
+| sst | 8,061 | 1,740 | 672 | 10,473 |
+| iotest | 4,986 | 1,884 | 0 | 6,870 |
 
 At commit `33fb1b9`, the logic LUT number of all four designs agreed with a separate yosys count.
 
@@ -75,10 +75,10 @@ Percent values are rounded to the nearest whole number. The tool report rounds d
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 6,113 | 29% | 14,623 | 71% |
-| cputest | 6,687 | 32% | 14,049 | 68% |
-| sst | 10,368 | 50% | 10,368 | 50% |
-| iotest | 6,884 | 33% | 13,852 | 67% |
+| system | 6,198 | 30% | 14,538 | 70% |
+| cputest | 6,749 | 33% | 13,987 | 67% |
+| sst | 10,473 | 51% | 10,263 | 49% |
+| iotest | 6,870 | 33% | 13,866 | 67% |
 
 ### Flip-flops (total 15,552)
 
@@ -124,10 +124,10 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Design | LUT5 of 10,368 | LUT6 of 5,184 | LUT7 of 2,592 | LUT8 of 2,592 |
 |---|---|---|---|---|
-| system | 601 (6%) | 56 (1%) | 23 (1%) | 3 (under 1%) |
-| cputest | 855 (8%) | 164 (3%) | 68 (3%) | 19 (1%) |
-| sst | 1,015 (10%) | 91 (2%) | 16 (1%) | 3 (under 1%) |
-| iotest | 667 (6%) | 54 (1%) | 24 (1%) | 3 (under 1%) |
+| system | 677 (7%) | 71 (1%) | 26 (1%) | 5 (under 1%) |
+| cputest | 864 (8%) | 183 (4%) | 78 (3%) | 25 (1%) |
+| sst | 1,002 (10%) | 111 (2%) | 18 (1%) | 4 (under 1%) |
+| iotest | 642 (6%) | 56 (1%) | 22 (1%) | 2 (under 1%) |
 
 ### Multipliers
 
@@ -149,9 +149,9 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Resource | Total | `monitor` | `hdmitest` |
 |---|---|---|---|
-| LUT4 | 20,736 | 13,077 (63%) | 567 (3%) |
+| LUT4 | 20,736 | 13,367 (64%) | 567 (3%) |
 | Flip-flops | 15,552 | 3,966 (26%) | 383 (2%) |
-| ALU | 15,552 | 2,976 (19%) | 264 (2%) |
+| ALU | 15,552 | 2,978 (19%) | 264 (2%) |
 | LUT RAM cells | 648 | 24 (4%) | 0 |
 | Block RAM | 46 | 44 (96%) | 8 (17%) |
 | Multipliers | 48 | 0 | 0 |
@@ -160,8 +160,8 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Clock | Needs | `monitor` | `hdmitest` |
 |---|---|---|---|
-| CPU | 27 MHz | 73.07 MHz | No CPU |
-| Picture | 64.8 MHz | 173.19 MHz | 189.90 MHz |
+| CPU | 27 MHz | 67.23 MHz | No CPU |
+| Picture | 64.8 MHz | 159.31 MHz | 189.90 MHz |
 
 nextpnr gives no result for the serial clock (324 MHz), and it checks no pin of the HDMI
 serializers.
@@ -200,22 +200,22 @@ Crystal: **27 MHz**. A PLL makes **67.5 MHz** for `system` and `iotest`.
 
 | Design | Needs | Maximum (nextpnr estimate) | Margin |
 |---|---|---|---|
-| system | 67.5 MHz | 84.35 MHz | 25% |
-| iotest | 67.5 MHz | 82.07 MHz | 22% |
-| cputest | 27 MHz | 68.37 MHz | 153% |
-| sst | 27 MHz | 79.81 MHz | 196% |
+| system | 67.5 MHz | 80.80 MHz | 20% |
+| iotest | 67.5 MHz | 82.38 MHz | 22% |
+| cputest | 27 MHz | 66.92 MHz | 148% |
+| sst | 27 MHz | 76.84 MHz | 185% |
 
-Why 67.5 MHz: the maximum changes with the placement. So 5 placements (seeds 1 to 5) of each design were made.
+Why 67.5 MHz: the maximum changes with the placement. So each design was placed 6 times: without a seed, and with seeds 1 to 5.
 
 | Design | Lowest | Highest | Lowest margin |
 |---|---|---|---|
-| system | 80.80 MHz | 84.15 MHz | 20% |
-| iotest | 78.68 MHz | 82.54 MHz | 17% |
+| system | 80.80 MHz | 84.25 MHz | 20% |
+| iotest | 80.33 MHz | 84.67 MHz | 19% |
 
-- 67.5 MHz leaves a margin of more than 10% in all of them. 72 MHz does not: `iotest` would need 79.2 MHz.
-- nextpnr does not find the clock behind the PLL. `tang20k.sdc` gives it. Check that the report says
-  `clk_cpu` and `at 67.50 MHz`.
-- `cputest` and `sst` stay at 27 MHz. `cputest` has almost no margin at 67.5 MHz. Their serial link and their PC
+- 67.5 MHz leaves a margin of more than 10% in all of them. A faster clock would use up this reserve.
+- nextpnr does not find the clock behind the PLL. `tang20k.sdc` gives it. `build.py` stops when the report does not
+  say `at 67.50 MHz`.
+- `cputest` and `sst` stay at 27 MHz. `cputest` does not reach 67.5 MHz. Their serial link and their PC
   tools are made for 27 MHz.
 
 - These are **estimates** from the nextpnr timing model after routing. They are not measurements on the board.
@@ -225,11 +225,11 @@ Why 67.5 MHz: the maximum changes with the placement. So 5 placements (seeds 1 t
 
 These statements come only from the numbers above.
 
-- `system` has 14,623 free LUT4 places. That is 2.4 times what it uses now.
+- `system` has 14,538 free LUT4 places. That is 2.3 times what it uses now.
 - `system` has 14,671 free flip-flops. That is 17 times what it uses now.
 - `system` has 41 free block RAM blocks. `cputest` has only 14.
 - One PLL is free in `system` and `iotest`. Both are free in `cputest` and `sst`. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
-- `sst` has the least free logic of the four: 10,368 LUT4 places. `monitor` has 7,659.
+- `sst` has the least free logic of the four: 10,263 LUT4 places. `monitor` has 7,369.
 
 A free count does not prove that new logic fits. Routing and timing can fail before the count reaches 100%. Only a build shows the result.
 

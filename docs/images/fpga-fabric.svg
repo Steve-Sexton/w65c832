@@ -9,9 +9,9 @@
 <text x="30" y="110" font-size="16" font-weight="bold">LUT4 positions (logic, ALU and LUT RAM). Total: 20,736</text>
 <text x="30" y="137" font-size="14" >system</text>
 <rect x="110" y="122" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="122" width="153.3" height="20" fill="#1d4ed8"/>
-<text x="645" y="137" font-size="14" font-weight="bold">used 6,113 (29%)</text>
-<text x="815" y="137" font-size="14" >free 14,623 (71%)</text>
+<rect x="110" y="122" width="155.4" height="20" fill="#1d4ed8"/>
+<text x="645" y="137" font-size="14" font-weight="bold">used 6,198 (30%)</text>
+<text x="815" y="137" font-size="14" >free 14,538 (70%)</text>
 <text x="30" y="163" font-size="14" >cputest</text>
 <rect x="110" y="148" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
 <rect x="110" y="148" width="169.2" height="20" fill="#1d4ed8"/>
@@ -24,9 +24,9 @@
 <text x="815" y="189" font-size="14" >free 10,263 (49%)</text>
 <text x="30" y="215" font-size="14" >iotest</text>
 <rect x="110" y="200" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="200" width="172.6" height="20" fill="#1d4ed8"/>
-<text x="645" y="215" font-size="14" font-weight="bold">used 6,884 (33%)</text>
-<text x="815" y="215" font-size="14" >free 13,852 (67%)</text>
+<rect x="110" y="200" width="172.3" height="20" fill="#1d4ed8"/>
+<text x="645" y="215" font-size="14" font-weight="bold">used 6,870 (33%)</text>
+<text x="815" y="215" font-size="14" >free 13,866 (67%)</text>
 <text x="30" y="260" font-size="16" font-weight="bold">Flip-flops. Total: 15,552</text>
 <text x="30" y="287" font-size="14" >system</text>
 <rect x="110" y="272" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
