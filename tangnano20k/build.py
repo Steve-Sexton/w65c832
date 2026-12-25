@@ -75,8 +75,7 @@ def iotest_source(first_note=60, note_wait=12000, sectors=17):
 
 
 def netlist(name, out):
-    """The design as plain Verilog for simulation (Icarus does not accept the
-    double parameter in ../src/addressing_mode.vinc)."""
+    """The design as plain Verilog for simulation."""
     top, _, sources = BUILDS[name]
     tool("yosys", "-q", "-p", "read_verilog -defer %s -I../src %s; hierarchy -top %s; "
          "proc; write_verilog -noattr %s" % (DEFINES, " ".join(sources + CPU), top, out))
