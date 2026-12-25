@@ -5,7 +5,7 @@ screen shows its registers, flags, counters, stack and memory. You can run the
 program, run it slowly, step it, or stop it at a breakpoint. The two buttons make
 interrupts.
 
-Pages 1 and 2 below are drawings with example values. `tangnano20k/tools/layout.py`
+Pages 1 and 2 below are drawings with example values. Page 2 comes with stage 5. `tangnano20k/tools/layout.py`
 makes them.
 
 ## Stages
@@ -14,8 +14,8 @@ makes them.
 |---|---|---|
 | 1. Test picture | Done. Seen on a real screen on 2026-12-24 | Design `hdmitest`: page 1 as a fixed picture, and color bars |
 | 2. Live registers | Done. An early build was seen on a real screen on 2026-12-24 | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
-| 3. Run control | Planned | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
-| 4. Buttons | Planned | S1 = IRQ, S2 = NMI, both for 1 s = reset |
+| 3. Run control | Done in simulation. Not yet on the board | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
+| 4. Buttons | Done in simulation. Not yet on the board | S1 = IRQ, S2 = NMI, both for 1 s = reset |
 | 5. Text and LCD | Planned | Page 2: program output, text LCD, color LCD |
 | 6. LCD programs | Planned | Repair `test/serlcd_tang_nano.asm` and `test/winbond_lcd.asm` |
 
@@ -23,7 +23,7 @@ makes them.
 
 Run these commands in `tangnano20k`:
 
-    python tb/run_monitor_tb.py                     # simulation, about 1 minute
+    python tb/run_monitor_tb.py tb_hdmi_test        # simulation
     python build.py hdmitest
     python tools/board.py load build/hdmitest.fs
 
@@ -52,57 +52,125 @@ and each pixel. It does not check the voltage levels, the cable or a real screen
 On 2026-12-24 a user saw page 1 on a real screen, and color bars with S2 down. The text was
 a little fuzzy on this screen. It has 1680 x 1050 pixels and must stretch the picture.
 
-## Stage 2: live registers
+## Use the monitor
 
 Run these commands in `tangnano20k`:
 
-    python tb/run_monitor_tb.py                     # simulation, a few minutes
     python build.py monitor                         # needs naken_asm
     python tools/board.py load build/monitor.fs
+    python tools/monitor.py                         # keys on the PC, needs pyserial
+    python tools/monitor.py my_program.asm          # the same, and it loads this program
 
-| Part | What you must see |
+`python -m pip install pyserial` installs pyserial. The monitor also works without a PC: the
+demo runs at 5 instructions each second, and the buttons work.
+
+| Button | What it does | What you must see |
+|---|---|---|
+| S1 | IRQ. One press = one interrupt. It waits while the flag I is 1 | Counter IRQ goes up. HISTORY shows `-- IRQ --`. The demo makes the color LED blue for about 1 second |
+| S2 | NMI. One press = one interrupt | Counter NMI goes up. HISTORY shows `-- NMI --`. The demo makes the color LED red for about 1 second |
+| S1 and S2 for 1 second | Reset of the CPU. Breakpoints and speed stay | All counters start at 0 again |
+
+| Key in `monitor.py` | What it does | What you must see on the HDMI screen |
+|---|---|---|
+| SPACE | Run or stop | State box: `STEP` in yellow with `key`, or `SLOW` or `RUN` in green |
+| S | One instruction | The instruction of NEXT goes to the top of HISTORY. Changes are yellow |
+| N | Many steps: type a number, then Enter | It runs, then stops with `STEP` and `step done` |
+| + and - | Faster and slower: 1, 2, 5, 10, 50 each second, full speed | `speed` in the first line. At full speed the state box is `RUN`, with no yellow |
+| B | Breakpoints, see below | The list BREAKPOINTS changes. At a break: `BREAK` in red, with the reason |
+| M | Address of the memory window. Only Enter = follow D | MEMORY shows this address |
+| 1 and 2 | IRQ and NMI | The same as S1 and S2 |
+| R | Reset | All counters start at 0 again |
+| L | Load an `.asm` file and run it | PC starts at 4000 (or C000). MEMORY and NEXT show your program |
+| T | Type to the serial port of the program. Esc ends this | The PC window shows the text of the program |
+| U | Use of S1 and S2: as interrupts, or as in `system` (S1 = reset, S2 = button of the program) | The PC window shows the new use. The last line of the screen does not change |
+| ? | Show the keys | In the PC window |
+| Q | End of the tool | The CPU goes on |
+
+| Colors of the state box | |
 |---|---|
-| State box | `SLOW` in green. The demo runs at 5 instructions each second |
-| Registers, flags, mode, counters | They change with each instruction. A register or flag that changed is yellow |
-| Stack and memory | The bytes. A byte that the last instruction wrote is yellow |
-| `--` | This part comes in a later stage: NEXT, DATA, HISTORY, BREAKPOINTS, BUTTONS, OUTPUT |
-| LEDs 1 to 4 | Count the passes of the demo. One pass takes about 24 seconds |
-| Color LED | Red, green, blue, off: a new one for each pass |
-| USB serial port | One digit for each pass, 115,200 baud |
+| Green | `RUN`, `SLOW`: the CPU runs |
+| Yellow | `STEP`: you stopped it. `WAIT`, `BUS WAIT`, `RESET`: it waits |
+| Red | `BREAK`: a breakpoint. `STOPPED` (STP), `ERROR`: only a reset helps |
 
-The buttons do nothing yet. The program is `asm/monitor_demo.asm`. It goes through 6502
-emulation, 65816 mode and 65832 mode with E8 = 1 and E8 = 0. In each mode it shows math,
-flags, the stack or a block move.
+**Is it stopped, or does it wait?** Look at the two counters:
 
-On 2026-12-24 a user saw an early build on a real screen: the numbers move, changes are
-yellow, and the speed is good. The state box BUS WAIT was seen too. No person compared the
-values with the right ones. The simulation does this for each character.
+| Instructions | Clocks | The CPU |
+|---|---|---|
+| Moves | Moves in small steps | Runs slowly |
+| Stands still | Runs fast | Waits for something: `BUS WAIT` = the SD card, `WAIT` = an interrupt (WAI) |
+| Stands still | Stands still | The monitor stopped it |
+
+**Breakpoints.** Press B, then one key:
+
+| Key | Stop |
+|---|---|
+| 1 to 4 | At an address. Type it (hex, for example `4012` or `01:2000`) and Enter. Then C = code: before the instruction there. W = write: after the instruction that wrote there. 0 = clear |
+| O | Before each instruction with this opcode. Only Enter = off |
+| B, I, N | On or off: at the first instruction of the handler of BRK and COP, of IRQ, of NMI |
+
+**Your own program** must start at 0x4000 or 0xC000. It can use 0x0000 to 0x1FFF (RAM),
+0x4000 to 0x7FFF and 0xC000 to 0xFFFF. If it uses IRQ, NMI or BRK, it must also have the
+vectors, as in the demo.
+
+The demo is `asm/monitor_demo.asm`. It goes through 6502 emulation, 65816 mode and 65832
+mode with E8 = 1 and E8 = 0. In each mode it shows math, flags, the stack or a block move.
+One pass takes about 24 seconds at 5 instructions each second. LEDs 1 to 4 count the passes.
+In a short part of each pass the flag I is 1: an IRQ then waits, and BUTTONS shows it.
+
+`python tools/monitor_board.py` tests the monitor on the board, without a person.
+
+Seen on a real board on 2026-12-24, with an early build of stage 2: the numbers move, changes
+are yellow, and the speed is good. `BUS WAIT` was seen too: Instructions stood still, and
+Clocks went on. No person compared the values with the right ones. The simulation does this
+for each character.
+
+## Files
 
 | File in `rtl/` | What it does |
 |---|---|
 | `monitor_top.v` | Pins, video, color LED |
-| `monitor_system.v` | Joins the CPU and the parts below |
-| `monitor_run.v` | Speed: holds the CPU, and says when to copy the values and paint |
-| `monitor_values.v` | Copy of the registers, what changed, counters |
+| `monitor_system.v` | Joins the CPU and the parts below. Shares the second memory port |
+| `monitor_control.v` | Run, stop, step, speed, breakpoints. Says when to copy the values and paint |
+| `buttons.v` | S1 and S2: IRQ, NMI, reset |
+| `monitor_link.v` | Serial link to the PC. Its first lines have the protocol |
+| `monitor_values.v` | Copy of the registers, what changed, the last data access, counters |
 | `monitor_paint.v` | Writes the values to the text memory |
+| `monitor_lines.v` | Writes NEXT and HISTORY |
+| `monitor_disasm.v` | Makes the text of an instruction |
+| `monitor_history.v` | The last 8 instructions and interrupts |
 | `monitor_memory_bus.v` | Memory with a second port for the monitor |
 
 `tools/layout.py` has the place, the label and the source of each field. It makes the
-table of the painter. The painter writes only to text memory (row and column), so it does
-not depend on the video mode. The timing, the size of a character (8 x 16) and the font are
-only in `rtl/video`. If the timing changes, look at the time for the painter again.
+table of the painter. `tools/disasm_table.py` makes the table of the disassembler. The
+painter writes only to text memory (row and column), so it does not depend on the video
+mode. The timing, the size of a character (8 x 16) and the font are only in `rtl/video`. If
+the timing changes, look at the time for the painter again.
+
+## Tests
+
+Run these commands in `tangnano20k`. They need no board. Together they take about 13 minutes.
+
+| Command | What it tests | Time |
+|---|---|---|
+| `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, the HDMI pins, and stops at each instruction | 6 minutes |
+| `python tb/run_link_tb.py` | The link, the PC tool with each key, `monitor_board.py`, the buttons and the demo, all on the simulated design | 3 minutes |
+| `python tb/run_control_tb.py` | Run control and buttons: breakpoints, steps, interrupts at each clock | 3 minutes |
+| `python tb/run_disasm_tb.py` | Disassembler and history: all opcodes in all modes, against naken_asm and the CPU | 1 minute |
+
+Do not run `tb/run_cpu_tests.py` at the same time: it deletes the folder `tb/build`. Each
+command also has planted defects. Each of them must be found.
 
 ## Page 1
 
 ```
- W65C832 MONITOR    BREAK   breakpoint 1           speed 10 per s      PAGE 1/2
+ W65C832 MONITOR    BREAK     breakpoint 1         speed 10 per s      PAGE 1
 
  REGISTERS                FLAGS  P = 05           MODE
  A    00005678  16 bit    N 0  negative           65832       E16 0   E8 0
  X    00000210  32 bit    V 0  overflow
  Y    00002000  32 bit    M 0  A is 8 bit         COUNTERS
  S        01FB            X 0  X, Y are 8 bit     Instructions          1234
- D        0000            D 0  decimal            Clocks               56789
+ D        0200            D 0  decimal            Clocks               56789
  PC       4012            I 1  IRQ blocked        IRQ                      2
  PBR        00            Z 0  zero               NMI                      1
  DBR        00            C 1  carry              BRK, COP                 0
@@ -120,11 +188,11 @@ only in `rtl/video`. If the timing changes, look at the time for the painter aga
  00:4003  REP #30               0202   00         0230  00 00 00 00 00 00 00 00
  00:4002  XFE                   0203   00         0238  00 00 00 00 00 00 00 00
 
- BREAKPOINTS                             hits 1   BUTTONS
- 1 code  00:4012   3 off    opcode off   IRQ off  S1 up   IRQ waits: I flag is 1
- 2 write 00:0300   4 off    BRK on       NMI off  S2 up   NMI none
+ BREAKPOINTS                     hits     1       BUTTONS
+ 1 code  00:4012 3 off           opcode off       S1 up   IRQ waits: I flag is 1
+ 2 write 00:0300 4 off           BRK IRQ NMI      S2 up   NMI none
  OUTPUT  count 0042
- SPACE run/stop  S step  N many  +- speed  B break  M memory  R reset  P page
+ S1 IRQ  S2 NMI  S1+S2 1 s: reset   PC: SPACE run/stop  S step  +- speed  ? keys
 ```
 
 ## Page 2
@@ -232,18 +300,7 @@ is idle.
 | Opcode breakpoint | 1. Not for code on the SD card |
 | BRK or COP, IRQ, NMI | Stops at the first instruction of the handler |
 
-## Controls
-
-| Input | Action |
-|---|---|
-| S1 | IRQ. One press = one interrupt. It waits while I = 1 |
-| S2 | NMI. One press = one interrupt |
-| S1 and S2 for 1 s | Reset. Works without a PC |
-| No PC | The demo runs at 5 instructions each second. The buttons work |
-
-Keys of the PC tool: SPACE run or stop, S step, N many steps, + and - speed, B
-breakpoints, M memory address, R reset, P page, T type to the program, 1 = IRQ, 2 =
-NMI, U = S1 and S2 as in `system`, L load a program, Q quit.
+## Serial link
 
 The USB serial port runs at 1,000,000 baud. It carries the commands and the UART of
 the program. The program still sees 115,200 baud.
@@ -253,9 +310,9 @@ the program. The program still sees 115,200 baud.
 | Address | Content |
 |---|---|
 | 0x0000 to 0x3FFF | RAM, 8 KB, repeated 2 times |
-| 0x4000 to 0x7FFF | Program, 16 KB. The CPU cannot write it. The PC can (stage 3) |
+| 0x4000 to 0x7FFF | Program, 16 KB. The CPU cannot write it. The PC can |
 | 0x8000 to 0xBFFF | Peripherals, as in `system` |
-| 0xC000 to 0xFFFF | Program and vectors, 16 KB. The CPU cannot write it. The PC can (stage 3) |
+| 0xC000 to 0xFFFF | Program and vectors, 16 KB. The CPU cannot write it. The PC can |
 | From 0x010000 | SD card, as in `system`. Without a card, an access waits for ever |
 
 The monitor reads memory through the second port of the block RAM. This port has no
@@ -280,12 +337,13 @@ wire to the peripherals or the SD card, so a look at memory does not change them
   domain). The notes are in `tangnano20k/rtl/video`.
 
 **No torn picture:** in the vertical blank, the monitor copies all values in one clock,
-between two instructions. Then it writes the text memory. This takes about 3,800 clocks
-(0.14 ms). No instruction starts in this time. An instruction that does not end (WAI, STP,
+between two instructions. Then it writes the text memory. This takes at most
+5,700 clocks (0.21 ms). No instruction starts in this time. An instruction that does not end (WAI, STP,
 no SD card) is copied after 512 clocks.
 
 The painter must be ready before line 512. From there the picture reads row 0 again. It has
-27,000 clocks for this.
+27,000 clocks for this. The tests fail above 10,000 clocks: then it also fits in the short
+vertical blank of 1680 x 1050.
 
 **Two clocks:** the CPU part runs at 27 MHz, the picture at 25.2 MHz. One signal goes from
 one to the other through two flip-flops: the vertical blank. The text and the colors go
@@ -305,16 +363,18 @@ same script checks that the HDMI designs do not have them.
 A memory with two write ports needs `(* no_rw_check *)`. Without it, yosys builds it from
 flip-flops. So the painter reads a byte again if the CPU wrote memory in the same clock.
 
+yosys looks for two write ports that never write at the same time, and joins them. Then it
+makes two blocks from one, with an enable. The rule for the writes of the link in
+`monitor_system.v` prevents this. `tb/check_netlist.py` finds it.
+
 ## Size
 
 | Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
 |---|---|---|---|---|---|
 | `hdmitest` | 288 of 20,736 | 142 | 5 of 46 | No CPU | 171 MHz (needs 25.2) |
 | `monitor`, stage 2 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
-| `monitor`, all stages, estimate | 10,500 to 12,000 of 20,736 | 3,500 | 39 to 41 of 46 | Above 50 MHz | Above 50 MHz |
-
-In stage 2, yosys leaves out the blocks of program memory that are empty. From stage 3 the
-PC can write them. Then the design needs 14 blocks more.
+| `monitor`, stages 3 and 4 | 11,675 of 20,736 | 2,945 | 31 of 46 | 71 MHz (needs 27) | 141 MHz (needs 25.2) |
+| `monitor`, all stages, estimate | 12,500 to 13,500 of 20,736 | 3,400 | 38 to 41 of 46 | Above 50 MHz | Above 50 MHz |
 
 If the block RAM is not enough: 8 bit colors for the LCD window (3 blocks less), or 8 KB
 at 0xC000 (4 blocks less).
