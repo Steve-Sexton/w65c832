@@ -1,6 +1,6 @@
 // tb_65832: self-checking test suite for the W65C832 32-bit native modes
 // (ticket T42, phase 1). The rules it checks are written down in
-// docs/w65c832_32bit.md; the rule numbers R1-R25 in the comments refer to it.
+// docs/w65c832-rules.md; the rule numbers R1-R25 in the comments refer to it.
 //
 // Method: one instruction per test, compared against a reference model of the
 // 65832 written in this file from the spec (not from the RTL).
@@ -23,6 +23,10 @@
 //   cfg 1  A32/X8    E8 = 1, M = 0, X = 1
 //   cfg 2  A8/X32    E8 = 1, M = 1, X = 0
 //   cfg 3  A16/X32   E8 = 0, M = 0, X = 0
+//   cfg 4  A8/X8     E8 = 1, M = 1, X = 1
+//   cfg 5  A16/X8    E8 = 0, M = 0, X = 1
+//   cfg 6  A8/X32    E8 = 0, M = 1, X = 0
+//   cfg 7  A8/X8     E8 = 0, M = 1, X = 1
 // (The 65832 has no 16-bit index in native mode: Table 1-1.) Every one of the
 // 256 opcodes runs NIT random tests in every configuration, a quarter of them
 // biased to the edge cases of their addressing mode (16-bit wrap in bank 0,
@@ -817,7 +821,7 @@ task wrw(input [31:0] v, input integer w);
   end
 endtask
 
-// Read-modify-write: the highest byte first (R12, datasheet Table 6-5, rows 2b,
+// Read-modify-write: the highest byte first (R5, datasheet Table 6-5, rows 2b,
 // 4b, 10b and 12b).
 task wrw_down(input [31:0] v, input integer w);
   integer k;
@@ -1316,22 +1320,31 @@ endtask
 function [8*7-1:0] oname(input integer o);
   oname = o == O_NORMAL ? "normal" : o == O_HALT ? "halted" : "no-next";
 endfunction
-function [8*7-1:0] cfgname(input integer c);
+function [8*11-1:0] cfgname(input integer c);
   case (c)
     0: cfgname = "A32/X32";
     1: cfgname = "A32/X8";
     2: cfgname = "A8/X32";
     3: cfgname = "A16/X32";
+    4: cfgname = "A8/X8";
+    5: cfgname = "A16/X8";
+    6: cfgname = "A8/X32/E8=0";
+    7: cfgname = "A8/X8/E8=0";
     default: cfgname = "other";
   endcase
 endfunction
 function integer cfg_of(input e16, input e8, input [7:0] p);
-  if (e16) cfg_of = 4;
-  else if (e8 && !p[5] && !p[4]) cfg_of = 0;
-  else if (e8 && !p[5] &&  p[4]) cfg_of = 1;
-  else if (e8 &&  p[5] && !p[4]) cfg_of = 2;
-  else if (!e8 && !p[5] && !p[4]) cfg_of = 3;
-  else cfg_of = 4;
+  if (e16) cfg_of = 8;
+  else case ({ e8, p[5:4] })
+    3'b100: cfg_of = 0;
+    3'b101: cfg_of = 1;
+    3'b110: cfg_of = 2;
+    3'b111: cfg_of = 4;
+    3'b000: cfg_of = 3;
+    3'b001: cfg_of = 5;
+    3'b010: cfg_of = 6;
+    3'b011: cfg_of = 7;
+  endcase
 endfunction
 
 localparam E_NONE = 0, E_BANK0 = 1, E_CARRY = 2, E_STACK = 3;
@@ -1452,11 +1465,11 @@ endtask
 // Random tests
 // ======================================================================
 integer nit = 32;
-integer b_tot  [0:1023];
-integer b_fail [0:1023];
-integer b_known[0:1023];
-integer b_edgef[0:1023];
-reg [13:0] b_mask [0:1023];
+integer b_tot  [0:2047];
+integer b_fail [0:2047];
+integer b_known[0:2047];
+integer b_edgef[0:2047];
+reg [13:0] b_mask [0:2047];
 integer printed = 0;
 reg [8*8-1:0] known_tag;
 integer edge_t;
@@ -1469,8 +1482,8 @@ task gen_random(input [7:0] op, input integer c);
   begin
     restore_mem;
     decode(op, mn, am);
-    ie16 = 0; ie8 = (c != 3);
-    r = urand(0); ip = r[7:0]; ip[5] = (c == 2); ip[4] = (c == 1);
+    ie16 = 0; ie8 = (c < 3 || c == 4);
+    r = urand(0); ip = r[7:0]; ip[5] = (c == 2 || c == 4 || c >= 6); ip[4] = (c == 1 || c == 4 || c == 5 || c == 7);
     if (mn == MN_ADC || mn == MN_SBC) ip[3] = 0;   // decimal mode: directed tests only
     ia = rnd32(0); ix = rnd32(0); iy = rnd32(0);
     if (ip[4]) begin ix[31:8] = 0; iy[31:8] = 0; end
@@ -1540,15 +1553,15 @@ endtask
 task random_suite;
   integer c, opi, it, bi, tot, f, kn;
   begin
-    for (bi = 0; bi < 1024; bi = bi + 1) begin
+    for (bi = 0; bi < 2048; bi = bi + 1) begin
       b_tot[bi] = 0; b_fail[bi] = 0; b_known[bi] = 0; b_edgef[bi] = 0; b_mask[bi] = 0;
     end
-    for (c = 0; c < 4; c = c + 1) begin
+    for (c = 0; c < 8; c = c + 1) begin
       for (opi = 0; opi < 256; opi = opi + 1)
         for (it = 0; it < nit; it = it + 1) begin
           gen_random(opi[7:0], c);
           run_case;
-          bi = opi * 4 + c;
+          bi = opi * 8 + c;
           b_tot[bi] = b_tot[bi] + 1;
           if (fmask != 0) begin
             if (known_tag != 0) b_known[bi] = b_known[bi] + 1;
@@ -1566,7 +1579,7 @@ task random_suite;
         end
       tot = 0; f = 0; kn = 0;
       for (opi = 0; opi < 256; opi = opi + 1) begin
-        tot = tot + b_tot[opi * 4 + c]; f = f + b_fail[opi * 4 + c]; kn = kn + b_known[opi * 4 + c];
+        tot = tot + b_tot[opi * 8 + c]; f = f + b_fail[opi * 8 + c]; kn = kn + b_known[opi * 8 + c];
       end
       if (f == 0 && kn == 0) $display("PASS: random %0s: %0d tests (256 opcodes x %0d)", cfgname(c), tot, nit);
       else $display("FAIL: random %0s: %0d of %0d tests failed (%0d more are known F40/F42)", cfgname(c), f, tot, kn);
@@ -1594,8 +1607,8 @@ task summary;
   begin
     nb = 0;
     for (opi = 0; opi < 256; opi = opi + 1)
-      for (c = 0; c < 4; c = c + 1) begin
-        bi = opi * 4 + c; op = opi;
+      for (c = 0; c < 8; c = c + 1) begin
+        bi = opi * 8 + c; op = opi;
         if (b_fail[bi] != 0) begin
           nb = nb + 1;
           $display("INFO: failing bucket $%02x %-12s %-7s: %0d/%0d failed (%0d with an edge case), fields:%0s",
@@ -1608,11 +1621,10 @@ task summary;
     $display("INFO: %0d failing (opcode, configuration) buckets", nb);
     for (opi = 0; opi < 256; opi = opi + 1) begin
       op = opi;
-      $display("COV: $%02x %-12s A32/X32 %0d/%0d  A32/X8 %0d/%0d  A8/X32 %0d/%0d  A16/X32 %0d/%0d", op, opname(op),
-               b_tot[opi*4] - b_fail[opi*4] - b_known[opi*4], b_tot[opi*4],
-               b_tot[opi*4+1] - b_fail[opi*4+1] - b_known[opi*4+1], b_tot[opi*4+1],
-               b_tot[opi*4+2] - b_fail[opi*4+2] - b_known[opi*4+2], b_tot[opi*4+2],
-               b_tot[opi*4+3] - b_fail[opi*4+3] - b_known[opi*4+3], b_tot[opi*4+3]);
+      $write("COV: $%02x %-12s", op, opname(op));
+      for (c = 0; c < 8; c = c + 1)
+        $write(" %0s %0d/%0d ", cfgname(c), b_tot[opi*8+c] - b_fail[opi*8+c] - b_known[opi*8+c], b_tot[opi*8+c]);
+      $write("\n");
     end
   end
 endtask
@@ -1621,7 +1633,7 @@ integer dk, dop, dbad;
 reg [8*96-1:0] dlabel;
 
 // Directed tests. The expected result of each one comes from the same model;
-// the label names the rule (docs/w65c832_32bit.md) and the case.
+// the label names the rule (docs/w65c832-rules.md) and the case.
 task directed_suite;
   begin
     // ---- D01 entering 65832 native mode from reset (R23) ----

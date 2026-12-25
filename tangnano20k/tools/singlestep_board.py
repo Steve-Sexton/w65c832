@@ -91,11 +91,9 @@ def same_page(t):
     read the high byte from the next page, this core from the same page, as two test suites for real
     chips want (docs/research/12-judge2.md, check 2). Moves that byte in the vector; True for such a vector."""
     r = t.before
-    if t.mode != "e" or t.op & 0x1f != 0x01 or r["d"] & 0xff == 0:
+    if t.mode != "e" or t.op & 0x1f != 0x01 or not edge_case(t.op, r, t.memory):
         return False
-    low = r["d"] + t.memory[r["pbr"] << 16 | r["pc"] + 1 & 0xffff] + (r["x"] & 0xff) & 0xffff
-    if low & 0xff != 0xff:
-        return False
+    low = pointer(r, t.memory)
     old, new = low + 1 & 0xffff, low & 0xff00
     for ram in (t.memory, t.expect):
         assert old in ram and new not in ram
@@ -103,11 +101,55 @@ def same_page(t):
     return True
 
 
-def sst_tests(folder, count, seed):
-    """count tests from random places in each file."""
+# Bytes that the 65816 stack instructions push (+) or pull (-). In 6502 mode they can leave page 1.
+STACK = {0x22: 3, 0xfc: 2, 0xd4: 2, 0xf4: 2, 0x62: 2, 0x0b: 2, 0x2b: -2, 0x6b: -3, 0xab: -1}
+
+
+def edge_case(op, r, memory):
+    """True when a 6502 mode test uses the stack at the edge of page 1 or (dp,X) at $xxFF (DL not 0)."""
+    if op in STACK:
+        low, n = r["s"] & 0xff, STACK[op]
+        return low - n + 1 < 0 if n > 0 else low - n > 0xff
+    return r["d"] & 0xff != 0 and op & 0x1f == 1 and pointer(r, memory) & 0xff == 0xff
+
+
+def pointer(r, memory):
+    """Address of the low byte of the (dp,X) pointer in 6502 mode, DL not 0."""
+    return r["d"] + memory[r["pbr"] << 16 | r["pc"] + 1 & 0xffff] + (r["x"] & 0xff) & 0xffff
+
+
+def sst_tests(folder, count, seed, edges=20):
+    """count tests from random places in each file, and for the 9 stack instructions and the 8 (dp,X)
+    instructions in 6502 mode the first tests at the edge of a page, edges for each."""
     rng = random.Random(seed)
     skipped = collections.Counter()
     moved = 0
+    found = collections.Counter()
+
+    def make(op, mode, v):
+        """The test for the vector v, or None when it does not fit the board."""
+        nonlocal moved
+        t = Test()
+        t.name, t.op, t.mode = v["name"], op, mode
+        t.before, t.after = [
+            dict(a=q["a"] | HIGH_A, x=q["x"], y=q["y"], s=q["s"], d=q["d"], dbr=q["dbr"],
+                 pbr=q["pbr"], pc=q["pc"], p=q["p"], e8=q["e"], e16=1)
+            for q in (v["initial"], v["final"])]
+        t.memory = dict(v["initial"]["ram"])
+        t.expect = dict(v["final"]["ram"])
+        if op == 0x42:
+            # The vectors give no value (null) for the second byte of WDM: a 65816 does
+            # not use it. Here 42 FB is XFE, so give a byte that is not FB.
+            t.memory[t.before["pbr"] << 16 | t.before["pc"] + 1 & 0xffff] = 0xea
+        moved += same_page(t)
+        t.stops = op in (0xcb, 0xdb)
+        if len(set(t.memory) | set(t.expect)) > ENTRIES:
+            skipped["block moves of more than %d memory bytes" % ENTRIES] += 1
+        elif not t.stops and (t.after["pbr"] << 16 | t.after["pc"]) in t.memory:
+            skipped["the next instruction address is also data of the test"] += 1
+        else:
+            return t
+
     for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
         name = os.path.basename(path)[:4]
         op = int(name[:2], 16)
@@ -133,27 +175,24 @@ def sst_tests(folder, count, seed):
                 if v["name"] in done:
                     continue
                 done.add(v["name"])
-                t = Test()
-                t.name, t.op, t.mode = v["name"], op, name[3]
-                t.before, t.after = [
-                    dict(a=q["a"] | HIGH_A, x=q["x"], y=q["y"], s=q["s"], d=q["d"], dbr=q["dbr"],
-                         pbr=q["pbr"], pc=q["pc"], p=q["p"], e8=q["e"], e16=1)
-                    for q in (v["initial"], v["final"])]
-                t.memory = dict(v["initial"]["ram"])
-                t.expect = dict(v["final"]["ram"])
-                if op == 0x42:
-                    # The vectors give no value (null) for the second byte of WDM: a 65816 does
-                    # not use it. Here 42 FB is XFE, so give a byte that is not FB.
-                    t.memory[t.before["pbr"] << 16 | t.before["pc"] + 1 & 0xffff] = 0xea
-                moved += same_page(t)
-                t.stops = op in (0xcb, 0xdb)
-                if len(set(t.memory) | set(t.expect)) > ENTRIES:
-                    skipped["block moves of more than %d memory bytes" % ENTRIES] += 1
-                    continue
-                if not t.stops and (t.after["pbr"] << 16 | t.after["pc"]) in t.memory:
-                    skipped["the next instruction address is also data of the test"] += 1
-                    continue
-                yield t
+                t = make(op, name[3], v)
+                if t:
+                    yield t
+        if edges and name[3] == "e" and (op in STACK or op & 0x1f == 1):
+            with open(path, "rb") as fp:
+                vectors = json.load(fp)
+            for v in vectors:
+                if found[op] == edges:
+                    break
+                if v["name"] not in done and edge_case(op, v["initial"], dict(v["initial"]["ram"])):
+                    t = make(op, "e", v)
+                    if t:
+                        found[op] += 1
+                        yield t
+    if edges:
+        print("tests at the edge of a page: %d for %d stack instructions, %d for %d (dp,X) instructions" % (
+            sum(found[op] for op in found if op in STACK), sum(op in STACK for op in found),
+            sum(found[op] for op in found if op not in STACK), sum(op not in STACK for op in found)))
     print("%d tests with the exception (dp,X): pointer high byte from the same page" % moved)
     for reason, n in skipped.items():
         print("not run on the board: %d (%s)" % (n, reason))
