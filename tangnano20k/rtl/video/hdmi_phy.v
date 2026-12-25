@@ -19,6 +19,15 @@ module hdmi_phy
 );
 wire [39:0] symbols = { 10'b0000011111, tmds2, tmds1, tmds0 };
 wire [3:0] bits;
+
+// The release of RESET sets the moment when a serializer takes its word from the pixel clock
+// into the serial clock: near the release, once in each pixel clock. The word changes at the
+// rising edge of clk_pix. So the release comes at the falling edge, far from it. With a release
+// at the rising edge, the delays of the wires decided if a lane took the old or the new word.
+// The tools do not check these delays.
+reg reset_serial = 1;
+always @(negedge clk_pix) reset_serial <= rst;
+
 genvar i;
 generate for (i = 0; i < 4; i = i + 1) begin : lane
   OSER10 serializer(
@@ -27,7 +36,7 @@ generate for (i = 0; i < 4; i = i + 1) begin : lane
     .D3   (symbols[i * 10 + 3]), .D4 (symbols[i * 10 + 4]), .D5 (symbols[i * 10 + 5]),
     .D6   (symbols[i * 10 + 6]), .D7 (symbols[i * 10 + 7]), .D8 (symbols[i * 10 + 8]),
     .D9   (symbols[i * 10 + 9]),
-    .PCLK (clk_pix), .FCLK (clk_ser), .RESET (rst)
+    .PCLK (clk_pix), .FCLK (clk_ser), .RESET (reset_serial)
   );
 end endgenerate
 TLVDS_OBUF buffer_clk(.I(bits[3]), .O(tmds_clk_p),  .OB(tmds_clk_n));

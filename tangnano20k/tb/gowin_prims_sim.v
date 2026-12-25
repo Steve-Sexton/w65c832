@@ -1,7 +1,8 @@
 // gowin_prims_sim.v - simulation models of the Gowin parts that hdmi_phy.v and
 // video_clocks.v use. cells_sim.v of yosys has only empty models of OSER10,
 // rPLL and CLKDIV.
-//   OSER10  sends 10 bits, D0 first, one bit at each edge of FCLK. PCLK = FCLK / 5.
+//   OSER10  sends 10 bits, D0 first, one bit at each edge of FCLK. PCLK = FCLK / 5. The
+//           release of RESET sets the time of the transfer between the clocks, as in the chip.
 //   rPLL    CLKOUT = CLKIN * (FBDIV_SEL+1) / (IDIV_SEL+1). LOCK after 32 input
 //           clocks. The model does not check the VCO limits of the chip.
 //   CLKDIV  HCLKIN / DIV_MODE ("2", "4", "5"), low while RESETN = 0.
@@ -14,34 +15,55 @@ module TLVDS_OBUF (input I, output O, output OB);
     assign OB = ~I;
 endmodule
 
+// The word goes into a first register at PCLK, and from there into the shift register once in
+// 5 clocks of FCLK. The release of RESET says in which one: the first FCLK edge that sees
+// RESET = 0 starts a counter, and the transfer comes 4 edges later, then each 5 edges.
+// If the first register changes at the time of the transfer, the bits are not known: x.
 module OSER10 (D9, D8, D7, D6, D5, D4, D3, D2, D1, D0, FCLK, PCLK, RESET, Q);
     input D9, D8, D7, D6, D5, D4, D3, D2, D1, D0, FCLK, PCLK, RESET;
     output reg Q;
     parameter GSREN = "false";
     parameter LSREN = "true";
 
-    reg [9:0] hold = 10'd0;       // PCLK-domain capture register
-    reg [9:0] cur  = 10'd0;       // word being shifted out
-    integer   idx  = 0;
-    reg       stop = 0;           // a bench can stop the serializer to save time
+    real      reset_delay = 0;    // ns. A bench can set the delay of the wire to RESET
+    reg       reset = 1'b1;
+    always @(RESET) reset <= #(reset_delay) RESET;
+
+    reg [9:0] hold = 10'd0;       // the first register
+    reg [9:0] cur  = 10'd0;       // the shift register
+    reg       running = 1'b0;
+    integer   count = 0;
+    realtime  changed = -100, transfer = -100;
+    reg       stop = 0;           // a bench can stop the output to save time
     initial Q = 1'b0;
 
-    always @(posedge PCLK or posedge RESET)
-        if (RESET) hold <= 10'd0;
-        else       hold <= {D9, D8, D7, D6, D5, D4, D3, D2, D1, D0};
-
-    // Every FCLK edge sends one bit. Evaluate slightly after the edge so the
-    // PCLK capture (which shares an edge with FCLK) has settled.
-    always @(FCLK) if (!stop) begin
-        #0.05;
-        if (RESET) begin
-            idx = 0;
-            Q   = 1'b0;
-        end else begin
-            if (idx == 0) cur = hold;
-            Q   = cur[idx];
-            idx = (idx == 9) ? 0 : idx + 1;
+    always @(posedge PCLK or posedge reset)
+        if (reset) hold <= 10'd0;
+        else begin
+            hold <= {D9, D8, D7, D6, D5, D4, D3, D2, D1, D0};
+            changed = $realtime;
+            if (changed - transfer < 0.1) cur = 10'bx;
         end
+
+    always @(posedge FCLK or posedge reset)
+        if (reset) begin
+            running = 1'b0;
+            count   = 0;
+            cur     = 10'd0;
+        end else begin
+            if (running && count == 3) begin
+                transfer = $realtime;
+                cur      = transfer - changed < 0.4 ? 10'bx : hold;
+            end else
+                cur = cur >> 2;
+            if (running) count = (count == 4) ? 0 : count + 1;
+            running = 1'b1;
+        end
+
+    // One bit after each edge of FCLK.
+    always @(FCLK) if (!stop) begin
+        #0.15;
+        Q = FCLK ? cur[0] : cur[1];
     end
 endmodule
 

@@ -7,7 +7,7 @@
   pins             each port in the .cst file is on its pin, and there is no other
   tb_video_timing  sync and picture times of 1440 x 900 at 60 Hz
   tb_tmds_encoder  all byte values against the DVI rules
-  tb_hdmi_phy      the serializer sends each symbol, bit 0 first
+  tb_hdmi_phy      the serializers send each symbol, bit 0 first, and start right with all delays
   tb_hdmi_test     hdmitest. The bench reads the HDMI pins as a monitor does. Each dot of
                    the 2400 characters of tools/layout.py, of the white frame and of the 3
                    test fields must be right. With S2 down: each dot of the 8 color bars
@@ -70,6 +70,7 @@ DEFECTS = [
     ("serializer bits 7 and 8 swapped", (PHY, ".D7 (symbols[i * 10 + 7]), .D8 (symbols[i * 10 + 8])",
                                          ".D7 (symbols[i * 10 + 8]), .D8 (symbols[i * 10 + 7])"), "tb_hdmi_phy", None),
     ("the TMDS clock has 4 bits 1", (PHY, "10'b0000011111", "10'b0000001111"), "tb_hdmi_phy", None),
+    ("the serializers start at the rising edge of the pixel clock", (PHY, "negedge clk_pix", "posedge clk_pix"), "tb_hdmi_phy", None),
     ("no DC balance", (TMDS, "cnt == 0 || even3", "1"), "tb_tmds_encoder", None),
     ("one line too many", EXTRA_LINE, "tb_video_timing", None),
     ("hsync polarity", H_POLARITY, "tb_video_timing", None),

@@ -12,6 +12,9 @@ issues 647, 649 and 650), so no block may have them:
 
 Clocks: each flip-flop that takes data from a flip-flop of another clock must be in
 CROSSINGS. nextpnr does not check the time of these paths.
+
+Serializers: the RESET of each OSER10 comes direct from one flip-flop on the falling edge of
+its pixel clock (see ../rtl/video/hdmi_phy.v). nextpnr does not check this pin.
 """
 import json
 import re
@@ -65,6 +68,18 @@ def check(path):
         for pin in ("CE", "CEA", "CEB", "OCE", "OCEA", "OCEB"):
             if pin in pins and pins[pin][0] not in ones and ENABLE_ALLOWED not in name:
                 errors.append("%s: %s is not constant 1" % (name, pin))
+
+    resets = set()
+    drivers = {c["connections"]["Q"][0]: c for c in cells.values() if c["type"].startswith("DFF")}
+    for name, cell in cells.items():
+        if cell["type"] == "OSER10":
+            pins = cell["connections"]
+            source = drivers.get(pins["RESET"][0], {"type": "no flip-flop"})
+            resets.add(pins["RESET"][0])
+            if not source["type"].startswith("DFFN") or source["connections"]["CLK"] != pins["PCLK"]:
+                errors.append("%s: RESET comes from %s, not from the falling edge of its pixel clock" % (name, source["type"]))
+    if len(resets) > 1:
+        errors.append("the serializers have more than one RESET")
 
     # Which clocks can change each net: back through the logic to the flip-flops.
     driver, clocks_of = {}, {}

@@ -6,6 +6,10 @@
 // requires every deserialised word to equal the symbol sent, for 4000 words
 // per lane. It also checks O/OB are complementary, and that the clock lane sends
 // 5 bits 1 and 5 bits 0 for each symbol, with bit 0 of the data on its rising edge.
+// Then the start: the reset is released again and again, with other delays of the pixel clock
+// against the serial clock and of the wires to the RESET pins. The tools do not check these
+// delays, and they change with the placement. No lane may ever take a word at the moment
+// when it changes, and all lanes must start inside of one clock of FCLK (2 bits).
 // From the TangNano9K project (MIT, Copyright (c) 2026 Steve Sexton, see
 // ../rtl/video/LICENSE).
 `timescale 1ns / 1ps
@@ -17,11 +21,12 @@ module tb_hdmi_phy;
     // 445.5 MHz serial clock; pixel clock = /5, rising edges aligned
     initial forever #(TPIX / 10.0) clk_ser = ~clk_ser;
     integer sc = 0;
+    real clock_delay = 0;                // of the pixel clock
     always @(posedge clk_ser) begin
         sc = (sc == 4) ? 0 : sc + 1;
-        if (sc == 0) clk_pix <= 1;
+        if (sc == 0) clk_pix <= #(clock_delay) 1;
     end
-    always @(negedge clk_ser) if (sc == 2) clk_pix <= 0;
+    always @(negedge clk_ser) if (sc == 2) clk_pix <= #(clock_delay) 0;
 
     reg  [9:0] s0 = 0, s1 = 0, s2 = 0;
     wire tclk_p, tclk_n;
@@ -61,6 +66,44 @@ module tb_hdmi_phy;
         if (tn !== ~tp || tclk_n !== ~tclk_p) comp_err = comp_err + 1;
     end
 
+    // ---- the start ----
+    real lane_delay [0:3];               // of the wires to RESET, more than reset_delay
+    real reset_delay = 0;
+    genvar g;
+    generate
+        for (g = 0; g < 4; g = g + 1) begin : wires
+            always @(reset_delay) dut.lane[g].serializer.reset_delay = reset_delay + lane_delay[g];
+        end
+    endgenerate
+    integer starts = 0, bad_starts = 0, apart = 0, unknown, n;
+    realtime t0, t1;
+    initial begin lane_delay[0] = 0; lane_delay[1] = 0.2; lane_delay[2] = 0.34; lane_delay[3] = 0.03; end
+    task start_test;
+        begin
+            for (clock_delay = 0; clock_delay < TPIX / 5; clock_delay = clock_delay + 0.15)
+                for (reset_delay = 0.3; reset_delay < 3.3; reset_delay = reset_delay + 0.25) begin
+                    @(posedge clk_pix) rst <= 1;
+                    repeat (4) @(posedge clk_pix);
+                    rst <= 0;
+                    repeat (4) @(posedge clk_pix);
+                    unknown = 0;
+                    for (n = 0; n < 60; n = n + 1) begin
+                        #(TPIX / 10.0);
+                        if ((^{ tp, tclk_p }) === 1'bx) unknown = unknown + 1;
+                    end
+                    t0 = dut.lane[0].serializer.transfer;
+                    t1 = dut.lane[2].serializer.transfer;
+                    if ((t1 > t0 ? t1 - t0 : t0 - t1) > TPIX / 5 + 0.01 &&
+                        (t1 > t0 ? t1 - t0 : t0 - t1) < TPIX * 0.8 - 0.01) apart = apart + 1;
+                    starts = starts + 1;
+                    if (unknown != 0) bad_starts = bad_starts + 1;
+                end
+            $display("start: %0d of %0d starts with a lane that takes a word while it changes", bad_starts, starts);
+            if (bad_starts != 0) begin errors = errors + 1; $display("FAIL: start of the serializers"); end
+            if (apart != 0) begin errors = errors + 1; $display("FAIL: lanes start more than one serial clock apart (%0d)", apart); end
+        end
+    endtask
+
     integer lane, off, lat, j, b, ok, best_off, best_lat, good, bad;
     reg [9:0] w;
     initial begin
@@ -98,6 +141,7 @@ module tb_hdmi_phy;
         end
         if (comp_err != 0) begin errors = errors + 1; $display("FAIL: TLVDS O/OB not complementary"); end
         if (clk_err != 0)  begin errors = errors + 1; $display("FAIL: TMDS clock lane: not 5 bits 1 and 5 bits 0 with the symbols"); end
+        start_test;
         if (errors == 0) $display("tb_hdmi_phy: ALL TESTS PASSED");
         else             $display("tb_hdmi_phy: FAILED (%0d)", errors);
         $finish;
