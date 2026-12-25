@@ -18,10 +18,10 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 |---|---|---|
 | CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
 | Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `spi.v`, `sd_card.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
-| PC tools: `tools/board.py`, `singlestep_board.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
+| PC tools: `tools/board.py`, `singlestep_board.py`, `make_vectors.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
 | Board top level: `rtl/tang20k_top.v`, `rtl/iotest_top.v`, `rtl/ws2812.v` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
 | CPU test designs: `rtl/cputest_*.v`, `rtl/sst_memory_bus.v`, `rtl/serial.v` | `tb/run_board_tb.py` | `board.py`, `singlestep_board.py` |
-| `asm/iotest.asm`, `irqtest.asm`, `ramtest.asm` | `tb/run_board_tb.py` | The board test that uses the file |
+| `asm/iotest.asm`, `irqtest.asm`, `irqcase.asm`, `ramtest.asm` | `tb/run_board_tb.py` | The board test that uses the file |
 | `asm/selftest.asm` | (no simulation) | `selftest_board.py`. Look at the color LED: blue, then green |
 | Pin file `tang20k.cst` | (no simulation) | `selftest_board.py`, `iotest_board.py` |
 | Pin file `cputest.cst` | (no simulation) | `board.py`, `singlestep_board.py` |
@@ -126,10 +126,10 @@ they are approximate.
 | `formal/run.py` | PASS, 3852 tasks | 12 to 19 min |
 | `formal/bus/run.py` | PASS, 98 properties, 111 planted defects | 4 to 7 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
-| `tb/run_board_tb.py` | All benches passed | 2 to 5 min |
+| `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
 | `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
-| Board tests | All automatic tests passed (see below) | About 4.5 min |
+| Board tests | All automatic tests passed (see below) | About 6 min |
 
 ## Formal proof
 
@@ -194,7 +194,8 @@ python tb/run_cpu_tests.py
 images.
 
 **Checks:**
-- Random 32 bit mode tests against a reference model (`tb_65832`).
+- Random tests of the 65832 modes in all 8 width settings, against a reference
+  model (`tb_65832`).
 - Small opcode programs, interrupts, and the decoders.
 - Klaus functional, 65C02 extended, decimal and interrupt suites.
 - The programs in `qa/`.
@@ -254,7 +255,9 @@ SingleStepTests. It does not need the board.
 |---|---|
 | `tb_cputest` | Loads, runs, stops and reads back over the serial link. Sets the color LED, also while a program runs |
 | `tb_ramtest` | The RAM test, also with planted errors |
-| `tb_irqtest` | The interrupt test in 4 CPU modes, for a few delays |
+| `tb_irqtest` | The interrupt test in 4 CPU modes, for a few delays. Also with a CPU that takes an IRQ inside `42 FB` |
+| `tb_link` | Runs the PC tools on the simulated board, with the same tests as on the real board. Also with 15 defects in the CPU |
+| `vectors` | Compares the expected values of `make_vectors.py` with SingleStepTests: block moves and valid BCD |
 | `tb_sst` | Some vectors, mode switches (`FB`, `42 FB`, `42 EA`), and damaged vectors that must fail. Sets the color LED |
 | `test_led` | The color LED logic of `board.py` and `singlestep_board.py`, with a fake link. Also with green and red swapped |
 | `tb_ws2812` | The color LED driver: WS2812B times, bit order, color held in a frame. Also with 6 defects |
@@ -270,7 +273,7 @@ These break **copies** of the source on purpose. `src/` does not change.
 |---|---|
 | `python formal/run.py` | 47 mutations fail (part of the normal run) |
 | `python formal/bus/run.py` | 111 defects fail (part of the normal run) |
-| `python tb/run_board_tb.py <vectors>` | 6 driver defects, 18 design defects and the damaged vectors are found (part of the normal run) |
+| `python tb/run_board_tb.py <vectors>` | 6 driver defects, 18 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
 | `python tb/run_cpu_tests.py --mutants` | 20 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
@@ -323,13 +326,22 @@ person pressed S1 and looked at the color LED: off, blue, then green.
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
 | `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass |
 | `board.py klaus` | Klaus functional, 65C02 extended, decimal, interrupt | Pass |
-| `board.py irq` | An interrupt at every clock, in 4 CPU modes | 0 errors |
+| `board.py irq` | An interrupt at every clock, in 4 CPU modes, also next to `42 FB`. The write order of 9 instructions. STP and WAI in 4 modes | 0 errors |
 | `board.py ram` | A write changes only its own byte, all 64 KB | 0 errors in 1,806,336 writes |
-| `singlestep_board.py vectors` | 32 bit mode vectors from `make_vectors.py` | 32,493 of 32,493 |
-| `singlestep_board.py sst` | SingleStepTests, 100 per file by default | 50,408 of 50,408 |
+| `singlestep_board.py vectors` | Vectors from `make_vectors.py`: all opcodes in the 8 width settings of the 65832 modes, 1,024 decimal tests, 560 block moves | 66,572 of 66,572 |
+| `singlestep_board.py sst` | SingleStepTests, 100 per file by default. Also 20 more for each of the 17 opcodes that can cross the edge of a page | 50,748 of 50,748 |
 | `iotest_board.py` | SD card model, SPI, speaker notes, vectors, LED pins, color LED | 11 of 11 checks |
 
-`make_vectors.py` needs Icarus Verilog. It does not need the board.
+`make_vectors.py` needs Icarus Verilog. It does not need the board. It makes
+67,120 vectors in about 1 minute. 548 of them do not fit the board and are not
+run.
+
+Where the expected values come from:
+
+| Vectors | Source |
+|---|---|
+| 65,536 random tests in the 65832 modes | The reference model in `tb_65832.v`. It follows the [CPU rules](w65c832-rules.md) of this project |
+| Decimal and block moves | Python code in `make_vectors.py`. The bench `vectors` compares it with SingleStepTests for 8 and 16 bits. For 32 bit decimal there is no outside test |
 
 > **Warning:** `iotest_board.py` drives the header pins. Take the SD card out and
 > connect nothing to the pins first.
@@ -338,6 +350,10 @@ person pressed S1 and looked at the color LED: off, blue, then green.
 
 - **Not tested:** a real SD card, anything wired to the header pins, and a real
   65816 or 65832 chip.
+- **Not shown on the board, only by proof or simulation:** double writes, extra
+  reads, the write order with other addressing modes than absolute, the reset of
+  the clock divider, and block moves that overlap in one bank.
+- The planted CPU defects run only in simulation, not on the real board.
 - The SD card reader does not support SDHC or SDXC cards.
 - No test checks the cycle counts against a real chip.
 - The simulation benches join two equal writes that follow each other (same
