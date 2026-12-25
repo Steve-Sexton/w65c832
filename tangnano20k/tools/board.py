@@ -265,7 +265,7 @@ def irq_every_clock(cpu):
             # An IRQ with I = 1 must not come inside the program. The others must,
             # and the last ones after it: then every clock of it had its turn.
             ok = ended and not errors and not wai and (
-                inside == 0 if kind == 2 else 600 < inside < last + 1)
+                inside == 0 if kind == 2 else 680 < inside < last + 1)
             # The program reads K1,Y with Y = 0x20000 (0 with 16 bit registers):
             # only the 32 bit index leaves bank 0 (the count stops at 255).
             ok = ok and outside == (255 if mode >= 2 else 0)
