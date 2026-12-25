@@ -584,7 +584,7 @@ def screen_test(board):
 
 
 def page_test(board):
-    """page 2 has the text of the program and the text LCD. The PC reads it 5 times"""
+    """page 2 has the text of the program and the text LCD. The PC reads it 40 times"""
     link = board.link
     board.begin(PAGE_2)
     link.run()
@@ -594,7 +594,9 @@ def page_test(board):
         board.wait(lambda s: s.cpu == HALTED)
         link.stop()                         # now each picture of the screen is written again
         board.sleep(board.PICTURE)
-        for _ in range(5):
+        # A read finds a fault of the painter only if both use the same line at the same time.
+        # 5 reads were not always enough.
+        for _ in range(40):
             screen = link.screen()
             if screen is None:
                 return "not tested: the design has no copy of the screen"
@@ -605,7 +607,7 @@ def page_test(board):
             wrong += sum(a != b for row, column, want in wants for a, b in zip(want, lines[row][column:]))
     finally:
         link.page(0)
-    check(not wrong, "%d of 3910 characters wrong" % wrong)
+    check(not wrong, "%d of 31280 characters wrong" % wrong)
     return "9 lines of text, 4 lines of the LCD"
 
 
