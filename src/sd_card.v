@@ -11,9 +11,10 @@
 // memory from an SD card. There is a maxiumum of 16MB in the first
 // sectors that can be used starting at location 0xc000 on the card.
 
-// @12MHz, this divides down by 120 to run the SPI bus at 100kHz.
-// It might be possible later to remove the clock divide when reading
-// sectors.
+// The SPI bus runs at about 100kHz while the card starts: @12MHz, this divides
+// down by 124. Sectors are read at raw_clk / 4, or slower when CLOCK is more
+// than 50MHz: SCLK stays low and high for 40ns or more, because a card can
+// take 14ns to answer and the pins need time too.
 
 // This assumes the block size of the SD card is 512 bytes.
 // It is also very minimal: Only sends commands for RESET and INIT
@@ -21,6 +22,9 @@
 // CRC.
 
 module sd_card
+#(
+  parameter CLOCK = 12000000        // clk in Hz
+)
 (
   input [23:0] address,
   output reg [7:0] data_out,
@@ -63,9 +67,12 @@ reg [3:0] init_count;
 reg [7:0] rx_buffer;
 reg [7:0] tx_buffer;
 reg [2:0] bit_count;
-reg [5:0] bit_delay;
 
-reg [5:0] bit_delay_max;
+// SCLK stays at each level for bit_delay_max + 2 clocks.
+localparam INIT_DELAY = CLOCK / 200000;
+localparam DATA_DELAY = CLOCK <= 50000000 ? 0 : (CLOCK + 24999999) / 25000000 - 2;
+reg [$clog2(INIT_DELAY + 2)-1:0] bit_delay;
+reg [$clog2(INIT_DELAY + 2)-1:0] bit_delay_max;
 
 reg [15:0] current_page;
 wire [14:0] page;
@@ -81,7 +88,7 @@ always @(posedge clk) begin
     init_count <= 10;
     load_count <= 0;
     current_page <= 16'h8000;
-    bit_delay_max <= 60;
+    bit_delay_max <= INIT_DELAY;
     state <= STATE_INIT;
   end else if (enable == 1) begin
     if (current_page == { 1'b0, page }) begin
@@ -201,7 +208,7 @@ always @(posedge clk) begin
               busy      <= 1;
               spi_cs    <= 0;
 
-              bit_delay_max <= 0;
+              bit_delay_max <= DATA_DELAY;
 
               command[0] <= 8'h51;
               command[1] <= 8'h00;

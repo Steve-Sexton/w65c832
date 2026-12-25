@@ -9,6 +9,7 @@
 
 module peripherals
 #(
+  parameter CLOCK = 12000000,       // raw_clk in Hz, 12 MHz or more
   parameter UART_CLKS_PER_BIT = 1250
 )
 (
@@ -100,12 +101,27 @@ always @(button_0) begin
   buttons = { 7'b0, ~button_0 };
 end
 
+// The periods of the notes are for 12 MHz. On a faster raw_clk the tone counts
+// only 12 of each CLOCK / 1 MHz clocks, spread evenly.
+wire tone_step;
+generate
+  if (CLOCK <= 12000000) begin : tone_each_clock
+    assign tone_step = 1;
+  end else begin : tone_divider
+    localparam KHZ = CLOCK / 1000;
+    reg [$clog2(KHZ)-1:0] phase = 0;
+    assign tone_step = phase < 12000;
+    always @(posedge raw_clk)
+      phase <= tone_step ? phase + (KHZ - 12000) : phase - 12000;
+  end
+endgenerate
+
 always @(posedge raw_clk) begin
   if (speaker_value_high == 16'b0) begin
     speaker_value_curr <= 0;
     speaker_value_p <= 0;
     speaker_value_m <= 0;
-  end else begin
+  end else if (tone_step) begin
     speaker_value_curr <= speaker_value_curr + 1'b1;
 
     // speaker_value_high is a full period, and the pin changes twice in it.

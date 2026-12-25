@@ -8,7 +8,7 @@
 //SEE 8 ram_0.data_in 8 peripherals_0.data_in 8 ram_0.data_out 8 rom_0.data_out 8 peripherals_0.data_out
 //SEE 8 sd_card_0.data_out 1 sd_card_0.busy 1 peripherals_0.reset 1 sd_card_0.reset 8 peripherals_0.load_count
 //SEE 8 sd_card_0.load_count 4 sd_card_0.pins 1 sd_card_0.spi_di 13 peripherals_0.pins 4 peripherals_0.in
-//SEE 1 rom_0.file_ok 1 peripherals_0.param_ok
+//SEE 1 rom_0.file_ok 1 peripherals_0.param_ok 1 sd_card_0.param_ok
 localparam RAM = 0, ROM = 1, IO = 2, SD = 3;
 wire [1:0] f_to = address <= 24'h003fff ? RAM : address <= 24'h007fff ? ROM : address <= 24'h00bfff ? IO : SD;
 wire f_wr = bus_enable && write_enable;
@@ -35,7 +35,7 @@ wire f_wr = bus_enable && write_enable;
   `PROVE(P_map_io_pins, peripherals_0_pins == { spi_cs_1, speaker_p, speaker_m, ioport_0, ioport_1, ioport_2,
          ioport_3, ioport_4, spi_clk_0, spi_mosi_0, spi_clk_1, spi_mosi_1, uart_tx_0 } &&
          peripherals_0_in == { button_0, spi_miso_0, spi_miso_1, uart_rx_0 })
-  `PROVE(P_map_parameters, rom_0_file_ok && peripherals_0_param_ok)
+  `PROVE(P_map_parameters, rom_0_file_ok && peripherals_0_param_ok && sd_card_0_param_ok)
   `COVER(map_ram, f_wr && f_to == RAM)
   `COVER(map_rom, f_wr && f_to == ROM)
   `COVER(map_io, f_wr && f_to == IO)

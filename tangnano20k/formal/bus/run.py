@@ -27,16 +27,18 @@ ENV = dict(os.environ, PATH=os.pathsep.join([str(OSS / 'bin'), str(OSS / 'lib'),
 TIMEOUT = 900
 
 # src: module -> property file that goes into the copy (None: as it is).
-# more: other files. cpb: UART_CLKS_PER_BIT for the proofs. clocks: length of the simulation.
+# more: other files. cpb: UART_CLKS_PER_BIT for the proofs (sd_card: CLOCK). sim_cpb: the same for
+# the simulation. clocks: length of the simulation.
 Design = collections.namedtuple('Design', 'src more defines cpb sim_cpb clocks', defaults=([], [], [None], None, 200000))
 D = {
     'ram': Design({'ram': 'fv_ram'}),
     'rom': Design({'rom': 'fv_rom'}),
     'spi': Design({'spi': 'fv_spi'}, clocks=600000),
-    'uart': Design({'uart': 'fv_uart'}, cpb=[1250, 234, 256, 15], sim_cpb=15, clocks=400000),
+    'uart': Design({'uart': 'fv_uart'}, cpb=[1250, 234, 586, 256, 15], sim_cpb=15, clocks=400000),
     'memory_bus': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], clocks=20000),
     'bus_ram': Design({'memory_bus': 'fv_bus_ram', 'ram': 'fv_ram'}, ['bus_rules.v', 'models.v'], ['SIM_BUS', 'REAL_RAM']),
-    'sd_card': Design({'sd_card': 'fv_sd_card'}, ['bus_rules.v'], ['SIM_BUS'], clocks=600000),
+    'sd_card': Design({'sd_card': 'fv_sd_card'}, ['bus_rules.v'], ['SIM_BUS'],
+                      cpb=[12000000, 67500000], sim_cpb=12000000, clocks=600000),
     'peripherals': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'], ['SIM_BUS'],
                           cpb=[1250, 234], sim_cpb=15, clocks=800000),
     # peripherals with the color LED registers
@@ -116,9 +118,10 @@ def prove(name, files, work, cpb):
     """Base case from power-up and induction from any state. -> result, names of the assertions, first failure"""
     top = MODULE.get(name, name)
     defs = ' '.join('-D' + x for x in D[name].defines)
-    param = f'chparam -set {"CLKS_PER_BIT" if name == "uart" else "UART_CLKS_PER_BIT"} {cpb} {top}; ' if cpb else ''
+    param = {'uart': 'CLKS_PER_BIT', 'sd_card': 'CLOCK'}.get(name, 'UART_CLKS_PER_BIT')
+    param = f'chparam -set {param} {cpb} {top}; ' if cpb else ''
     if name == 'memory_bus':
-        param = f'chparam -set ROM_FILE "fv_rom.hex" -set UART_CLKS_PER_BIT 77 {top}; '
+        param = f'chparam -set ROM_FILE "fv_rom.hex" -set UART_CLKS_PER_BIT 77 -set CLOCK 88 {top}; '
     smt2 = f'{name}_{cpb}.smt2'
     (work / f'{name}_{cpb}.ys').write_text(
         f'read_verilog -sv -formal {defs} {" ".join(files)}\n{param}\nhierarchy -check -top {top}\nproc -norom\nflatten\n'
@@ -237,18 +240,19 @@ Proven for runs of any length, from power-up (induction over one clock):
   CPU side     the core obeys the bus rules (bus_rules.v) that the other proofs use as input rules.
   spi          any byte in both directions, 8 pulses, any divisor and start time, full 8 bit
                div_count. The divisor can change in a transfer: the data stays right.
-  uart         any byte, 8N1, bit length CLKS_PER_BIT = 1250 (default) and 234 (Tang Nano 20K), also
-               256 and 15. Each bit edge can be early or late by half a bit less 6 clocks (4.7 % baud error).
+  uart         any byte, 8N1, bit length CLKS_PER_BIT = 1250 (default), 234 (Tang Nano 20K at
+               27 MHz) and 586 (at 67.5 MHz), also 256 and 15. Each bit edge can be early or late
+               by half a bit less 6 clocks (4.7 % baud error).
   peripherals  each register reads and writes as in README.md, with the real spi.v and uart.v.
                A UART byte stays ready until a read returns it, or a newer byte replaces it.
                With RGB_LED (design peripherals_rgb): the color LED registers 0x8014 to 0x8016 write,
                read back and drive rgb, and a reset sets them to 0.
-               All 37 notes: the period is right to 3 clocks at 12 MHz, and a new note starts within
-               its half period. After reset the tone is off.
-  sd_card      512 byte buffer, real shift register and delays. The CPU gets the byte of the card at
-               its address, for any address and card content. Commands, order, 80 clocks before CS.
+               All 37 notes: the period is right to 3 clocks at 12 MHz (the default CLOCK), and a new
+               note starts within its half period. After reset the tone is off.
+  sd_card      At 12 MHz (default) and 67.5 MHz. 512 byte buffer, real shift register and delays.
+               The CPU gets the byte of the card at its address, for any address and card content. Commands, order, 80 clocks before CS.
 Assumed:
-  - Inputs are synchronous to raw_clk. (tang20k_top.v has registers for uart_rx and the button.
+  - Inputs are synchronous to raw_clk. (tang20k_system.v has registers for uart_rx and the button.
     The core has none.) The UART line is high at power-up.
   - Power-up value 0 for the outputs without a start value: SCLK, MOSI, SPI busy, speaker.
   - The SPI slave holds its bit while SCLK is high. The SD card shows its bit one raw_clk after the

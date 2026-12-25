@@ -1,5 +1,5 @@
 // sd_card: a card in SPI mode on the pins, at the full size: 512 bytes, the
-// real shift register and the real bit delay.
+// real shift register and the real bit delays, for the CLOCK of the run.
 // f_addr is any address and f_byte is the byte of the card there, so the proof
 // covers each byte of each page. All other bytes of the card can change.
 wire f_step, f_first, f_stopped, m_init;     // m_init: first clock after power-up
@@ -25,8 +25,8 @@ reg        m_full = 0;                      // all 512 bytes of m_page were sent
 reg [1:0]  m_stage = 0;                     // 1: CMD0 was answered with 0x01, 2: CMD1 with bit 0 = 0
 reg [7:0]  m_reads = 0;                     // read commands
 reg [6:0]  m_high = 0;                      // SCLK pulses with chip select high after reset (stops at 80)
-reg [6:0]  m_len = 0;                       // clocks of this SCLK level (stops at 127)
-reg [7:0]  m_quiet = 0;                     // clocks since the last SCLK pulse
+reg [8:0]  m_len = 0;                       // clocks of this SCLK level (stops at 511)
+reg [9:0]  m_quiet = 0;                     // clocks since the last SCLK pulse
 reg [14:0] m_time = 0;                      // clocks since the token
 
 wire m_rise = spi_clk && !m_clk;
@@ -47,8 +47,8 @@ wire [1:0]  n_stage = !(m_end && !spi_cs && m_bytes == 7) ? m_stage :
                       m_cmd[47:40] == 8'h41 && !m_out[0] ? 2'd2 : m_stage;
 wire [7:0]  n_reads = m_reads + (m_cmd_end && m_is_read);
 wire [6:0]  n_high = m_high + (m_rise && spi_cs && m_high != 80);
-wire [6:0]  n_len = spi_clk != m_clk ? 7'd1 : m_len + (m_len != 127);
-wire [7:0]  n_quiet = m_rise || !busy ? 8'd0 : m_quiet;
+wire [8:0]  n_len = spi_clk != m_clk ? 9'd1 : m_len + (m_len != 511);
+wire [9:0]  n_quiet = m_rise || !busy ? 10'd0 : m_quiet;
 
 always @(posedge clk) begin
   m_clk <= spi_clk; m_len <= n_len;
@@ -58,7 +58,7 @@ always @(posedge clk) begin
   end else begin
     m_cs <= spi_cs; m_bit <= n_bit; m_cmd <= n_cmd; m_last <= n_last; m_page <= n_page; m_full <= n_full;
     m_stage <= n_stage; m_reads <= n_reads; m_high <= n_high;
-    m_quiet <= enable ? n_quiet + 8'd1 : n_quiet;
+    m_quiet <= enable ? n_quiet + 10'd1 : n_quiet;
     m_bytes <= spi_cs ? 4'd0 : n_bytes; m_token <= !spi_cs && n_token; m_count <= spi_cs ? 10'd0 : n_count;
     m_time <= !m_token ? 15'd0 : m_time + enable;
     if (m_end) m_out <= n_token && n_page == f_addr[23:9] && n_count == f_addr[8:0] ? f_byte : m_any;
@@ -71,6 +71,7 @@ wire m_need = !spi_cs && !spi_clk && !m_clk;
 wire m_di = m_out[7 - m_bit];
 
 // ==== properties ====
+localparam BIT = 4 + 2 * DATA_DELAY, BYTE = 8 * BIT + 1;    // clocks to read a bit and a byte of a sector
 wire [14:0] f_page = address[23:9];
 wire m_ready = m_full && m_page == f_page;  // the last read command was for this page, and is complete
 wire f_here = enable && !f_first;           // from the second clock of an access on
@@ -97,10 +98,10 @@ always @(posedge clk) f_reset <= reset;
   if (m_rise && (spi_cs || m_bytes >= 6)) `PROVE(P_sd_sends_ff, spi_do)
   if (!m_init && m_cs && !spi_cs) `PROVE(P_sd_80_clocks_before_cs, m_high == 80 && n_bit == 0)
   if (!m_init && m_cs != spi_cs) `PROVE(P_sd_cs_changes_with_clock_low, !spi_clk && !m_clk)
-  if (spi_clk != m_clk && m_high != 0 && m_stage < 2) `PROVE(P_sd_slow_init, m_len >= 60)
+  if (spi_clk != m_clk && m_high != 0 && m_stage < 2) `PROVE(P_sd_slow_init, m_len >= INIT_DELAY)
   // ---- it ends ----
-  if (!m_init && enable) `PROVE(P_sd_clock_goes_on, n_quiet < 130)
-  if (!m_init && busy) `PROVE(P_sd_load_ends, m_time < 512 * 33 + 4)
+  if (!m_init && enable) `PROVE(P_sd_clock_goes_on, n_quiet < 2 * INIT_DELAY + 10)
+  if (!m_init && busy) `PROVE(P_sd_load_ends, m_time < 512 * BYTE + 4 + DATA_DELAY)
   `COVER(sd_byte, f_here && !busy && address == f_addr)
   `COVER(sd_other_page, m_reads == 3 && f_here && !busy)
   `COVER(sd_cmd0_again, m_cmd_end && m_high == 80 && m_last != 1 && m_cmd[46:39] == 8'h40)
@@ -134,8 +135,9 @@ wire f_mine = n_page == f_addr[23:9];
 wire f_cell = memory[f_addr[8:0]] == f_byte;
 wire [48:0] f_mask = (49'd1 << f_sent) - 49'd1;
 wire [7:0] f_seen = 8'hff >> (8 - f_bits);
-// Clocks from the token to here: 4 for each bit, 1 more for each byte.
-wire [14:0] f_time = 33 * mem_count + (!f_clocking ? 33 : f_c0 ? 1 + 4 * bit_count : 4 * f_k - (f_1a ? 0 : f_c1 ? 1 : 2));
+// Clocks from the token to here: BIT for each bit, 1 more for each byte.
+wire [14:0] f_time = BYTE * mem_count + (!f_clocking ? BYTE : f_c0 ? 1 + BIT * bit_count : BIT * (f_k - 4'd1) +
+                     (f_1a ? 4 + DATA_DELAY + bit_delay : f_c1 ? 3 + DATA_DELAY : 2 + bit_delay));
 
 `ALWAYS(clk) if (!m_init) begin
   // state register
@@ -197,7 +199,7 @@ wire [14:0] f_time = 33 * mem_count + (!f_clocking ? 33 : f_c0 ? 1 + 4 * bit_cou
   if (f_do17 && !f_data && !f_finish)
     `LINK(L_sd_token, n_count == 0 && n_token == (n_bytes == 8 && n_last == 8'hfe && (!f_clocking || f_byte_done)))
   if (state == STATE_READ_SECTOR) `LINK(L_sd_next, next_state == STATE_READ_SECTOR)
-  if (f_do17 && f_clocking && !f_data && !f_stopped) `LINK(L_sd_no_token, !m_token)
+  if (f_do17 && f_clocking && !f_data && !f_stopped && !(f_1a && f_byte_done && bit_delay != 0)) `LINK(L_sd_no_token, !m_token)
   if (f_data) begin
     `LINK(L_sd_count, m_token && n_count == mem_count + (!f_clocking || f_byte_done) && n_full == (n_count == 512))
     if (f_mine && f_addr[8:0] < mem_count) `LINK(L_sd_stored, f_cell)
@@ -209,21 +211,21 @@ wire [14:0] f_time = 33 * mem_count + (!f_clocking ? 33 : f_c0 ? 1 + 4 * bit_cou
   end
 
   // time
-  `LINK(L_sd_delay, bit_delay_max == (f_do17 ? 0 : 60) || (f_idle && bit_delay_max == 0))
-  if (bit_delay_max == 60) begin
+  `LINK(L_sd_delay, bit_delay_max == (f_do17 ? DATA_DELAY : INIT_DELAY) || (f_idle && bit_delay_max == DATA_DELAY))
+  if (bit_delay_max == INIT_DELAY) begin
     if (f_low) `LINK(L_sd_len0, n_len >= bit_delay + 1)
     if (f_1a) `LINK(L_sd_len1, n_len >= bit_delay + 1)
-    if (f_c0 && bit_count != 0) `LINK(L_sd_len2, n_len >= 61)
-    if (f_c1) `LINK(L_sd_len3, bit_delay == 61)
+    if (f_c0 && bit_count != 0) `LINK(L_sd_len2, n_len >= INIT_DELAY + 1)
+    if (f_c1) `LINK(L_sd_len3, bit_delay == INIT_DELAY + 1)
   end
-  `LINK(L_sd_quiet, n_quiet <= (f_1a ? bit_delay : f_low ? 66 + bit_delay : f_c0 ? (bit_count == 0 ? 65 : 61) :
-        state == STATE_INIT || state == STATE_READ_SECTOR ? 61 : state == STATE_SD_COMMAND ? (cmd_count == 0 ? 64 : 61) :
-        f_idle || (cmd_count == 0 && !f_finish && !f_wait) ? 63 : 62))
+  `LINK(L_sd_quiet, n_quiet <= (f_1a ? bit_delay : INIT_DELAY + (f_low ? 6 + bit_delay : f_c0 ? (bit_count == 0 ? 5 : 1) :
+        state == STATE_INIT || state == STATE_READ_SECTOR ? 1 : state == STATE_SD_COMMAND ? (cmd_count == 0 ? 4 : 1) :
+        f_idle || (cmd_count == 0 && !f_finish && !f_wait) ? 3 : 2)))
   if (m_token) begin
     // One clock more when the token is the second byte after the command.
-    if (f_cmd) `LINK(L_sd_time_cmd, m_time == 0)
-    if (f_wait) `LINK(L_sd_time_token, m_time <= 1)
-    if (f_data) `LINK(L_sd_time, m_time - f_time <= 1)
-    if (f_finish || f_idle) `LINK(L_sd_time_finish, m_time - (512 * 33 + 1 + f_idle) <= 1)
+    if (f_cmd) `LINK(L_sd_time_cmd, m_time <= (f_clocking ? 0 : DATA_DELAY))
+    if (f_wait) `LINK(L_sd_time_token, m_time <= (f_clocking ? 0 : 1 + DATA_DELAY))
+    if (f_data) `LINK(L_sd_time, m_time - f_time <= 1 + DATA_DELAY)
+    if (f_finish || f_idle) `LINK(L_sd_time_finish, m_time - (512 * BYTE + 1 + f_idle) <= 1 + DATA_DELAY)
   end else `LINK(L_sd_time_0, m_time == 0 || (f_idle && (!busy || f_stopped)))
 end

@@ -376,7 +376,7 @@ def pattern(path, n, fn):
 
 # name: (module sources, extra bench files, variants of -P parameters)
 MODULES = {
-    "uart": (["uart.v"], [], [{"CPB": 1250}, {"CPB": 234}, {"CPB": 235}, {"CPB": 2812}, {"CPB": 256}]),
+    "uart": (["uart.v"], [], [{"CPB": 1250}, {"CPB": 586}, {"CPB": 234}, {"CPB": 235}, {"CPB": 2812}, {"CPB": 256}]),
     "spi": (["spi.v"], [], [{}]),
     "peripherals": (["peripherals.v", "spi.v", "uart.v"], [], [{}]),
     "rom_ram": (["rom.v", "ram.v"], [], [{}]),

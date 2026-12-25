@@ -94,7 +94,7 @@ end
 reg [23:0] a = 0; reg [7:0] d = 0; reg e = 0, w = 0;
 initial #1 a = 24'h8000;                                      // starts the always @* of the source
 always @(posedge clk) begin a <= any(0) & (r[0] ? 24'hffffff : 24'h00ffff); d <= $random; e <= r[1]; w <= r[1] & r[2]; end
-memory_bus #(.ROM_FILE("fv_rom.hex"), .UART_CLKS_PER_BIT(77)) dut (.address(a), .data_in(d), .bus_enable(e), .write_enable(w),
+memory_bus #(.ROM_FILE("fv_rom.hex"), .UART_CLKS_PER_BIT(77), .CLOCK(88)) dut (.address(a), .data_in(d), .bus_enable(e), .write_enable(w),
   .clk(1'b0), .raw_clk(clk), .button_0(r[3]), .spi_miso_0(r[4]), .spi_miso_1(r[5]), .uart_rx_0(r[6]), .sd_card_do(r[7]), .reset(r[8]));
 `endif
 
@@ -104,7 +104,7 @@ always @* begin
   if (r[15] && r[18]) next[11:0] = dut.rom_0.f_a;
   next_we = r[16] ^ r[9];
 end
-memory_bus #(.ROM_FILE("fv_rom.hex"), .UART_CLKS_PER_BIT(77)) dut (.address(addr), .data_in(data), .data_out(q), .bus_halt(halt),
+memory_bus #(.ROM_FILE("fv_rom.hex"), .UART_CLKS_PER_BIT(77), .CLOCK(88)) dut (.address(addr), .data_in(data), .data_out(q), .bus_halt(halt),
   .bus_enable(enable), .write_enable(we), .clk(clk), .raw_clk(clk), .button_0(r[3]), .spi_miso_0(r[4]), .spi_miso_1(r[5]),
   .uart_rx_0(r[6]), .sd_card_do(r[7]), .reset(reset));
 `endif
@@ -159,7 +159,7 @@ always @* begin
   if (dut.m_reads > 0 && r[22:5] > 300) next = { dut.address[23:9], r[13:5] };   // stay on a page for a while
   next_we = 0;
 end
-sd_card dut (.address(addr), .data_out(q), .busy(halt), .enable(enable), .clk(clk), .reset(reset),
+sd_card #(.CLOCK(`CPB)) dut (.address(addr), .data_out(q), .busy(halt), .enable(enable), .clk(clk), .reset(reset),
   .spi_di(dut.m_need ? dut.m_di : r[6]), .spi_cs(), .spi_clk(), .spi_do(), .load_count());
 initial begin
   dut.spi_clk = 0; dut.spi_do = 0; dut.rx_buffer = $random;

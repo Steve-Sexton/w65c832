@@ -16,6 +16,13 @@
 module memory_bus
 #(
   parameter ROM_FILE = "rom.txt",
+  // raw_clk in Hz, for the SD card and the notes of the speaker. The define
+  // RAW_CLK_HZ sets it. Without it the times are those for 12 MHz.
+`ifdef RAW_CLK_HZ
+  parameter CLOCK = `RAW_CLK_HZ,
+`else
+  parameter CLOCK = 12000000,
+`endif
   // raw_clk / baud rate: 1250 is 9600 baud at 12 MHz.
   parameter UART_CLKS_PER_BIT = 1250
 )
@@ -132,7 +139,10 @@ rom #(.ROM_FILE (ROM_FILE)) rom_0(
   .clk   (raw_clk)
 );
 
-peripherals #(.UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)) peripherals_0(
+peripherals #(
+  .CLOCK             (CLOCK),
+  .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)
+) peripherals_0(
   .enable       (peripherals_enable),
   .address      (address[5:0]),
   .data_in      (data_in),
@@ -174,7 +184,7 @@ ram ram_1(
 );
 */
 
-sd_card sd_card_0(
+sd_card #(.CLOCK (CLOCK)) sd_card_0(
   .address     (address[23:0]),
   .data_out    (flash_rom_data_out),
   .busy        (flash_rom_busy),
