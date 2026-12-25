@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1092" viewBox="0 0 1200 1092" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a">
 <title>Layout of the W65C832 CPU in src/w65c832.v</title>
-<desc>The blocks of the CPU core: clock divider, state machine, interrupt logic, registers, ALU with decimal adjust, flags, register size decoder, addressing mode decoder, instruction register, program counter, effective address, and the bus port to memory_bus. The effective address is built from registers, address bytes from the bus, and the program counter. The memory address comes from the effective address, from ea_indirect for pointers, from PBR and pc, or from SP, X and Y. Arrows show the direction of data.</desc>
+<desc>The blocks of the CPU core: clock enable, state machine, interrupt logic, registers, ALU with decimal adjust, flags, register size decoder, addressing mode decoder, instruction register, program counter, effective address, and the bus port to memory_bus. The effective address is built from registers, address bytes from the bus, and the program counter. The memory address comes from the effective address, from ea_indirect for pointers, from PBR and pc, or from SP, X and Y. Arrows show the direction of data.</desc>
 <rect x="1" y="1" width="1198" height="1090" rx="8" fill="#ffffff" stroke="#475569" stroke-width="2"/>
 <text x="30" y="38" font-size="22" font-weight="700">W65C832 CPU layout (src/w65c832.v)</text>
 
@@ -22,10 +22,10 @@
 <rect x="950" y="805" width="230" height="90" rx="8"/>
 </g>
 
-<text x="35" y="105" font-weight="700">Clock divider</text>
-<text x="35" y="130">clock_div[2:0] counts raw_clk</text>
-<text x="35" y="152">clk = clock_div[0]</text>
-<text x="35" y="174">cpu_enable: each 2nd raw_clk; 1 in reset</text>
+<text x="35" y="105" font-weight="700">Clock enable</text>
+<text x="35" y="130">cpu_enable: a step on each raw_clk</text>
+<text x="35" y="152">A bus access waits 1 raw_clk</text>
+<text x="35" y="174">waited = 1 after the wait and in reset</text>
 <text x="35" y="196">All CPU steps use raw_clk</text>
 
 <text x="505" y="105" font-weight="700">State machine</text>

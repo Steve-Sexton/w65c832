@@ -643,7 +643,7 @@ Differences from the WDC data sheet
 |---|---|---|
 | mvn and mvp with 8 bit X/Y in a W65C832 mode | 1 byte | 3 bytes, as with 16 bit X/Y |
 | Reset | Reads the start address at 0xfffc | Starts at 0x4000 or 0xc000. Reads no vector |
-| Cycle counts | Its own table | Different. One CPU step takes 2 clocks |
+| Cycle counts | Its own table | Different. One CPU step takes 1 clock, and each byte read or written 1 more |
 | ABORT | Input and vectors | None |
 | dbr after an interrupt, brk or cop in W65C02 emulation | 0 | Does not change. The SingleStepTests vectors for the 65816 have the same result for brk and cop |
 | jsl and jsr (abs, x) | Push before the last operand byte is read | Read all operand bytes, then push |

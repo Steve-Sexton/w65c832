@@ -10,9 +10,10 @@ What each instruction must do: [CPU rules](w65c832-rules.md).
 ### Clock
 
 - The CPU uses `raw_clk` with an enable, `cpu_enable`.
-- One CPU step takes 2 `raw_clk` cycles.
-- While the reset button is down, the divider stays at 0 and `cpu_enable` stays 1.
-  After the release, the divider starts again.
+- One CPU step takes 1 `raw_clk` cycle.
+- A bus access takes 1 `raw_clk` cycle more. The CPU waits in it (`waited` = 0), because the memory
+  and the I/O registers put their data out on a clock edge. Every read and every write waits.
+- While the reset button is down, `waited` and `cpu_enable` stay 1.
 
 ### Reset
 
@@ -77,8 +78,10 @@ The names are the ports of `memory_bus`. The CPU wire names start with `mem_`.
 ### Timing
 
 1. In one CPU step, the CPU sets the address and `bus_enable`.
-2. The memory answers on the next `raw_clk` edge.
-3. In the next CPU step, the CPU reads the data.
+2. The memory answers on the next `raw_clk` edge. The CPU makes no step on this edge.
+3. On the edge after that, the CPU makes a step. It reads the data and sets `bus_enable` to 0.
+
+So an access has `bus_enable` = 1 for 2 `raw_clk` cycles. Then `bus_enable` is 0 for 1 cycle or more.
 
 A value of 2, 3 or 4 bytes uses one access for each byte.
 
@@ -94,7 +97,7 @@ Only the SD card reader uses `bus_halt`.
 
 1. The CPU reads or writes an address in bank 3 or higher.
 2. If the 512 byte page is not in the buffer, `bus_halt` goes to 1.
-3. The state machine stops. The bus signals do not change.
+3. The state machine stops. The bus signals do not change. The CPU looks at `bus_halt` on each 2nd `raw_clk` edge.
 4. The reader loads the page. Then `bus_halt` goes to 0 and the CPU goes on.
 
 The first load also starts the card. Without a card, the CPU waits and does not go on.

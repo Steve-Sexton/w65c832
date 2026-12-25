@@ -234,7 +234,7 @@ ends the tool.
 |---|---|---|
 | `python tools/monitor.py ../test/serlcd.asm` | | TEXT LCD: `A: 1234ABCD` |
 | `python tools/monitor.py ../test/serlcd_tang_nano.asm` | | TEXT LCD, 3 lines: `Tang Nano running`, `w65c832 (32bit 6502)`, `code` |
-| `python tools/monitor.py ../test/winbond_lcd.asm` | Wait until the window is all green. Then press **U**, and hold **S2** for 1 second | COLOR LCD: green. After S2 a Mandelbrot picture, line by line from the top. The whole picture takes about 15 seconds |
+| `python tools/monitor.py ../test/winbond_lcd.asm` | Wait until the window is all green. Then press **U**, and hold **S2** for 1 second | COLOR LCD: green. After S2 a Mandelbrot picture, line by line from the top. The whole picture takes less than 10 seconds |
 | `python tools/monitor.py --include FOLDER ../test/lcd.asm` | The same | The same picture |
 
 - `lcd.asm` needs the file `lcd/ssd1331.inc`. It is in the folder `include` of
@@ -387,7 +387,7 @@ The place for the color LCD has 768 x 384 dots. The picture in its middle has 57
 | `--` in place of a byte | I/O (0x8000 to 0xBFFF), or an address from 0x010000 |
 | A, X, Y | With 8 bit X and Y, the upper digits of X and Y are 0. The upper digits of A keep their value |
 | Instructions | A block move counts as one, plus one after each interrupt in it |
-| Clocks | 27 MHz clocks that the CPU used: 2 for each CPU step |
+| Clocks | 27 MHz clocks that the CPU used: 1 for each CPU step, and 1 more for each byte read or written |
 | BUTTONS | S1 and S2 up or down. IRQ: `none`, `waits`, or `waits: I flag is 1`. NMI: `none` or `waits` |
 
 The screen changes after each step or stop. In full speed it changes 4 times each

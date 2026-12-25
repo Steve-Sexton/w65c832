@@ -120,19 +120,20 @@ W65C816S for this case.
 
 ## Results
 
-Measured on 2026-12-24 at commit `33fb1b9`. The times are from an earlier run
-(commit `533c2ed`) on a 12 thread Windows PC, with the suites side by side. So
-they are approximate.
+The proofs and simulations were measured on 2026-12-25, with one CPU step for each
+clock. The board tests are from 2026-12-24 at commit `33fb1b9`: **no board has run this
+faster CPU yet.** The times are from an earlier run (commit `533c2ed`) on a 12 thread
+Windows PC, with the suites side by side. So they are approximate.
 
 | Suite | Result | Time |
 |---|---|---|
-| `formal/run.py` | PASS, 3852 tasks | 12 to 19 min |
-| `formal/bus/run.py` | PASS, 98 properties, 111 planted defects | 4 to 7 min |
+| `formal/run.py` | PASS, 3940 tasks | 12 to 19 min |
+| `formal/bus/run.py` | PASS, 100 properties, 114 planted defects | 4 to 7 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
 | `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
-| Board tests | All automatic tests passed (see below) | About 6 min |
+| Board tests | All automatic tests passed at `33fb1b9` (see below) | About 6 min |
 
 ## Formal proof
 
@@ -147,8 +148,10 @@ python formal/run.py
 **Checks:**
 - All 256 opcodes in all 13 modes, and IRQ and NMI entry: registers, flags, the
   full list of bus reads and writes, and the number of CPU steps.
+- The CPU makes a step on each clock. Only a bus access has one clock more. The memory
+  gets the address one clock before the step that takes the data.
 - Reset, block moves of any length, WAI, STP, bus stalls and decimal mode.
-- 47 planted mutations of the core. Each must fail.
+- 55 planted mutations of the core. Each must fail.
 - The specification itself (`spec65832.v`) against SingleStepTests.
 
 **Does not check:**
@@ -156,7 +159,8 @@ python formal/run.py
 - Synthesis, timing and the bitstream.
 - The cycle counts of a real 65816. This core has its own.
 
-It assumes that memory answers in one CPU step or raises `bus_halt`, and that
+The proofs of the opcodes have no memory delay. The proof of the wait clock and the bus proof below
+cover it. The proof assumes that memory answers in one CPU step or raises `bus_halt`, and that
 IRQ and NMI are synchronous to the clock. The script prints the full list at the
 end.
 
@@ -203,6 +207,8 @@ images.
 - Klaus functional, 65C02 extended, decimal and interrupt suites.
 - The programs in `qa/`.
 - UART, SPI, registers, RAM, ROM, memory bus, SD card reader and reset.
+- A new sector of the SD card halts the CPU, and a clock without an access follows each access
+  (`tb_sd_miss`).
 
 **Does not check:** cycle counts of a real chip, synthesis or timing.
 
@@ -292,11 +298,11 @@ Verilator and g++.
 | `check_debug_port.py` | Without the debug port, `src/w65c832.v` is the same as before | 1 s |
 
 Run one runner after the other. `run_cpu_tests.py` deletes the folder `tb/build` of all of
-them. All 5 runners also test planted defects: 48, 28, 33, 35 and 24.
+them. All 5 runners also test planted defects: 51, 28, 33, 36 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27
-MHz, both baud rates, 60 pictures in a second, the 0.9 ms that the CPU needs after a reset,
+MHz, both baud rates, 60 pictures in a second, the 0.45 ms that the CPU needs after a reset,
 the 10 ms of the buttons, and a USB delay of up to 16 ms.
 
 The programs run complete and not changed in `run_lcd_tb.py`. The real PC tool loads them.
@@ -311,10 +317,10 @@ These break **copies** of the source on purpose. `src/` does not change.
 
 | Command | What must happen |
 |---|---|
-| `python formal/run.py` | 47 mutations fail (part of the normal run) |
-| `python formal/bus/run.py` | 111 defects fail (part of the normal run) |
+| `python formal/run.py` | 55 mutations fail (part of the normal run) |
+| `python formal/bus/run.py` | 114 defects fail (part of the normal run) |
 | `python tb/run_board_tb.py <vectors>` | 6 driver defects, 18 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
-| `python tb/run_cpu_tests.py --mutants` | 20 broken copies are caught. Runs only the mutants |
+| `python tb/run_cpu_tests.py --mutants` | 24 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
 
@@ -405,7 +411,7 @@ On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 pi
   65816 or 65832 chip.
 - **Not shown on the board, only by proof or simulation:** double writes, extra
   reads, the write order with other addressing modes than absolute, the reset of
-  the clock divider, and block moves that overlap in one bank.
+  the wait clock, and block moves that overlap in one bank.
 - The planted CPU defects run only in simulation, not on the real board.
 - The SD card reader does not support SDHC or SDXC cards.
 - No test checks the cycle counts against a real chip.
