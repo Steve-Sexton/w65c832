@@ -400,6 +400,19 @@ def load(link, memory):
     return start
 
 
+def run_from_reset(link, sleep=time.sleep):
+    """Run after load(). The CPU needs 0.9 ms until its first instruction, and it can stop there
+    at a breakpoint: then it must stay. -> the state before the run."""
+    for _ in range(100):
+        state = link.state()
+        if not state.running:
+            break
+        sleep(0.002)
+    if state.status != BREAK:
+        link.run()
+    return state
+
+
 # ---- The tool ----
 
 class Keys:
@@ -612,7 +625,21 @@ class Tool:
         self.screen.line("The program waits (WAI). 1 = IRQ or 2 = NMI wakes it. Then it stops." if state.cpu == DECODE else
                          "The CPU cannot end this instruction. No SD card? R = reset.")
 
+    def stopped_before(self):
+        """A breakpoint can stop the CPU just before a key. Then show the stop, and the key does
+        nothing: it must not run past a stop that nobody saw."""
+        if not self.watching:
+            return False
+        state = self.link.state()
+        if state.running or state.cpu in ENDED:
+            return False
+        self.stopping = False
+        self.show(state)
+        return True
+
     def run_stop(self):
+        if self.stopped_before():
+            return
         if self.link.state().running and not self.stopping:
             self.link.stop()
             self.show_stop()
@@ -622,6 +649,8 @@ class Tool:
             self.show()
 
     def step(self):
+        if self.stopped_before():
+            return
         self.link.step()
         self.show_stop()
 
@@ -631,6 +660,8 @@ class Tool:
             return
         if not text or not 1 <= int(text) <= 9999999:
             raise UserError("Give a number from 1 to 9999999.")
+        if self.stopped_before():
+            return
         self.link.step(int(text))
         self.stopping = False
         self.watching = self.counting = True
@@ -762,11 +793,13 @@ class Tool:
         memory = assemble(path, self.includes)
         self.file = path
         start = load(self.link, memory)
-        self.link.run()
+        state = run_from_reset(self.link, self.sleep)
         self.stopping = False
         self.watching = True
         self.screen.line("Loaded %s, %d bytes, start at %04X. Speed: %s" % (
-            os.path.basename(path), len(memory), start, SPEEDS[min(self.link.state().speed, 5)]))
+            os.path.basename(path), len(memory), start, SPEEDS[min(state.speed, 5)]))
+        if state.status == BREAK:
+            self.show(state)
 
     def help(self):
         self.screen.line(KEYS if self.link.version & 32 else re.sub(" *P  next page", "", KEYS))

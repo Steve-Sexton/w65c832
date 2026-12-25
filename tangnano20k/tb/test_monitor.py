@@ -35,6 +35,8 @@ class FakePort:
         self.stuck = False              # the CPU is in an instruction that does not end
         self.bad_byte = None
         self.queries = 0
+        self.resetting = 0              # so many answers to Q until the first instruction
+        self.later = None               # the status after this time
 
     in_waiting = property(lambda self: self._alive() or len(self.out))
 
@@ -89,6 +91,11 @@ class FakePort:
             self.bits = self.bits & ~32 | a[0] << 5
         elif letter == b"X":
             self.bits = self.bits & ~64 | a[0] << 6
+            self.pc = 0x4000 if a[0] else 0xC000
+            stops = [n for n in range(4) if self.types >> 2 * n & 3 == 1 and
+                     self.addresses[3 * n:3 * n + 3] == self.pc.to_bytes(3, "little")]
+            self.later = (3, 2 + stops[0]) if stops else (2, 0)
+            self.status, self.reason, self.resetting = 1, 0, 3
         elif letter == b"T" and self.full:
             answer = b"E"
         elif letter == b"W":
@@ -103,6 +110,10 @@ class FakePort:
                 answer[1 + self.bad_byte - address] ^= 0x10
         elif letter == b"Q":
             self.queries += 1
+            if self.later:
+                self.resetting -= 1
+                if self.resetting < 0:
+                    (self.status, self.reason), self.later = self.later, None
             answer = b"D" + struct.pack("<BBBIIIHHHBBHB12sHB3s5s5s3s3s3sB", 1 if self.stuck else self.status,
                                         self.reason, self.speed, 0x12345678, 0x210, 0x2000, 0x1FB, 0,
                                         self.pc & 0xFFFF, 0, 0, self.cpu << 10 | 0x105, self.types, bytes(self.addresses), self.opcode, self.switches,
@@ -290,11 +301,22 @@ class Watch(unittest.TestCase):
             self.assertEqual(port.log[1:], [b"H", b"R"])
 
 
+    def test_a_stop_just_before_a_key(self):
+        for key in (" ", "s", "n5\r"):
+            port = FakePort()
+
+            def stop():
+                port.status, port.reason, port.pc = 3, 2, 0x4123
+            _, shown, _ = run([None, stop, *key, "q"], port)
+            self.assertEqual(port.log, [b"?"], key)             # the key does not run past the stop
+            self.assertEqual(shown.count("BREAK  breakpoint 1  00:4123"), 1)
+
+
 class Text(unittest.TestCase):
     def test_text_between_answers(self):
         port, text, _ = run([None, " ", None, "q"], FakePort(noise=b"tDKE"))
-        # The text before the first answer is old. Then: Q of show, and Q, H and Q of SPACE.
-        self.assertEqual(text.count("tDKE"), 4)
+        # The text before the first answer is old. Then: Q of show, and Q, Q, H and Q of SPACE.
+        self.assertEqual(text.count("tDKE"), 5)
         self.assertIn("STOP   00:4000", text)
 
     def test_lines_do_not_mix(self):
@@ -443,6 +465,12 @@ class Load(unittest.TestCase):
         letters = "".join(c[:1].decode() for c in port.log)
         self.assertRegex(letters, r"^\?H(W+G+)+XR$")                    # stop, write, read, reset, run
         self.assertEqual(port.log[-2:], [b"X\1", b"R"])
+
+    def test_load_with_a_breakpoint_on_the_first_instruction(self):
+        with Asm(good=GOOD) as path:
+            port, text, _ = run(["b", "2", *"4000", "\r", "c", "l", *path("good"), "\r", *[None] * 30, "q"])
+        self.assertEqual(port.log[-1:], [b"X\1"])                       # no R: it must stay there
+        self.assertEqual(text.count("BREAK  breakpoint 2  00:4000"), 1)
 
     def test_ram_and_c000(self):
         with Asm(ram=".65832\n.org 0x0200\n .db 1,2,3\n.org 0x2300\n .db 4\n.org 0xc000\n nop\n") as path:
