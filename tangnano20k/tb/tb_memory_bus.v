@@ -1,14 +1,12 @@
 // tb_memory_bus: src/memory_bus.v with sd_card.v and the SD card model.
-// The bus is driven like the CPU does it: signals change on a CPU edge (every
-// second raw clock) and data is taken on the first later CPU edge with
-// bus_halt = 0. The runner writes bus_rom.txt (byte i = i*37 + (i>>8)) and
+// The bus is driven like the CPU does it: data is taken two raw clocks after the
+// access starts, or two, four ... later while bus_halt = 1. The next access can
+// start after one raw clock. The runner writes bus_rom.txt (byte i = i*37 + (i>>8)) and
 // sd_image.txt (byte i = i*7 + (i>>9)*13 + 1, 256 KB).
 `timescale 1ns/1ps
 module tb_memory_bus;
 reg clk = 0;
 always #18.518 clk = ~clk;
-reg phase = 0;
-always @(posedge clk) phase <= ~phase;       // phase 0 before an edge = CPU edge
 
 reg [23:0] addr = 0;
 reg [7:0] din = 0;
@@ -19,7 +17,7 @@ wire io0;
 
 memory_bus #(.ROM_FILE("bus_rom.txt"), .UART_CLKS_PER_BIT(234)) dut (
   .address(addr), .data_in(din), .data_out(dout), .bus_enable(bus_enable), .write_enable(we),
-  .bus_halt(halt), .clk(phase), .raw_clk(clk), .ioport_0(io0), .button_0(1'b1), .spi_miso_0(1'b1),
+  .bus_halt(halt), .clk(clk), .raw_clk(clk), .ioport_0(io0), .button_0(1'b1), .spi_miso_0(1'b1),
   .spi_miso_1(1'b1), .uart_rx_0(1'b1), .sd_card_di(sd_mosi), .sd_card_do(card_in ? card_miso : 1'b1),
   .sd_card_clk(sd_sclk), .sd_card_cs(sd_cs), .reset(reset));
 
@@ -37,15 +35,16 @@ endtask
 function [7:0] rom_b(input [11:0] i); rom_b = i * 37 + (i >> 8); endfunction
 function [7:0] sd_b(input [23:0] i); sd_b = i[17:0] * 7 + i[17:9] * 13 + 1; endfunction
 
-task cpu_edge; begin @(posedge clk); while (phase !== 1'b0) @(posedge clk); end endtask
+task cpu_edge; @(posedge clk); endtask                    // a CPU step without an access
+task access_edge; repeat (2) @(posedge clk); endtask      // a step in an access
 
 integer halted;
 task bus_read(input [23:0] a, output [7:0] d);
   begin
     cpu_edge; addr <= a; we <= 0; bus_enable <= 1;
     halted = 0;
-    cpu_edge;
-    while (halt && halted < 500000) begin halted = halted + 1; cpu_edge; end
+    access_edge;
+    while (halt && halted < 500000) begin halted = halted + 1; access_edge; end
     d = dout;
     bus_enable <= 0;
   end
@@ -55,8 +54,8 @@ task bus_write(input [23:0] a, input [7:0] v);
   begin
     cpu_edge; addr <= a; din <= v; we <= 1; bus_enable <= 1;
     g = 0;
-    cpu_edge;
-    while (halt && g < 500000) begin g = g + 1; cpu_edge; end
+    access_edge;
+    while (halt && g < 500000) begin g = g + 1; access_edge; end
     we <= 0; bus_enable <= 0;
   end
 endtask

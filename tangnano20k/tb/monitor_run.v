@@ -23,7 +23,7 @@ module monitor_run
   input        vblank,            // from the pixel clock
   input        fetch,             // the CPU is before an instruction
   input        start,             // it starts one in this clock
-  output reg   stop = 1,          // holds the CPU
+  output       stop,              // holds the CPU, also in the clock in which it arrives
   output       full,
   output reg   copy = 0,
   output reg   step = 0,          // with copy: an instruction is complete
@@ -52,6 +52,14 @@ reg       want = 0;               // the screen waits for a copy
 reg [8:0] wait_count = 0;
 reg [3:0] frames = 0;
 
+// At full speed the CPU can start in the clock in which it arrives. A copy for the screen
+// holds it for this clock.
+reg  stop_on = 1;
+reg  seen = 0;                    // not the first clock before this instruction
+always @(posedge clk) seen <= fetch && !reset;
+wire want_copy = want && !copy && !paint && !painting;
+assign stop = stop_on || (fetch && !seen && !reset && full && want_copy);
+
 wire held = stop && fetch;
 wire busy = want || copy || paint || painting;
 
@@ -73,23 +81,23 @@ always @(posedge clk) begin
   end
 
   if (full) begin
-    stop <= 0;
+    stop_on <= 0;
     fresh <= 0;
   end else if (start) begin
-    stop <= 1;
+    stop_on <= 1;
     fresh <= 0;
   end else if (held && fresh && due && !busy && !frame) begin
-    stop <= 0;
+    stop_on <= 0;
     due <= 0;
-  end else if (!stop && !fetch)
-    stop <= 1;
+  end else if (!stop_on && !fetch)
+    stop_on <= 1;
 
   // The CPU stopped before the next instruction.
   if (held && !fresh && !full && !copy && !paint && !painting) begin
     copy <= 1;
     step <= 1;
     fresh <= 1;
-  end else if (want && !copy && !paint && !painting) begin
+  end else if (want_copy) begin
     wait_count <= wait_count + 1;
     if (held && fresh && !full) begin
       paint <= 1;
@@ -104,7 +112,7 @@ always @(posedge clk) begin
   if (copy && step) first <= 0;
 
   if (reset) begin
-    stop <= 1;
+    stop_on <= 1;
     due <= 0;
     fresh <= 0;
     first <= 1;

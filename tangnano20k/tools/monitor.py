@@ -401,7 +401,7 @@ def load(link, memory):
 
 
 def run_from_reset(link, sleep=time.sleep):
-    """Run after load(). The CPU needs 0.9 ms until its first instruction, and it can stop there
+    """Run after load(). The CPU needs 0.45 ms until its first instruction, and it can stop there
     at a breakpoint: then it must stay. -> the state before the run."""
     for _ in range(100):
         state = link.state()

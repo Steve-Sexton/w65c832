@@ -61,7 +61,8 @@ uart #(.CLKS_PER_BIT(`CPB)) dut (.raw_clk(clk), .tx_data(tx), .tx_strobe(strobe)
 
 // ---- everything below is on the CPU bus ----
 `ifdef SIM_BUS
-reg reset = 1, enable = 0, we = 0, phase = 0;
+reg reset = 1, enable = 0, we = 0, waited = 0;
+wire step = !enable || waited;                          // the clock enable of the CPU
 reg [23:0] addr = 0; reg [7:0] data = 0;
 wire halt; wire [7:0] q;
 reg [23:0] next; reg next_we;
@@ -71,8 +72,8 @@ wire stop = r[17:0] == 5 || (n > 200000 && r[12:0] == 5 && dut.m_token);
 wire stop = r[17:0] == 5;
 `endif
 always @(posedge clk) begin
-  phase <= dut.f_restart ? 0 : ~phase;
-  if (phase == 0) begin
+  waited <= dut.f_restart || !step;
+  if (step) begin
     if (dut.f_restart && !reset) begin enable <= 0; we <= 0; if (enable && halt) reset <= 1; end
     else if (reset) reset <= n < 6 || r[1:0] != 0;
     else if (enable && halt) begin                      // the reset button, seldom
@@ -84,7 +85,7 @@ always @(posedge clk) begin
 `else
     else if (r[17:0] == 7) reset <= 1;
 `endif
-    else if (r[2:0] != 0) begin enable <= 1; we <= next_we; addr <= next; data <= r[31:24]; end
+    else if (r[1:0] != 0) begin enable <= 1; we <= next_we; addr <= next; data <= r[31:24]; end
   end
 end
 `endif
@@ -104,7 +105,7 @@ always @* begin
   next_we = r[16] ^ r[9];
 end
 memory_bus #(.ROM_FILE("fv_rom.hex"), .UART_CLKS_PER_BIT(77)) dut (.address(addr), .data_in(data), .data_out(q), .bus_halt(halt),
-  .bus_enable(enable), .write_enable(we), .clk(phase), .raw_clk(clk), .button_0(r[3]), .spi_miso_0(r[4]), .spi_miso_1(r[5]),
+  .bus_enable(enable), .write_enable(we), .clk(clk), .raw_clk(clk), .button_0(r[3]), .spi_miso_0(r[4]), .spi_miso_1(r[5]),
   .uart_rx_0(r[6]), .sd_card_do(r[7]), .reset(reset));
 `endif
 
@@ -125,12 +126,18 @@ always @(posedge clk) begin
   if (r[25:20] == 0) btn <= ~btn;
   if (r[27:20] == 1) count <= r[7:0];
 end
-// Notes: a low one or 0, then a high one. Not too often. Divisors: small ones, or the transfers take too long.
-wire quiet = addr[5:0] == 9 && n % 100000 > 800;
-wire [7:0] dat = addr[5:0] == 9 ? (n % 200000 >= 100000 ? 8'd80 + data[3:0] : data[7:6] == 0 ? 8'd0 : 8'd60 + data[3:0]) :
+// Notes: a low one or 0, then a high one. Only for 2400 clocks, so that each tone can be
+// measured. The high ones start when the counter is past their period (9101 or less).
+reg [11:0] notes = 0;
+always @(posedge clk)
+  if (n % 100000 == 0) notes <= 0;
+  else if (n % 200000 < 100000 || dut.speaker_value_curr > 9101 || n % 100000 > 24000 || notes != 0) notes <= notes + (notes < 2401);
+// Divisors: small ones, or the transfers take too long.
+wire quiet = addr[5:0] == 9 && (notes == 0 || notes > 2400);
+wire [7:0] dat = addr[5:0] == 9 ? (n % 200000 >= 100000 ? 8'd88 + data[2:0] : data[7:6] == 0 ? 8'd0 : 8'd60 + data[3:0]) :
                  (addr[5:0] == 5 || addr[5:0] == 18) && n % 200000 < 150000 ? { data[7:3], 1'b0, data[1:0] } : data;
 peripherals #(.UART_CLKS_PER_BIT(`CPB)) dut (.enable(enable && !(quiet && we)), .address(addr[5:0]), .data_in(dat), .data_out(q),
-  .write_enable(we && !quiet), .clk(phase), .raw_clk(clk), .button_0(btn), .load_count(count), .reset(reset),
+  .write_enable(we && !quiet), .clk(clk), .raw_clk(clk), .button_0(btn), .load_count(count), .reset(reset),
   .spi_miso_0(dut.spi_0.f_need ? dut.spi_0.f_miso : r[5]), .spi_miso_1(dut.spi_1.f_need ? dut.spi_1.f_miso : r[6]),
   .uart_rx_0(dut.uart_0.f_free ? r[7] : dut.uart_0.f_line));
 initial begin

@@ -296,7 +296,7 @@ CPU_DEFECTS = [
 # An IRQ (not an NMI) that comes during 42 FB splits it.
 IRQ_DEFECT = ("w65c832.v", "if (mem_read == 8'hfb) exchange(1);",
               "if (irq && !irq_masked) pc <= pc - 1; else if (mem_read == 8'hfb) exchange(1);")
-XFE_DELAY = [1150, 1340, 180, 180]      # for each mode: 20 delays from here are next to a 42 FB
+XFE_DELAY = [780, 920, 120, 120]        # for each mode: 20 delays from here are next to a 42 FB
 
 
 def new_vectors(folder, sst_folder):

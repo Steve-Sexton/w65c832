@@ -383,6 +383,7 @@ MODULES = {
     "memory_bus": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v"],
                    ["sd_card_model.v"], [{}]),
     "reset_bus": (BOARD, [], [{}, {"NO_POWER_UP": 1}]),
+    "sd_miss": (BOARD, ["sd_card_model.v"], [{}]),
     "decoders": (["addressing_mode.v", "reg_mode.v"], [], [{}]),
 }
 
@@ -394,10 +395,11 @@ def module_bench(name, srcdir, work, variants, log):
     if name == "rom_ram":
         pattern(os.path.join(work, "pat.txt"), 4096, lambda i: i * 37 + (i >> 8))
         pattern(os.path.join(work, "rom.txt"), 4096, lambda i: i * 11 + (i >> 8) + 3)
-    if name == "reset_bus":     # the bench writes its own program into the ROM
+    if name in ("reset_bus", "sd_miss"):    # the bench writes its own program into the ROM
         pattern(os.path.join(work, "rom.txt"), 4096, lambda i: 0xEA)
     if name == "memory_bus":
         pattern(os.path.join(work, "bus_rom.txt"), 4096, lambda i: i * 37 + (i >> 8))
+    if name in ("memory_bus", "sd_miss"):
         pattern(os.path.join(work, "sd_image.txt"), 512 * 512, lambda i: i * 7 + (i >> 9) * 13 + 1)
     fails, info, checks, finished = [], [], 0, True
     for params in variants:
@@ -443,7 +445,15 @@ MODULE_MUTANTS = {
     "sd_page_bit_23": ("memory_bus", "sd_card.v", "current_page == { 1'b0, page }",
                        "{ current_page[15], current_page[13:0] } == page[13:0]"),
     "sd_cmd0_checksum": ("memory_bus", "sd_card.v", "8'h95", "8'h00"),
-    "clock_div_not_reset": ("reset_bus", "w65c832.v", "if (!button_reset) clock_div <= 0;", "if (0) clock_div <= 0;"),
+    "wait_not_reset": ("reset_bus", "w65c832.v", "if (!button_reset) waited <= 1;", "if (0) waited <= 1;"),
+    "sd_miss_no_wait": ("sd_miss", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
+                        "assign cpu_enable = 1;"),
+    "sd_miss_no_gap": ("sd_miss", "w65c832.v", "STATE_FETCH_OP_1:\n        begin\n          mem_bus_enable <= 0;",
+                       "STATE_FETCH_OP_1:\n        begin"),
+    "no_wait_in_access": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
+                          "assign cpu_enable = 1;"),
+    "wait_after_each_step": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
+                             "assign cpu_enable = waited;"),
     "reg_mode_a32": ("decoders", "reg_mode.v", "size_m <= m == 0 ? SIZE_32 : SIZE_8;",
                      "size_m <= m == 0 ? SIZE_16 : SIZE_8;"),
     "addressing_mode_sr": ("decoders", "addressing_mode.v", "mode <= MODE_INDIRECT_S_Y;",
@@ -457,7 +467,7 @@ def run_module_mutant(name):
     work = os.path.join(BUILD, "mutants", name)
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(SRC, os.path.join(work, "src"))
-    variants = [{"CPB": 234}] if bench == "uart" else [{}]
+    variants = [{"CPB": 234}] if bench == "uart" else MODULES[bench][2]
     base = module_bench(bench, SRC, os.path.join(work, "base"), variants, "base_" + name)[0]
     p = os.path.join(work, "src", file)
     text = read(p)

@@ -264,7 +264,7 @@ CONTROL, VALUES, PAINT, LINES, JOIN = (
 # an item of STOPS for tb_monitor_pins)
 MONITOR_DEFECTS = [
     ("the hold drops a waiting NMI", (CPU_FILE, "else if (cpu_enable && button_halt && !mem_bus_halted && state",
-                                      "else if (clock_div[0] == 0 && button_halt && !mem_bus_halted && state"),
+                                      "else if ((!mem_bus_enable || waited) && button_halt && !mem_bus_halted && state"),
      (2, 1)),
     ("a cut block move goes back 2 bytes", (CPU_FILE, "              pc <= pc - (size_x == SIZE_32 ? 1 : 3);",
                                             "              pc <= pc - (size_x == SIZE_32 ? 1 : 2);"), (0, 0)),
@@ -272,8 +272,11 @@ MONITOR_DEFECTS = [
                              "{ 3'd0, n_flags[0] }, { 3'd0, n_flags[1] }"), 0),
     ("the copy comes inside an instruction", (CONTROL, "if (held && !fresh && !full && !look",
                                               "if (stop && !fresh && !full && !look"), 0),
+    ("a copy at full speed comes inside an instruction", (CONTROL, " || (arrive && full && want_copy);", ";"), 3),
     ("the CPU goes on while the painter works", (CONTROL, "fresh && go && !busy && !frame", "fresh && go"), 4),
     ("each byte of a block move counts", (VALUES, "!request && !again", "!request"), 0),
+    ("the wait clocks do not count", (VALUES, "(cpu_enable || bus_enable) && !reset", "cpu_enable && !reset"), 0),
+    ("the clocks of a stop count", (VALUES, "(cpu_enable || bus_enable) && !reset", "!reset"), 0),
     ("X keeps its upper digits with X = 1", (VALUES, "x_8 ? { 24'd0, reg_x[7:0] } : reg_x", "reg_x"), 1),
     ("yellow shows all changes since the last stop", (VALUES, "old <= started ? at_start : live;", "old <= now;"), 9),
     ("no yellow bytes after full speed", (VALUES, "if (start || reset)\n    write_count", "if (start || full || reset)\n    write_count"), 9),
@@ -394,7 +397,7 @@ def screens(work):
     written, seen = set(), set()
     before = None               # the registers at the start of the last instruction
     move = v = shown = None     # move: an open block move
-    last_steps = passes = 0
+    last_clocks = passes = 0
     history = []                # (kind, address, flags), the newest one first
     frozen = missed = False     # the painter works, and the CPU started something
     reads = skip = 0            # reads of this instruction, and how many are no data
@@ -472,23 +475,23 @@ def screens(work):
             text_lcd.reset()
             count = dict(instructions=0, irq=0, nmi=0, brk=0)
             before = move = None
-            last_steps = 0
+            last_clocks = 0
             history, missed, written, accesses = [], False, set(), []
             data = data[0], 0, 0, None
             if v:
                 seen.add("reset")
         elif word[0] == "P":
-            step, state, opcode, steps = int(word[1]), int(word[11]), word[12], int(word[13])
+            step, state, opcode, clocks = int(word[1]), int(word[11]), word[12], int(word[13])
             values = registers(word[2:11])
             now, p = with_flags(values), values["p"]
             activity = ("RESET" if state < 2 else "ERROR" if state == 62 else "STOPPED" if state == 63 else
                         "WAIT" if state == 4 and opcode == "cb" else
-                        "BUS WAIT" if state != 2 and steps - last_steps > 8300 else "")
+                        "BUS WAIT" if state != 2 and clocks - last_clocks > 16600 else "")
             seen |= {activity, (now["e16"], now["e8"], p >> 5 & 1, p >> 4 & 1)}
             changed = {name for name in now if before and now[name] != before[name]} | ({"data"} if accesses else set())
-            v = types.SimpleNamespace(**values, **count, clocks=2 * steps, changed=changed, data=data)
+            v = types.SimpleNamespace(**values, **count, clocks=clocks, changed=changed, data=data)
             if step:
-                last_steps = steps
+                last_clocks = clocks
         elif word[0] == "B":
             v = types.SimpleNamespace(**vars(v))
             speed, status, v.reason = (int(t) for t in word[1:4])

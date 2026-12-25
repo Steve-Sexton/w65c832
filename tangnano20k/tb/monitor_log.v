@@ -5,9 +5,10 @@
 //   O <opcode>                   the opcode of the instruction
 //   R <address> <byte>           a read, also of the instruction
 //   W <address> <byte>           a write
-//   P <step> <A> <X> <Y> <S> <D> <PC> <PBR> <DBR> <E16 E8 P> <state> <opcode> <CPU steps>
+//   P <step> <A> <X> <Y> <S> <D> <PC> <PBR> <DBR> <E16 E8 P> <state> <opcode> <clocks>
 //                                the copy of the registers. step = 1: after an instruction,
-//                                but not during a reset
+//                                but not during a reset. clocks: since the reset, without
+//                                those in which the CPU is held before an instruction
 //   B <speed> <status> <reason> <hits> <types> <addresses> <opcode> <switches> <S1> <S2>
 //     <IRQ> <masked> <NMI> <window set> <window> <page> <full>   the painter starts. The
 //                                rest of the values. page: 0 or 1. full: at full speed
@@ -18,13 +19,13 @@
 //   Z                            reset of the CPU
 `timescale 1ns/1ps
 module monitor_log(input clk, input integer out);
-integer cpu_steps = 0;
+integer cpu_clocks = 0;
 reg painting_last = 0, reset_last = 0;
 wire step = `SYSTEM.cpu.cpu_enable && !`SYSTEM.cpu.mem_bus_halted && !`SYSTEM.reset;
 wire start = step && `SYSTEM.cpu.state == 2;
 always @(posedge clk) if (out != 0) begin
-  if (`SYSTEM.reset) cpu_steps <= 0;
-  else if (`SYSTEM.cpu.cpu_enable && `SYSTEM.cpu.state >= 2) cpu_steps <= cpu_steps + 1;
+  if (`SYSTEM.reset) cpu_clocks <= 0;
+  else if (!`SYSTEM.cpu.dbg_hold && `SYSTEM.cpu.state >= 2) cpu_clocks <= cpu_clocks + 1;
   painting_last <= `SYSTEM.painting;
   reset_last <= `SYSTEM.reset;
   if (`SYSTEM.reset && !reset_last) $fwrite(out, "Z\n");
@@ -32,7 +33,7 @@ always @(posedge clk) if (out != 0) begin
   if (`SYSTEM.copy)
     $fwrite(out, "P %b %h %h %h %h %h %h %h %h %h %0d %h %0d\n", `SYSTEM.step && !`SYSTEM.reset, `SYSTEM.cpu.reg_a,
             `SYSTEM.cpu.reg_x, `SYSTEM.cpu.reg_y, `SYSTEM.cpu.sp, `SYSTEM.cpu.dr, `SYSTEM.cpu.pc, `SYSTEM.cpu.pbr,
-            `SYSTEM.cpu.dbr, `SYSTEM.cpu.flags[9:0], `SYSTEM.cpu.state, `SYSTEM.cpu.instruction, cpu_steps);
+            `SYSTEM.cpu.dbr, `SYSTEM.cpu.flags[9:0], `SYSTEM.cpu.state, `SYSTEM.cpu.instruction, cpu_clocks);
   if (`SYSTEM.paint)
     $fwrite(out, "B %0d %0d %0d %h %h %h %h %h %b %b %b %b %b %b %h %b %b\n", `SYSTEM.speed, `SYSTEM.status,
             `SYSTEM.reason, `SYSTEM.hits, `SYSTEM.bp_types, `SYSTEM.bp_addresses, `SYSTEM.op_state,

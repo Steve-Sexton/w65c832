@@ -39,7 +39,7 @@ end endtask
 
 integer i, pass, planted, failed = 0;
 reg done;
-reg [15:0] pc;
+reg [15:0] pc, old;
 wire [15:0] count = { m[16'h040a], m[16'h0409] };
 initial begin
   $readmemh("build/ramtest.txt", code);
@@ -56,8 +56,9 @@ initial begin
       if (`CPU.state == 2 && pc[15:10] == 1 && m[pc] == 8'h4c && m[pc + 16'd1] == pc[7:0] &&
           m[pc + 16'd2] == pc[15:8]) done = 1;          // JMP *
       if (pass == 1 && planted < 20 && `CPU.mem_write_enable && `CPU.instruction == 8'h92) begin
+        old = `CPU.ea[15:0] ^ 16'h1;                      // the next instruction clears ea
         @(posedge clk) @(posedge clk) #1;
-        write(`CPU.ea[15:0] ^ 16'h1, 8'hee);
+        write(old, 8'hee);
         planted = planted + 1;
       end
     end

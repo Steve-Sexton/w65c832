@@ -119,8 +119,8 @@ reg [3:0]  reset_count = 15;
 assign ioport_0 = reset_count == 0; // the top level uses this as CPU run
 assign ioport_1 = phase != P_IDLE;
 
-// One access of the CPU: bus_enable goes high for one CPU step (two clocks)
-// and low between accesses. The CPU reads data_out at the end of the step.
+// One access of the CPU: bus_enable goes high for two clocks and low for one or
+// more. The CPU reads data_out at the end of the second clock.
 reg  enable_before = 0;
 wire access = bus_enable && !enable_before;
 

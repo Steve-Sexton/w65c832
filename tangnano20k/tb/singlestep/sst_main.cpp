@@ -204,7 +204,7 @@ static Result exec(Vsst_top* top, const State& in, const State& fi) {
     Slot& s = slot((in.pbr << 16) | ((in.pc + 1) & 0xffff)); s.val = 0xea; s.init = 1;
   }
   bool stops = op == 0xdb || op == 0xcb;     // STP, WAI
-  // Limits in raw clocks (2 per CPU state).
+  // Limits in raw clocks (1 or 2 per CPU state).
   long max = 600;
   if (op == 0x44 || op == 0x54) max += 16L * (in.a + 1);
   if (stops) max = 300;

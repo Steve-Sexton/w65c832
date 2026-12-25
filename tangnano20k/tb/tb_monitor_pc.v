@@ -30,7 +30,7 @@ monitor_system #(.ROM_FILE (ROM_FILE), .TABLE_FILE ("monitor_table"), .DISASM_FI
   .text_data(text_data), .screen_address(screen_address), .screen_data(screen_data), .ioport(), .rgb(),
   .uart_tx(tx), .uart_rx(pc_tx), .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3()
 );
-// The reset of the CPU takes 0.9 ms, as on the board.
+// The reset of the CPU takes 0.45 ms, as on the board.
 always @(negedge clk) if (dut.cpu.state == 1 && dut.cpu.delay_loop > 111) dut.cpu.delay_loop = 111;
 always @(posedge clk) begin
   line <= line == SECOND / 4 - 1 ? 0 : line + 1;

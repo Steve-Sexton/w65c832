@@ -45,7 +45,7 @@ module monitor_control
   input        vblank,            // from the pixel clock
   input        fetch,             // the CPU is before an instruction
   input        start,             // it starts one in this clock
-  output reg   stop = 1,          // holds the CPU
+  output       stop,              // holds the CPU, also in the clock in which it arrives
   output       full,              // the CPU runs at full speed
   output reg   copy = 0,
   output reg   step = 0,          // with copy: an instruction is complete
@@ -121,6 +121,7 @@ reg       from_irq = 0;
 reg       from_nmi = 0;
 
 assign full = running && speed == 5 && wrote == 0;
+reg       stop_on = 1;            // the stop from the clock after its cause on
 
 // ---- Commands that only set a value ----
 
@@ -194,6 +195,12 @@ reg       want = 0;               // the screen waits for a copy
 reg [8:0] wait_count = 0;
 reg [3:0] frames = 0;
 
+// The CPU can start in the clock in which it arrives. So these stop it in this clock, and
+// stop_on from the next clock on. At full speed, a copy for the screen takes one clock.
+wire stop_here = breaks || counted || look || (arrive && !running);
+wire want_copy = want && !copy && !paint && !painting;
+assign stop = stop_on || stop_here || (arrive && full && want_copy);
+
 wire held = stop && fetch;
 wire busy = want || copy || paint || painting;
 wire go = running ? due : steps != 0;
@@ -226,23 +233,23 @@ always @(posedge clk) begin
 
   if (full) begin
     // A write breakpoint must end a block move after this byte.
-    stop <= at_write != 0 || (looking && !look_end);
+    stop_on <= at_write != 0 || (looking && !look_end);
     fresh <= 0;
   end else if (start) begin
-    stop <= 1;
+    stop_on <= 1;
     fresh <= 0;
   end else if (held && fresh && go && !busy && !frame) begin
-    stop <= 0;
+    stop_on <= 0;
     due <= 0;
-  end else if (!stop && !fetch)
-    stop <= 1;
+  end else if (!stop_on && !fetch)
+    stop_on <= 1;
 
   // The CPU stopped before the next instruction.
   if (held && !fresh && !full && !look && !looking && !copy && !paint && !painting) begin
     copy <= 1;
     step <= 1;
     fresh <= 1;
-  end else if (want && !copy && !paint && !painting) begin
+  end else if (want_copy) begin
     wait_count <= wait_count + 1;
     if (held && fresh && !full) begin
       paint <= 1;
@@ -317,10 +324,10 @@ always @(posedge clk) begin
     broke <= 1;
     why <= breaks ? cause : OPCODE;
   end
-  if (breaks || breaks_op || counted || look || (arrive && !running)) stop <= 1;
+  if (stop_here || breaks_op) stop_on <= 1;
 
   if (reset) begin
-    stop <= 1;
+    stop_on <= 1;
     due <= 0;
     fresh <= 0;
     first <= 1;

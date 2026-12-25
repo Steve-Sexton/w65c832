@@ -4,8 +4,8 @@
 // four byte times. The bus enables must drop at the first CPU step of the reset
 // and the byte must be sent once: a write enable that stays on made the UART
 // send the byte again and again.
-// The clock divider starts again in each reset: the first clock edge after the
-// release is a CPU step, then every second one, at any press offset.
+// After the release each clock edge is a CPU step, but for the first clock of a
+// bus access: the CPU waits in it for the memory. So at any press offset.
 // With NO_POWER_UP = 1 the registers of the CPU have no value at the start
 // (x), as in a chip. The reset alone must start the CPU.
 `timescale 1ns/1ps
@@ -66,11 +66,14 @@ end
 
 // The CPU step enable from the release on, and in the wait after it, when
 // mem_bus_reset = 1 (the bus parts run on raw_clk and need its edges).
-reg     expect_step = 1;
-integer wrong_step = 0, reset_clocks = 0, reset_steps = 0;
+reg     enable_last = 0;
+wire    first_clock = dut.mem_bus_enable && !enable_last;     // of a bus access
+integer wrong_step = 0, reset_clocks = 0, reset_steps = 0, waits = 0, steps = 0;
 always @(posedge clk) begin
-  if (button_reset && dut.cpu_enable !== expect_step) wrong_step = wrong_step + 1;
-  expect_step <= !button_reset || !expect_step;
+  if (button_reset && dut.cpu_enable !== !first_clock) wrong_step = wrong_step + 1;
+  if (button_reset && first_clock) waits = waits + 1;
+  if (button_reset && dut.cpu_enable === 1'b1) steps = steps + 1;
+  enable_last <= dut.mem_bus_enable;
   if (button_reset && dut.mem_bus_reset === 1'b1) begin
     reset_clocks = reset_clocks + 1;
     if (dut.cpu_enable === 1'b1) reset_steps = reset_steps + 1;
@@ -78,7 +81,7 @@ always @(posedge clk) begin
 end
 
 initial if (NO_POWER_UP) begin
-  #0 dut.clock_div = 3'bx; dut.count = 22'bx; dut.state = 6'bx; dut.next_state = 6'bx; dut.wb_state = 6'bx;
+  #0 dut.waited = 1'bx; dut.count = 22'bx; dut.state = 6'bx; dut.next_state = 6'bx; dut.wb_state = 6'bx;
   dut.mem_address = 24'bx; dut.mem_write = 8'bx; dut.mem_write_enable = 1'bx; dut.mem_bus_enable = 1'bx;
   dut.mem_bus_reset = 1'bx; dut.pc = 16'bx; dut.ea = 24'bx; dut.bank = 8'bx; dut.ea_wrap = 1'bx;
   dut.irq_masked = 1'bx; dut.nmi_last = 1'bx; dut.nmi_pending = 1'bx;
@@ -148,10 +151,11 @@ initial begin
     check("after release the CPU sends the next byte", frames == f0 + 1);
   end
   check("the sweep pressed S1 during the write cycle", n_wr_cycle > 0);
-  check("after each release the first clock edge is a CPU step, then every second one", wrong_step == 0);
+  check("after each release each clock edge is a CPU step, but for the first clock of an access", wrong_step == 0);
+  check("the sweep has accesses, and more steps than accesses", waits > PMAX && steps > 2 * waits);
   if (wrong_step != 0) $display("  %0d clocks with a wrong cpu_enable", wrong_step);
-  check("the bus reset lasts some CPU steps, with two raw clocks each",
-        reset_steps > PMAX && reset_clocks >= 2 * reset_steps - (PMAX + 2) && reset_clocks <= 2 * reset_steps + 2);
+  check("the bus reset lasts some CPU steps, with one raw clock each",
+        reset_steps > PMAX && reset_clocks == reset_steps);
   $display("%0s: S1 pressed at %0d offsets after a UART TX write (%0d in the write cycle), %0d bad",
            bad == 0 ? "PASS" : "FAIL", PMAX + 1, n_wr_cycle, bad);
   if (fails == 0) $display("tb_reset_bus: ALL TESTS PASSED (%0d checks)", checks);

@@ -221,7 +221,8 @@ assign facts = { p_buttons, sw_state, op_state[8], bp_write, bp_off, n_data_writ
                  size_x, size_a, is_65832, is_65816, is_6502, 1'b1 };
 
 // Counters. A block move is one instruction, also when it is cut after each byte: the
-// core then starts at the same opcode again. A CPU step takes 2 clocks.
+// core then starts at the same opcode again. The clocks are those of CPU steps and those
+// in which the CPU waits for memory, but not those in which dbg_stop holds it.
 reg        last_move = 0;
 wire       again = last_move && last_address == { pbr, pc };
 wire       decode = cpu_step && state == DECODE;
@@ -238,7 +239,7 @@ always @(posedge clk)
 wire [39:0] instructions, clocks;
 wire [19:0] irqs, nmis, breaks;
 monitor_counter #(.DIGITS (10)) count_instructions(clk, reset, start && !request && !again, instructions);
-monitor_counter #(.DIGITS (10), .ADD (2)) count_clocks(clk, reset, cpu_enable && !reset && state >= FETCH, clocks);
+monitor_counter #(.DIGITS (10)) count_clocks(clk, reset, (cpu_enable || bus_enable) && !reset && state >= FETCH, clocks);
 monitor_counter #(.DIGITS (5)) count_irqs(clk, reset, start && is_irq, irqs);
 monitor_counter #(.DIGITS (5)) count_nmis(clk, reset, start && is_nmi, nmis);
 monitor_counter #(.DIGITS (5)) count_breaks(clk, reset, decode && (opcode == 8'h00 || opcode == 8'h02), breaks);
@@ -274,8 +275,7 @@ endmodule
 // A decimal counter: 4 bits for each digit.
 module monitor_counter
 #(
-  parameter DIGITS = 10,
-  parameter ADD = 1               // 1 or 2
+  parameter DIGITS = 10
 )
 (
   input clk,
@@ -290,8 +290,8 @@ always @(posedge clk) begin
   carry = add;
   for (n = 0; n < DIGITS; n = n + 1)
     if (carry) begin
-      carry = value[4 * n +: 4] == (n == 0 ? 10 - ADD : 9);
-      value[4 * n +: 4] <= carry ? 4'd0 : value[4 * n +: 4] + (n == 0 ? ADD : 1);
+      carry = value[4 * n +: 4] == 9;
+      value[4 * n +: 4] <= carry ? 4'd0 : value[4 * n +: 4] + 1;
     end
   if (reset) value <= 0;
 end

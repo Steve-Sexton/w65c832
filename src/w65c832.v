@@ -110,22 +110,18 @@ reg [21:0] count = 0;
 reg [5:0]  state = 0;
 reg [5:0]  next_state = 0;
 reg [5:0]  wb_state = 0;
-reg [2:0] clock_div = 0;
+reg waited = 0;
 reg [14:0] delay_loop;
-wire clk;
 
-// Lower this (down to one) to increase speed.
-assign clk = clock_div[0];
-
-// The CPU runs on raw_clk with this enable, on the raw_clk edge where clk
-// rises. With clk itself as the clock, mem_read and mem_bus_halted (which
-// change on raw_clk) raced with it: hold time errors on the Tang Nano 20K.
+// The CPU makes one step on each raw_clk where this enable is 1. After a step
+// that starts a bus access it waits for one raw_clk (waited = 0): the memory
+// and the I/O registers put their data out on that edge. They need this wait.
 wire cpu_enable;
 `ifdef DEBUG_PORT
 wire dbg_hold;
-assign cpu_enable = clock_div[0] == 0 && !dbg_hold;
+assign cpu_enable = (!mem_bus_enable || waited) && !dbg_hold;
 `else
-assign cpu_enable = clock_div[0] == 0;
+assign cpu_enable = !mem_bus_enable || waited;
 `endif
 
 // Registers and stack.
@@ -490,16 +486,15 @@ parameter OP_TYX = 3'b101; // _110_11;
 parameter OP_STP = 3'b110; // _110_11;
 parameter OP_XCE = 3'b111; // _110_11;
 
-// This block is simply a clock divider for the raw_clk. Reset gives the divider
-// its value, so the CPU does not need a power-up value. While button_reset is
-// low cpu_enable stays 1: the CPU is held in STATE_RESET with the bus idle. After
-// the release the first raw_clk is a CPU step, then every second one. The bus
-// runs on raw_clk, so it gets all its clock edges during mem_bus_reset.
+// This block is simply the wait clock of a bus access. Reset gives waited its
+// value, so the CPU does not need a power-up value. While button_reset is low
+// cpu_enable stays 1: the CPU is held in STATE_RESET with the bus idle. After the
+// release each raw_clk is a CPU step until the first bus access.
 always @(posedge raw_clk) begin
   count <= count + 1; // debug LEDs only, no reset
 
-  if (!button_reset) clock_div <= 0;
-  else clock_div <= clock_div + 1;
+  if (!button_reset) waited <= 1;
+  else waited <= !cpu_enable;
 end
 
 `ifndef TANG_NANO
@@ -2341,7 +2336,7 @@ memory_bus #(
   .bus_enable     (mem_bus_enable),
   .write_enable   (mem_write_enable),
   .bus_halt       (mem_bus_halted),
-  .clk            (clk),
+  .clk            (raw_clk),
   .raw_clk        (raw_clk),
   .speaker_p      (speaker_p),
   .speaker_m      (speaker_m),

@@ -27,6 +27,9 @@ DEFECTS = [
     ('bus_ram', 'memory_bus.v', 'bus_halt = flash_rom_enable && flash_rom_busy', 'bus_halt = flash_rom_busy', ['P_bus_no_halt_below_sd']),
     # ---- the CPU side of the bus ----
     ('w65c832', 'w65c832.v', 'reg mem_bus_reset = 1;', 'reg mem_bus_reset = 0;', ['P_bus_starts_in_reset']),
+    ('w65c832', 'w65c832.v', 'assign cpu_enable = !mem_bus_enable || waited;', "assign cpu_enable = 1'b1;", ['P_cpu_wait_clock', 'P_bus_access_two_clocks']),
+    ('w65c832', 'w65c832.v', 'assign cpu_enable = !mem_bus_enable || waited;', 'assign cpu_enable = waited;', ['P_cpu_wait_clock']),
+    ('w65c832', 'w65c832.v', 'else waited <= !cpu_enable;', 'else waited <= !cpu_enable && !irq;', ['P_cpu_wait_clock']),
     ('w65c832', 'w65c832.v', 'always @(posedge raw_clk) if (cpu_enable) begin', 'always @(posedge raw_clk) begin', ['P_bus_changes_at_cpu_step']),
     ('w65c832', 'w65c832.v', 'end else if (mem_bus_halted == 0)', 'end else if (mem_bus_halted && irq) mem_address <= mem_address + 1;\n  else if (mem_bus_halted == 0)', ['P_bus_holds_in_halt']),
     ('w65c832', 'w65c832.v', 'end else if (mem_bus_halted == 0)', 'end else if (mem_bus_halted == 0 || state == STATE_FETCH_OP_1)', ['P_bus_reset_after_stop']),

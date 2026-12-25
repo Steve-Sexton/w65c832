@@ -1,9 +1,11 @@
 // The CPU obeys the rules of bus_rules.v. The bus is a model that can halt at
 // any time and returns any data (formal/fv_memory_bus.v).
-wire f_step, f_stopped;
+wire f_step, f_first, f_stopped;
 bus_rules f_rules (.clk(raw_clk), .restart(!button_reset), .reset(mem_bus_reset), .enable(mem_bus_enable),
   .write_enable(mem_write_enable), .halt(mem_bus_halted), .address(mem_address), .data(mem_write), 
-  .step(f_step), .first(), .stopped(f_stopped), .init());
+  .step(f_step), .first(f_first), .stopped(f_stopped), .init());
+reg f_after_first = 0;
+always @(posedge raw_clk) f_after_first <= f_first;
 
 // The states that follow a state with an access. They end it.
 wire f_second = state == STATE_FETCH_OP_1 || state == STATE_FETCH_INDIRECT_1 || state == STATE_FETCH_INDIRECT_3 ||
@@ -12,6 +14,8 @@ wire f_second = state == STATE_FETCH_OP_1 || state == STATE_FETCH_INDIRECT_1 || 
   state == STATE_CALC_PEI_1 || state == STATE_RTI_1 || state == STATE_MOVE_BLOCK_1 || state == STATE_MOVE_BLOCK_3 ||
   state == STATE_MOVE_BLOCK_5 || state == STATE_JMP_ABS_1 || state == STATE_JMP_ABS_3 || state == STATE_WDM;
 `ALWAYS(raw_clk) begin
+  // Each raw_clk is a CPU step. An access waits for one raw_clk, not more.
+  if (!mem_bus_enable || f_first || f_after_first) `PROVE(P_cpu_wait_clock, cpu_enable == !f_first)
   `LINK(L_cpu_step, f_step == cpu_enable)
   if (mem_bus_enable) `LINK(L_cpu_access, f_second)
   if (mem_write_enable) `LINK(L_cpu_write, mem_bus_enable && (state == STATE_WRITEBACK_MEM_1 || state == STATE_PUSH_2 || state == STATE_MOVE_BLOCK_5))

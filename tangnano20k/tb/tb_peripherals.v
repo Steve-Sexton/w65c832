@@ -1,5 +1,5 @@
 // tb_peripherals: src/peripherals.v. Every register 0x8000-0x8013, driven like
-// the CPU does it (address held for two raw clocks). UART at CLKS_PER_BIT 234
+// the CPU does it (address held for two raw clocks, then at least one without an access). UART at CLKS_PER_BIT 234
 // (Tang Nano 20K), plus one instance at the default 1250. Note pitches are
 // checked at 12 MHz, the clock of the original board (README, uart.v).
 `timescale 1ns/1ps
@@ -50,7 +50,6 @@ task wr(input [5:0] a, input [7:0] v);
     @(negedge clk); address = a; din = v; we = 1; enable = 1;
     repeat (2) @(negedge clk);
     we = 0; enable = 0;
-    repeat (2) @(negedge clk);
   end
 endtask
 task rd(input [5:0] a, output [7:0] v);
@@ -58,7 +57,6 @@ task rd(input [5:0] a, output [7:0] v);
     @(negedge clk); address = a; enable = 1;
     repeat (2) @(negedge clk);
     v = dout; enable = 0;
-    repeat (2) @(negedge clk);
   end
 endtask
 

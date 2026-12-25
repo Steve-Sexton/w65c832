@@ -15,13 +15,17 @@ module one_core(
   output done
 );
 wire [229:0] dbg;
-reg irq = 0, nmi = 0, nmi_waits = 0;
+reg irq = 0, nmi = 0;
 reg [3:0] late = 0;               // core B stays held, and the request comes in this time
-always @(negedge clk) if (nmi_waits) cpu.nmi_pending = 1;
+// The CPU can start in the clock in which it arrives. So the hold and the requests from
+// the start of an instruction must be there in the same clock.
+wire here;                        // it arrives before instruction "at"
+wire irq_here = here && (kind == 0 || (kind == 3 && !is_b));
+always @(negedge clk) if (here && kind == 2 && !is_b) cpu.nmi_pending = 1;
 w65c832 #(.ROM_FILE ("build/program")) cpu(
   .raw_clk(clk), .button_reset(reset_n), .button_halt(1'b1), .button_program_select(1'b1),
   .button_0(1'b1), .sd_card_do(1'b1), .spi_miso_0(1'b1), .spi_miso_1(1'b1), .uart_rx_0(1'b1),
-  .irq(irq), .nmi(nmi), .dbg_stop(stop || late != 0), .dbg(dbg),
+  .irq(irq || irq_here), .nmi(nmi), .dbg_stop(stop || late != 0 || (here && kind[1] && is_b)), .dbg(dbg),
   .dbg_mem_address(24'd0), .dbg_mem_data_in(8'd0), .dbg_mem_write(1'b0)
 );
 
@@ -33,6 +37,7 @@ reg last_move = 0;
 wire again = last_move && last_address == { cpu.pbr, cpu.pc };
 wire arrives = fetch && !fetch_last && !again;
 reg [15:0] count = 0;             // instructions and interrupt entries
+assign here = arrives && count + 1 == at && reset_n;
 reg [31:0] writes [0:4095];
 integer n_writes = 0, clocks_held = 0;
 assign done = cpu.state == 63;
@@ -40,17 +45,12 @@ always @(posedge clk) begin
   fetch_last <= fetch;
   if (fetch && (stop || late != 0)) clocks_held <= clocks_held + 1;
   if (!reset_n) begin
-    count <= 0; n_writes <= 0; irq <= 0; nmi <= 0; late <= 0; nmi_waits <= 0; last_move <= 0; fetch_last <= 0;
+    count <= 0; n_writes <= 0; irq <= 0; nmi <= 0; late <= 0; last_move <= 0; fetch_last <= 0;
   end else begin
-    if (arrives) begin
-      count <= count + 1;
-      if (count + 1 == at) begin
-        if (kind == 0 || (kind == 3 && !is_b)) irq <= 1;
-        if (kind[1] && is_b) late <= 9;
-      end
-    end
-    nmi_waits <= arrives && count + 1 == at && kind == 2 && !is_b;
+    if (arrives) count <= count + 1;
+    if (irq_here) irq <= 1;
     if (late != 0) late <= late - 1;
+    if (here && kind[1] && is_b) late <= 9;
     if (late == 4) begin if (kind == 2) nmi <= 1; else irq <= 1; end
     if (kind == 1 && cpu.cpu_enable && cpu.state == 3 && count == at) nmi <= 1;
     if (cpu.cpu_enable && fetch) begin

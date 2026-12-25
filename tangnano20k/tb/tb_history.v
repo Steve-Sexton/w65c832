@@ -14,10 +14,11 @@ integer stops = 0, ints = 0, paints = 0, seed = 1, k, errors = 0;
 wire [229:0] dbg;
 wire [7:0] mem_data;
 wire [15:0] mem_address;
+wire paint_here;
 w65c832 cpu(
   .raw_clk(clk), .button_reset(reset_n), .button_halt(1'b1), .button_program_select(1'b1),
   .button_0(1'b1), .sd_card_do(1'b1), .spi_miso_0(1'b1), .spi_miso_1(1'b1), .uart_rx_0(1'b1),
-  .irq(irq), .nmi(nmi), .dbg_stop(stop), .dbg(dbg),
+  .irq(irq), .nmi(nmi), .dbg_stop(stop || paint_here), .dbg(dbg),
   .dbg_mem_address({ 8'd0, mem_address }), .dbg_mem_data_in(8'd0), .dbg_mem_write(1'b0), .dbg_mem_data_out(mem_data)
 );
 
@@ -41,6 +42,10 @@ wire [23:0] address = { dbr_pbr[7:0], pc };
 reg paint = 0;
 wire painting;
 wire freeze = paint || painting;
+// As monitor_control.v: the painter starts only before an instruction. The CPU is held in
+// the clock before.
+reg lucky = 0;
+assign paint_here = paints != 0 && !freeze && state == 2 && lucky;
 wire [2:0] index;
 wire [36:0] entry;
 monitor_history dut(.clk(clk), .reset(reset), .start(start), .address(address), .flags(flags),
@@ -139,8 +144,8 @@ always @(posedge clk) begin
     end else nmi <= 0;
     if (start && is_irq) irq <= 0;
   end
-  // As monitor_control.v: only before an instruction.
-  paint <= paints != 0 && !freeze && state == 2 && !start && dice[24:22] == 0;
+  lucky <= dice[24:22] == 0;
+  paint <= paint_here;
   if (start && address == cpu.memory_bus_0.memory[16'hff00] + 256 * cpu.memory_bus_0.memory[16'hff01]) ends = ends + 1;
 end
 

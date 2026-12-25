@@ -1,6 +1,7 @@
-// The rest of the proof, on the core as it is: two raw_clk per CPU step, and a
-// memory bus that can stall for any time. Every statement is about one raw_clk
-// from ANY state of the core, so it holds for runs of any length.
+// The rest of the proof, on the core as it is: one raw_clk for each CPU step, one
+// more in a bus access, and a memory bus that can stall for any time. Every
+// statement is about one raw_clk from ANY state of the core, so it holds for runs
+// of any length.
 //
 // f_lemma selects the statement. run.py makes regs.vh: the wire "main" holds
 // all registers of the main state machine, taken from src/w65c832.v.
@@ -17,7 +18,7 @@ w65c832 dut (
 );
 
 `include "regs.vh"
-(* hierconn *) wire [2:0] \dut.clock_div ;
+(* hierconn *) wire       \dut.waited ;
 (* hierconn *) wire       \dut.cpu_enable ;
 (* hierconn *) wire       \dut.nmi_pending ;
 (* hierconn *) wire       \dut.mem_bus_halted ;
@@ -42,6 +43,8 @@ reg [5:0]   p_state;
 reg [7:0]   p_instruction;
 reg [14:0]  p_delay;
 reg p_ce, p_halted, p_rst, p_halt, p_sel, p_irq, p_nmi, pp_nmi, p_pend, p_bus_reset, p_idle, p_inv, p_dly, p_masked;
+reg p_enable, p_write;
+reg [23:0] p_address;
 always @(posedge clk) begin
   if (n != 3) n <= n + 1;
   p_main <= main; p_arch <= arch; p_arch2 <= arch2; p_flags <= \dut.flags ;
@@ -50,6 +53,7 @@ always @(posedge clk) begin
   p_rst <= !button_reset; p_halt <= !button_halt; p_sel <= button_program_select;
   p_irq <= irq; p_nmi <= nmi; pp_nmi <= p_nmi; p_pend <= \dut.nmi_pending ;
   p_bus_reset <= \dut.mem_bus_reset ; p_idle <= idle; p_inv <= inv; p_dly <= dly_inv; p_masked <= \dut.irq_masked ;
+  p_enable <= \dut.mem_bus_enable ; p_write <= \dut.mem_write_enable ; p_address <= \dut.mem_address ;
 end
 wire go = p_ce && !p_rst && !p_halt && !p_halted;         // a CPU step was made
 wire kept = main == p_main;
@@ -75,7 +79,8 @@ always @* begin
   case (f_lemma)
     // ---- clock and stall: one CPU step = one enabled clock without a stall ----
     0: begin hyp = !p_ce; con = kept; end
-    1: con = \dut.cpu_enable == (p_rst || !p_ce);         // every second raw_clk, and each one in reset
+    // A step on each raw_clk. But a step that started an access waits one raw_clk, not more.
+    1: con = \dut.cpu_enable == (p_rst || !\dut.mem_bus_enable || !p_ce);
     2: begin hyp = p_halted && !p_rst && !p_halt; con = kept; end
     // ---- reset ----
     3: begin hyp = p_rst && p_ce; con = \dut.state == S_RESET; end
@@ -105,7 +110,10 @@ always @* begin
     16: begin hyp = p_ce && !p_rst && p_state == S_HALTED && p_inv;
               con = \dut.state == S_HALTED && arch_kept && \dut.flags == p_flags && inv; end
     17: begin hyp = p_ce && !p_rst && p_halt; con = \dut.state == S_HALTED && arch_kept; end
-    18: begin hyp = p_rst; con = \dut.clock_div == 0; end  // from any value, also with no power-up value
+    18: begin hyp = p_rst; con = \dut.waited && \dut.cpu_enable ; end  // from any value, also with no power-up value
+    // ---- the wait clock: the memory gets one clock edge with the address of the read ----
+    19: begin hyp = \dut.cpu_enable && \dut.mem_bus_enable ;
+              con = !p_ce && p_enable && \dut.mem_address == p_address && \dut.mem_write_enable == p_write; end
     default: con = 0;
   endcase
 end

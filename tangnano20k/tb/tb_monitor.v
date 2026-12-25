@@ -54,6 +54,7 @@ always @(posedge clk) if (text_write)
 
 integer errors = 0, i, screens = 200, n = 0, irq_at = -1, nmi_at = -1, pulse_at = -1;
 integer starts = 0, paint_clocks = 0, longest = 0, write_clocks = 0, both_at = -1, seed = 0;
+integer since_start = 0;                // clocks
 reg read_while_write = 0, waits = 0, pages = 0, page_last = 0;
 reg [3:0] painting_last = 0;
 reg [23:0] was_at [0:63], was_written [0:63];      // of the last instructions
@@ -74,6 +75,9 @@ always @(posedge clk) begin
     if (dut.painting && dut.speed != 5) fail("an instruction starts while the painter works");
   end
   if (dut.copy && dut.step && !dut.reset && dut.cpu.state != 2) fail("the copy comes inside an instruction");
+  // Also at full speed, but for an instruction that does not end.
+  since_start <= dut.start ? 0 : since_start + 1;
+  if (dut.copy && dut.full && dut.cpu.state > 2 && since_start < 500) fail("a copy at full speed comes inside an instruction");
   if (demo_stops && !waits && !dut.reset && $test$plusargs("demo")) begin
     fail("the demo does not go on: SD card, STP or error");
     waits <= 1;

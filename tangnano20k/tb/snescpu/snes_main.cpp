@@ -65,8 +65,8 @@ extern "C" void sst_write(int address, int data) {
 
 // ---------------------------------------------------------------- run
 static const int ST_FETCH1 = 3, ST_DECODE = 4, ST_HALTED = 63;
-// Raw clocks (2 per CPU state) for one test or for the start code. The longest
-// test of the ROM needs about 7000 (line S, "longest").
+// Raw clocks (1 or 2 per CPU state) for one test or for the start code. The longest
+// test of the ROM needs about 5100 (line S, "longest").
 static const long LIMIT = 20000, BOOT_LIMIT = 2000000;
 
 struct Regs { uint32_t pc, s, p, e, a, x, y, dbr, d, pbr; };

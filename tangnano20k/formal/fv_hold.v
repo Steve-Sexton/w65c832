@@ -1,7 +1,7 @@
-// The debug port of the core (DEBUG_PORT), on the core as it is: two raw_clk for
-// each CPU step, and a memory bus that can stall. dbg_stop = 1 holds the CPU before
-// an instruction. Every statement is about one or a few raw_clk from ANY state of
-// the core, so it holds for a stop of any length.
+// The debug port of the core (DEBUG_PORT), on the core as it is: one raw_clk for
+// each CPU step, one more in a bus access, and a memory bus that can stall.
+// dbg_stop = 1 holds the CPU before an instruction. Every statement is about one or
+// a few raw_clk from ANY state of the core, so it holds for a stop of any length.
 //
 // f_rule selects the statement. run.py makes regs.vh: the wire "main" holds all
 // registers of the main state machine.
@@ -20,7 +20,7 @@ w65c832 dut (
 );
 
 `include "regs.vh"
-(* hierconn *) wire [2:0] \dut.clock_div ;
+(* hierconn *) wire       \dut.waited ;
 (* hierconn *) wire       \dut.cpu_enable ;
 (* hierconn *) wire       \dut.nmi_pending ;
 (* hierconn *) wire       \dut.mem_bus_halted ;
@@ -34,11 +34,10 @@ wire idle = !\dut.mem_bus_enable && !\dut.mem_write_enable ;
 // The previous clock.
 reg [1:0] n = 0;
 reg [MAIN_BITS-1:0] p_main;
-reg [2:0] p_div;
 reg p_hold, p_stop, p_rst, pp_rst, p_nmi, pp_nmi, p_pend, p_bus_reset, p_idle;
 always @(posedge clk) begin
   if (n != 3) n <= n + 1;
-  p_main <= main; p_div <= \dut.clock_div ; p_hold <= hold; p_stop <= stop;
+  p_main <= main; p_hold <= hold; p_stop <= stop;
   p_rst <= !button_reset; pp_rst <= p_rst; p_nmi <= nmi; pp_nmi <= p_nmi;
   p_pend <= \dut.nmi_pending ; p_bus_reset <= \dut.mem_bus_reset ; p_idle <= idle;
 end
@@ -53,10 +52,10 @@ always @* begin
     2: begin hyp = p_hold && p_idle; con = idle; end           // the bus stays idle
     3: begin hyp = p_hold && !p_bus_reset && p_nmi && !pp_nmi; con = \dut.nmi_pending ; end
     4: begin hyp = p_hold && !p_bus_reset && p_pend; con = \dut.nmi_pending ; end
-    5: begin hyp = p_hold; con = \dut.clock_div == p_div + 3'd1; end
+    5: begin hyp = p_hold && p_idle && !hold; con = \dut.cpu_enable ; end   // it goes on at once
     6: begin hyp = p_rst && pp_rst; con = \dut.state == S_RESET; end   // with stop 0 or 1
     // ---- everywhere else dbg_stop does not touch the clock of the CPU ----
-    7: begin hyp = !hold; con = \dut.cpu_enable == !\dut.clock_div [0]; end
+    7: begin hyp = !hold; con = \dut.cpu_enable == (!\dut.mem_bus_enable || \dut.waited ); end
     // ---- dbg shows the registers ----
     8: con = dbg == { \dut.mem_bus_halted , \dut.mem_write_enable , \dut.mem_bus_enable , \dut.cpu_enable ,
                       \dut.nmi_pending , \dut.irq_masked , \dut.state , \dut.instruction , \dut.mem_read ,

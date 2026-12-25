@@ -35,7 +35,7 @@ w65c832 dut
 );
 
 always @(posedge load) begin
-  dut.clock_div        <= 0;
+  dut.waited           <= 1;
   dut.state            <= dut.STATE_FETCH_OP_0;
   dut.mem_bus_enable   <= 0;
   dut.mem_write_enable <= 0;
