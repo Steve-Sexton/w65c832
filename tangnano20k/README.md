@@ -103,7 +103,8 @@ in `../tangnano20k.cst`, because the color LED has pin 79.
 
 - The CPU stays in reset until the PLL is ready.
 - `build.py` has the clock in `CPU_CLOCK`. It gives it to the design as `RAW_CLK_HZ`.
-- `tang20k.sdc` has the same clock for nextpnr. Change both. `tb/run_board_tb.py` compares them.
+- `tang20k.sdc` has the same clock for nextpnr. Change both. `tb/run_board_tb.py` compares them,
+  and `build.py` stops when nextpnr checked another clock, or when a limit is lost.
 - A new clock must be a multiple of 13.5 MHz, up to 67.5 MHz. The PLL limits need at least 40.5 MHz.
 
 These times follow `CPU_CLOCK`:

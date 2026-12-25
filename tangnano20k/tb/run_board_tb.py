@@ -18,6 +18,7 @@
   tb_times     whole system design from the 27 MHz pin, with a model of the PLL: clock, reset,
                and the times of UART, SPI, SD card, speaker and color LED on the pins; also
                with 9 defects. The clock must be the one in tang20k.sdc
+  build.py     it must stop when nextpnr did not check the clock of the design
   tb_iotest    whole design with SD card model, SPI, speaker, color LED; also
                with 18 defects, each of which must fail its own groups and no other
   tb_irqtest is also run with a defect that only an IRQ next to 42 FB can find.
@@ -418,6 +419,31 @@ def iotest(folder, number):
     return not failed, "11 of 11 groups right" if not failed else " | ".join(lines)
 
 
+def clock_report():
+    """build.py must stop when nextpnr did not check the clock of the design."""
+    line = "Info: Max frequency for clock %14s: 80.00 MHz (PASS at %.2f MHz)\n"
+    fast = build.CPU_CLOCK / 1e6
+    logs = [("system", [27], [fast], True), ("iotest", [], [fast], True), ("system", [], [27], False),
+            ("cputest", [], [27], True), ("cputest", [], [], False), ("monitor", [], [27, 64.8], True),
+            ("monitor", [], [27, 27], False), ("monitor", [], [27], False), ("hdmitest", [], [27, 64.8], True),
+            ("hdmitest", [], [27, 27], False)]
+    wrong = []
+    for name, before, after, right in logs:     # before: the report before the routing
+        log = "".join(line % ("'clk%d'" % n, f) for needs in (before, after) for n, f in enumerate(needs))
+        try:
+            good = [n for _, n in build.clock_report(name, log)] == after
+        except RuntimeError:
+            good = False
+        if good != right:
+            wrong.append("%s with %s" % (name, after))
+    try:
+        build.clock_report("system", "Warning: get_nets argument 'x' matched no objects.\n" + line % ("'clk'", fast))
+        wrong.append("a limit without a clock")
+    except RuntimeError:
+        pass
+    return not wrong, "a lost limit in the .sdc file stops the build" if not wrong else "; ".join(wrong)
+
+
 # text in the output of tb_times, file, text, damaged text
 TIME_DEFECTS = [
     ("CPU clock, MHz", "cpu_clock.v", "/ 13500000 - 1", "/ 13500000"),
@@ -504,6 +530,7 @@ def main():
         jobs += [("test_led", lambda s=s: led_tools(s)) for s in (False, True)]
         jobs += [("tb_ws2812", lambda n=n: ws2812(folder, n)) for n in range(len(LED_DEFECTS) + 1)]
         jobs += [("tb_ws2812", lambda: ws2812(folder, 0, 27000000))]
+        jobs += [("build.py", clock_report)]
         jobs += [("tb_times", lambda n=n: times(folder, n)) for n in range(len(TIME_DEFECTS) + 1)]
         jobs += [("tb_iotest", lambda n=n: iotest(folder, n)) for n in range(len(IO_DEFECTS) + 1)]
         jobs += [("tb_irqtest", lambda m=m, k=k: irq_test(m, k)) for m in range(4) for k in range(4)]

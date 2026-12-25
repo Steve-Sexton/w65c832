@@ -273,6 +273,7 @@ SingleStepTests. It does not need the board.
 | `test_led` | The color LED logic of `board.py` and `singlestep_board.py`, with a fake link. Also with green and red swapped |
 | `tb_ws2812` | The color LED driver at 27 and at 67.5 MHz: WS2812B times, bit order, color held in a frame. Also with 6 defects |
 | `tb_times` | The full `system` design from the 27 MHz pin, with a model of the PLL. It measures on the pins: the CPU clock, the end of the reset, the baud rate, the SPI and SD card clocks, 3 notes and the color LED. The SD card and the pins have a delay. Also with 9 defects |
+| `build.py` | It stops when nextpnr did not check the clock of the design, for example without the `.sdc` file |
 | `tb_iotest` | The full design with test devices, at 67.5 MHz and with a delay in each pin. Also with 18 defects |
 
 **Does not check:** synthesis, timing or the real board.

@@ -65,6 +65,9 @@ DEFINES = "-DTANG_NANO -DRGB_LED"
 CPU_CLOCK = 67500000
 FAST = " -DRAW_CLK_HZ=%d" % CPU_CLOCK
 MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "iotest": FAST}
+# The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
+# Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.
+CHECKED = {"system": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6], "hdmitest": [27, 64.8], "monitor": [27, 64.8]}
 
 
 def tool(*command):
@@ -117,9 +120,27 @@ def netlist(name, out):
          "proc; write_verilog -noattr %s" % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources + CPU), top, out))
 
 
+def clock_report(name, log):
+    """The clocks in the report of nextpnr after the routing: [(maximum, needs)] in MHz."""
+    # The report after the routing is the last one. It has a line for each clock.
+    clocks = dict(re.findall(r"Max frequency for clock\s+'(.*?)': ([\d.]+ MHz \(\w+ at [\d.]+)", log))
+    speeds = [tuple(float(x) for x in re.findall(r"[\d.]+", text)) for text in clocks.values()]
+    needs, want = sorted(n for _, n in speeds), sorted(CHECKED.get(name, [27]))
+    lost = [line for line in log.splitlines() if "matched no objects" in line]
+    if lost:
+        raise RuntimeError("a limit in the .sdc file has no clock:\n" + "\n".join(lost))
+    if len(needs) != len(want) or any(abs(a - b) > 0.02 for a, b in zip(needs, want)):
+        raise RuntimeError("nextpnr checked the clocks %s MHz, not %s MHz: look at the .sdc file" % (needs, want))
+    return speeds
+
+
 def build(name):
     name, _, seed = name.partition(":")
     top, pins, sources = BUILDS[name]
+    base = "build/" + name + (seed and "_" + seed)
+    # Nobody must load the file of an earlier build when this one stops.
+    if os.path.exists(os.path.join(HERE, base + ".fs")):
+        os.remove(os.path.join(HERE, base + ".fs"))
     note = ""
     if name == "system":
         note = ", ROM %d bytes" % assemble("asm/selftest.asm", "build/rom")
@@ -134,7 +155,6 @@ def build(name):
     if name not in NO_CPU:
         sources = sources + CPU
     clocks = pins.replace(".cst", ".sdc")
-    base = "build/" + name + (seed and "_" + seed)
     tool("yosys", "-q", "-l", base + ".ylog", "-p",
          "read_verilog -defer %s -I../src %s; synth_gowin -top %s -family gw2a -json %s.json"
          % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources), top, base))
@@ -146,16 +166,12 @@ def build(name):
                *(["--sdc", clocks] if os.path.exists(os.path.join(HERE, clocks)) else []))
     with open(os.path.join(HERE, base + ".nlog"), "w") as fp:
         fp.write(log)
-    if os.path.exists(os.path.join(HERE, base + ".fs")):
-        os.remove(os.path.join(HERE, base + ".fs"))
+    speeds = clock_report(name, log)
     tool("gowin_pack", "-d", "GW2A-18C", "-o", base + ".fs", base + "_pnr.json")
     for end in (".json", "_pnr.json", ".ylog"):
         os.remove(os.path.join(HERE, base + end))
     used = dict(re.findall(r"(LUT4|DFF|BSRAM):\s+(\d+)/", log))
-    # The report after the routing is the last one. It has a line for each clock.
-    clocks = dict(re.findall(r"Max frequency for clock\s+'(.*?)': ([\d.]+ MHz \(\w+ at [\d.]+)", log))
-    speed = ", ".join("max %s MHz (needs %g)" % (now, float(needs)) for now, needs in (
-        re.findall(r"[\d.]+", text) for text in clocks.values()))
+    speed = ", ".join("max %.2f MHz (needs %g)" % pair for pair in speeds)
     return "%-8s %s.fs, %s, LUT4 %s, DFF %s, BSRAM %s%s" % (
         name, base, speed, used.get("LUT4"), used.get("DFF"), used.get("BSRAM", 0), note)
 
