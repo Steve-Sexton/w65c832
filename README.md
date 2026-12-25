@@ -71,7 +71,7 @@ pin file `tangnano20k.cst` has no pins for the SD card, so nextpnr stops with
 
 ### HDMI monitor (Tang Nano 20K)
 
-The design `monitor` shows the CPU on an HDMI screen (1440 x 900): registers, flags,
+The design `monitor` shows the CPU on an HDMI screen (1280 x 720): registers, flags,
 counters, the next instruction, the last 8 instructions, the stack and memory.
 You can run, step and stop a program, and set breakpoints. Page 2 shows the text
 of the program, a text LCD and a color LCD. The two buttons make an IRQ and an

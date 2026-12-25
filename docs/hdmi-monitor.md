@@ -10,13 +10,13 @@ makes them.
 
 ## Stages
 
-The picture has 1440 x 900 dots. Before 2026-12-25 it had 640 x 480. The board results in this
-table are from the **640 x 480** version. **The 1440 x 900 monitor is not yet seen on a board.**
-Only a test picture in the new size was seen there.
+The picture has 1280 x 720 dots. Before 2026-12-25 it had 640 x 480. The board results in this
+table are from the **640 x 480** version. How the new size was found, and what it showed on the
+board: [board results](#board-results-sizes-and-bit-rates).
 
 | Stage | State | What it adds |
 |---|---|---|
-| 1. Test picture | Done. Seen on a real screen on 2026-12-24. The new size: a trial with the same picture, on 2026-12-25 | Design `hdmitest`: page 1 as a fixed picture with a white frame and 3 test fields, and color bars |
+| 1. Test picture | Done. Seen on a real screen on 2026-12-24. The new size: only in simulation. The monitor uses the same video parts | Design `hdmitest`: page 1 as a fixed picture with a white frame and 3 test fields, and color bars |
 | 2. Live registers | Done. An early build was seen on a real screen on 2026-12-24 | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
 | 3. Run control | Done. Tested on the board on 2026-12-25 | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
 | 4. Buttons | Done. S1, S2 and the reset with both buttons tested on the board on 2026-12-25 | S1 = IRQ, S2 = NMI, both for 1 s = reset |
@@ -34,10 +34,11 @@ Run these commands in `tangnano20k`:
 | Part | What you must see |
 |---|---|
 | Screen | Page 1, 80 x 30 characters. Nothing on it moves |
-| Edge | One white line, 1 dot wide, on all four sides. If a side is missing, the screen cuts the picture: use its automatic adjustment |
+| Edge | One white line, 1 dot wide, on all four sides. On the left side only its upper half. If another part is missing, the screen cuts the picture: use its automatic adjustment |
+| Left edge, lower half, and the letters | No colored dots that move. If they do, one color comes at another time than the others: a fault of the design |
 | Lower right corner | 3 test fields of black and white, each 1 dot: columns, lines, a chess board. Gray stripes or spots in them = the screen changes the size of the picture |
 | Hold S2 | 8 color bars: black, blue, green, cyan, red, magenta, yellow, white |
-| LED 1 | On: the PLL is locked |
+| LED 1 | On: the PLL is locked. Later it stays on, also if the PLL loses its lock |
 | LED 2 | Blinks about one time each second: the pixel clock runs |
 | Color LED | Can keep the color of the design before. This design does not drive it |
 
@@ -52,19 +53,77 @@ If the screen stays black:
 The simulation reads the 8 HDMI pins as a screen does, and compares each dot. It does not
 check the voltage levels, the cable or a real screen.
 
-**Which picture sizes work.** The screen of the user is an Acer AL2216W with 1680 x 1050
-dots. All of these sizes were right in the simulation. On the real board:
+Other screens can refuse 1280 x 720 with a short blank, or a DVI signal on HDMI.
 
-| Size | Pixel clock | Result |
-|---|---|---|
-| 640 x 480 | 25.2 MHz | Picture. The font was a little fuzzy, because the screen must stretch it much |
-| 1280 x 720 | 74.25 MHz | Picture |
-| **1440 x 900, short blank** | **89.1 MHz** | **Picture, steady, white line on all four sides (2026-12-25). The two HDMI designs use this size** |
-| 1440 x 900, normal blank | 106.2 MHz | No picture |
-| 1680 x 1050 | 118.8 MHz | No picture |
+## Board results: sizes and bit rates
 
-So do not make the pixel clock faster without a test on the board. Other screens can refuse
-1440 x 900, or a DVI signal on HDMI.
+The screen is an Acer AL2216W with 1680 x 1050 dots. All sizes were right in the simulation.
+"Bit rate" is for each of the 3 color pairs. All results are from 2026-12-24 and 2026-12-25.
+
+**A fixed picture, no CPU in the design:**
+
+| Size | Pixel clock | Bit rate | Result |
+|---|---|---|---|
+| 640 x 480 | 25.2 MHz | 252 Mbit/s | Picture. The font was a little fuzzy, because the screen must stretch it much |
+| 1280 x 720 | 74.25 MHz | 743 Mbit/s | Picture, sharper |
+| 1440 x 900, short blank | 89.1 MHz | 891 Mbit/s | Picture, steady, white line on all four sides. Later, `hdmitest` in this size: no moving dots |
+| 1440 x 900, normal blank | 106.2 MHz | 1,062 Mbit/s | No picture |
+| 1680 x 1050 | 118.8 MHz | 1,188 Mbit/s | No picture |
+
+**The monitor:**
+
+| Size | Bit rate | Phase detector | Start of the serializers | CPU stopped | Busy CPU |
+|---|---|---|---|---|---|
+| 640 x 480 | 252 Mbit/s | 9 MHz | Old | Clean | Clean |
+| 1440 x 900 | 891 Mbit/s | 13.5 MHz | Old | Moving green dots, shimmer at the letters | Not tested |
+| 1440 x 900 | 891 Mbit/s | 13.5 MHz | New | Clean | Picture, then black, again and again |
+| 1440 x 900, other route of the serial clock | 891 Mbit/s | 13.5 MHz | New | Clean | Very bad |
+| 1440 x 900 | 864 Mbit/s | 27 MHz | New | Not asked | Clean, 1 minute |
+| 1280 x 720, trial with a counter on the LEDs | 648 Mbit/s | 27 MHz | New | Not asked | Clean, 1 minute |
+| **1280 x 720, final build, in use** | **648 Mbit/s** | **27 MHz** | **New** | Not asked | **Clean, 1 minute, and page 2** |
+
+The final build was seen on 2026-12-25. Its `monitor.fs` has the sha256 `bca1773c1ea7...`. The
+busy CPU was `asm/monitor_busy.asm` at full speed.
+
+So 1280 x 720 has a reserve: the same clock parts were also clean with a 33% higher bit rate.
+The two sizes without a picture had the old start and a phase detector of 9 MHz and 27 MHz. So
+these two results do not prove a speed limit.
+
+### Two faults, and what we know of their causes
+
+**1. The start of the serializers. Proven.** See
+[below](#start-of-the-serializers).
+
+**2. A busy CPU disturbed the picture. Strong evidence, not a full proof.** The PLL makes the
+serial clock from 27 MHz. It compares the two at its phase detector. At 891 Mbit/s it divided the
+27 MHz by 2 first, so it compared only 13.5 million times each second. Then a busy CPU could move
+the clock edges too much. With 27 MHz at the phase detector the picture was clean, also at 864
+Mbit/s.
+
+- It is not a full proof, because more than one thing changed. The bit rate was also 3% lower, the
+  parts had other places in the FPGA, and a short drop of the PLL signal LOCK no longer stops the
+  picture. But LOCK never dropped in the two trials with a counter: the LEDs showed the count. The
+  counter is not in the final build: the LEDs show the program again.
+- The 640 x 480 version had only 9 MHz, and it was clean. Its bits are 3.5 times longer.
+- The way of the disturbance is not known: the 27 MHz input of the PLL uses the same clock wires
+  as the CPU, and both use the same 1.0 V supply. The PLL cannot get its clock direct from pin 4:
+  this package has only the two PLLs at the bottom, and pin 4 belongs to another one.
+
+`check_netlist.py` stops a build if the phase detector does not run at 27 MHz.
+
+### A busy CPU
+
+Do this after each change of the clocks, the video parts or the CPU. No test in the PC can see it.
+
+    python tools/board.py load build/monitor.fs
+    python tools/monitor.py asm/monitor_busy.asm
+
+Press **+** until the tool says `full speed`. Then **look at the screen for 1 minute.**
+
+| What you see | What it means |
+|---|---|
+| A clean picture | Good |
+| Dots that move, a shimmer at the letters, or a black screen for a moment | The HDMI signal has no reserve. Do not use this build |
 
 ## Use the monitor
 
@@ -152,8 +211,8 @@ here:
 - `serlcd_tang_nano.asm`: its 3 lines on the text LCD.
 - `winbond_lcd.asm`: the Mandelbrot picture on the color LCD.
 
-`lcd.asm` ran only in simulation. **Not yet done: the monitor with the 1440 x 900 picture on
-the board.** Only a test picture in this size was seen there.
+`lcd.asm` ran only in simulation. With the 1280 x 720 picture, all 14 tests of
+`monitor_board.py` passed on the board on 2026-12-25. The list above is not yet repeated.
 
 ## Programs with an LCD
 
@@ -210,7 +269,7 @@ ends the tool.
 `tools/layout.py` has the place, the label and the source of each field. It makes the
 table of the painter. `tools/disasm_table.py` makes the table of the disassembler. The
 painter writes only to text memory (row and column), so it does not depend on the video
-mode. The timing, the size of a character (18 x 30) and the font are only in `rtl/video`, and
+mode. The timing, the size of a character (16 x 24) and the font are only in `rtl/video`, and
 the place of the color LCD in `monitor_window.v`. If the timing changes, look at the time for
 the painter again.
 
@@ -279,7 +338,7 @@ command also has planted defects. Each of them must be found.
  mode 65816: ok
  mode 65832: ok
  count 0042
- TEXT LCD  SPI port 1, 20 x 4  COLOR LCD  SPI port 0, 96 x 64, shown 7 x larger
+ TEXT LCD  SPI port 1, 20 x 4  COLOR LCD  SPI port 0, 96 x 64, shown 6 x larger
  ┌────────────────────┐
  │Tang Nano running   │
  │w65c832 (32bit 6502)│
@@ -299,8 +358,8 @@ command also has planted defects. Each of them must be found.
  S1 IRQ S2 NMI both 1 s: reset  SPACE run/stop  S step  +- speed  P page  ? keys
 ```
 
-The place for the color LCD has 864 x 480 dots. The picture in its middle has 672 x 448:
-96 x 64 pixels, each 7 x 7 dots. That is the largest whole number that fits.
+The place for the color LCD has 768 x 384 dots. The picture in its middle has 576 x 384:
+96 x 64 pixels, each 6 x 6 dots. That is the largest whole number that fits.
 
 ## What the fields mean
 
@@ -396,19 +455,18 @@ wire to the peripherals or the SD card, so a look at memory does not change them
 | Clock | From | Used by |
 |---|---|---|
 | 27 MHz | Pin 4 | CPU, memory, run control |
-| 445.5 MHz | PLL, 27 x 33 / 2 | Serializers |
-| 89.1 MHz | 445.5 / 5 | Picture |
+| 324 MHz | PLL, 27 x 12 | Serializers: 648 Mbit/s for each color |
+| 64.8 MHz | 324 / 5 | Picture |
 
-- The picture is 1440 x 900 at 60 Hz, sent as DVI. It has a short blank (VESA CVT with reduced
-  blanking): 1600 x 926 dots in total.
+- The picture is 1280 x 720 at 60 Hz, sent as DVI. It has a short blank (VESA CVT with reduced
+  blanking): 1440 x 741 dots in total.
 
 | | Picture | Before the sync | Sync | After the sync | Level of the sync |
 |---|---|---|---|---|---|
-| Dots of a line | 1440 | 48 | 32 | 80 | High |
-| Lines | 900 | 3 | 6 | 17 | Low |
+| Dots of a line | 1280 | 48 | 32 | 80 | High |
+| Lines | 720 | 3 | 5 | 13 | Low |
 
-- A character has 18 x 30 dots. The glyph of the font has 16 x 32. Its first 2 rows are not
-  shown: they are empty in all letters and digits of ASCII.
+- A character has 16 x 24 dots. The glyph of the font has 12 x 24.
 - The TMDS clock comes from a serializer, as the data. So all 4 pairs have the same delay.
 - The HDMI pins are 33 to 40: clock 33 34, blue 35 36, green 37 38, red 39 40.
   Pins 25, 26, 52 and 53 of the connector stay unassigned.
@@ -416,18 +474,35 @@ wire to the peripherals or the SD card, so a look at memory does not change them
 - `iotest` drives pin 53, the DDC clock of HDMI. **Disconnect the HDMI cable before
   `iotest_board.py`.** `system` reads pin 53 at reset. A screen that pulls it low
   starts the SD card program.
-- The video code is from the TangNano9K project (MIT). The font is Terminus Bold 16 x 32 (SIL
+- The video code is from the TangNano9K project (MIT). The font is Terminus Bold 12 x 24 (SIL
   Open Font License 1.1). The notes are in `tangnano20k/rtl/video`.
+
+### Start of the serializers
+
+Each serializer (OSER10) takes its 10 bits at the pixel clock, and moves them into the serial
+clock one time in 5 serial clocks. **The release of its reset sets this moment**: it is close to
+the release. The bits change at the rising edge of the pixel clock. So the reset is released at
+the falling edge, about half a dot away. Then a wire delay cannot bring the two together.
+
+| | |
+|---|---|
+| The fault | The first 1440 x 900 monitor (commit `ce40f37`) released the reset at the rising edge. The screen showed moving green dots at the left edge, and a shimmer at all letters |
+| The cause | The wire delays decided which bits the green lane took: the old ones, the new ones or a mix. The placement of the design changes these delays, so `hdmitest` did not show it |
+| The proof | On 2026-12-25, on the board: the same bitstream with one bit changed, the clock edge of this reset. The picture was clean |
+
+The tools do not check these times. `tb_hdmi_phy` tests the start with many wire delays, and
+`check_netlist.py` checks the reset in each build. Two lanes can still start one serial clock
+apart. This is 2 bits, and it does not change while the design runs.
 
 **No torn picture:** in the vertical blank, the monitor copies all values in one clock,
 between two instructions. Then it writes the text memory. This takes at most
 5,800 clocks (0.21 ms). No instruction starts in this time. An instruction that does not end (WAI, STP,
-no SD card) is copied after 512 clocks.
+no SD card) is copied after 512 clocks, so then the painter is ready after at most 6,300 clocks.
 
-The painter must be ready when the blank ends. The blank has 26 lines, that is 12,600 clocks
+The painter must be ready when the blank ends. The blank has 21 lines, that is 12,600 clocks
 of 27 MHz (0.47 ms). The tests fail above 10,000 clocks. They also fail if a write comes while
-the picture is on. On the HDMI pins, the last write came 5,732 clocks after the start of the
-blank, and the picture 12,602 clocks after it. In the blank, the picture reads only a place of
+the picture is on. On the HDMI pins, the last write came at most 5,731 clocks after the start of the
+blank, and the picture 12,598 clocks after it. In the blank, the picture reads only a place of
 the text memory that nobody writes.
 
 **Two pages:** one memory of 4096 characters has both pages. The cells behind the color LCD
@@ -435,7 +510,7 @@ have no place in it. After key P, the painter first writes all of the new page. 
 picture changes to it at the next vertical blank. So a page never shows old values, and it
 never changes in the middle of a picture.
 
-**Two clocks:** the CPU part runs at 27 MHz, the picture at 89.1 MHz. Two signals go from
+**Two clocks:** the CPU part runs at 27 MHz, the picture at 64.8 MHz. Two signals go from
 one to the other through two flip-flops: the vertical blank, and the number of the page. The
 text, the colors and the LCD picture go through block RAM with two clocks. `tb/check_netlist.py` finds each other path between the
 clocks. `build.py` runs it and stops if there is one.
@@ -461,10 +536,14 @@ makes two blocks from one, with an enable. The rule for the writes of the link i
 
 | Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
 |---|---|---|---|---|---|
-| `hdmitest`, 1440 x 900 | 583 of 20,736 | 372 | 8 of 46 | No CPU | 220 MHz (needs 89.1) |
-| **`monitor`, 1440 x 900** | **13,215 of 20,736** | **3,955** | **44 of 46** | **71 MHz (needs 27)** | **168 MHz (needs 89.1)** |
+| `hdmitest`, 1280 x 720 | 567 of 20,736 | 383 | 8 of 46 | No CPU | 190 MHz (needs 64.8) |
+| **`monitor`, 1280 x 720** | **13,077 of 20,736** | **3,966** | **44 of 46** | **73 MHz (needs 27)** | **173 MHz (needs 64.8)** |
 | Before: `monitor`, stage 2, 640 x 480 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
 | Before: `monitor`, stages 3 to 6, 640 x 480 | 12,298 of 20,736 | 3,702 | 38 of 46 | 64 MHz (needs 27) | 84 MHz (needs 25.2) |
+
+The maximum pixel clock is only the result inside of the picture part. nextpnr gives no
+result for the serial clock of 324 MHz, and it does not check any pin of the serializers
+(data, reset, pixel clock against serial clock). See [the start of the serializers](#start-of-the-serializers).
 
 Only 2 blocks are free. The font uses 8. The LCD picture has 16 bits for each pixel (6 blocks). With
 `COLOR_BITS` = 8 in `lcd_ssd1331.v` it needs 3 blocks less.

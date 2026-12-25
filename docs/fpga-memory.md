@@ -59,7 +59,7 @@ are a 9th bit for each byte. A block that is only partly filled is still used.
 | `monitor` | RAM, 8 KB | 4 | 72 Kbit | 64 Kbit |
 | | Program, 32 KB (2 parts of 16 KB) | 16 | 288 Kbit | 256 Kbit |
 | | Text and colors of the screen, 2 pages | 4 | 72 Kbit | 63 Kbit |
-| | Font, 256 characters of 16 x 32 dots | 8 | 144 Kbit | 128 Kbit |
+| | Font, 256 characters of 12 x 24 dots, with empty places | 8 | 144 Kbit | 128 Kbit |
 | | Picture of the color LCD, 96 x 64 x 16 bit | 6 | 108 Kbit | 96 Kbit |
 | | Tables of the painter and the disassembler | 3 | 54 Kbit | 48 Kbit |
 | | Text of the program, for the screen and for the PC | 2 | 36 Kbit | 32 Kbit |

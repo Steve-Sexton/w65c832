@@ -124,7 +124,7 @@ the color LED are also on the header.
 
 | Pin | Signal | Part | Design |
 |---|---|---|---|
-| 33, 34 | `tmds_clk_p`, `tmds_clk_n` | HDMI clock, 89.1 MHz | Both |
+| 33, 34 | `tmds_clk_p`, `tmds_clk_n` | HDMI clock, 64.8 MHz | Both |
 | 35, 36 | `tmds_d_p[0]`, `tmds_d_n[0]` | HDMI blue and sync | Both |
 | 37, 38 | `tmds_d_p[1]`, `tmds_d_n[1]` | HDMI green | Both |
 | 39, 40 | `tmds_d_p[2]`, `tmds_d_n[2]` | HDMI red | Both |

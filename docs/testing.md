@@ -292,7 +292,7 @@ Verilator and g++.
 | `check_debug_port.py` | Without the debug port, `src/w65c832.v` is the same as before | 1 s |
 
 Run one runner after the other. `run_cpu_tests.py` deletes the folder `tb/build` of all of
-them. All 5 runners also test planted defects: 47, 28, 33, 35 and 24.
+them. All 5 runners also test planted defects: 48, 28, 33, 35 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27
@@ -397,8 +397,7 @@ python tools/monitor_board.py
 It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
 On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
-`6a2378f`. The monitor with the 1440 x 900 picture is not yet tested on a board. In simulation
-it passes the same 14 tests.
+`6a2378f` and with the final 1280 x 720 picture. In simulation it passes the same 14 tests.
 
 ## Known limits
 
