@@ -7,18 +7,28 @@
   tb_ramtest   asm/ramtest.asm, also with planted errors
   tb_irqtest   asm/irqtest.asm in the 4 CPU modes, IRQ, NMI and masked IRQ
   tb_sst       single step build with vectors from 28 files, mode switches, and damaged ones
+  vectors      decimal_math and move of make_vectors.py against SingleStepTests
+  tb_link      the PC tools on the two builds: write order, STP, and new vectors
+               (width modes, decimal, block moves, page edges). Also with defects
+               in the CPU, each of which must fail its own tests and no other
   test_led     color LED logic of the PC tools with a fake link; also with GREEN
                and RED swapped, which must fail
   tb_ws2812    color LED driver against the WS2812B times; also with 6 defects
   tb_iotest    whole design with SD card model, SPI, speaker, color LED; also
                with 18 defects, each of which must fail its own groups and no other
+  tb_irqtest is also run with a defect that only an IRQ next to 42 FB can find.
 
 Works in a temporary folder and deletes it.
 """
+import collections
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 
@@ -35,22 +45,64 @@ except ImportError:                 # the simulation does not need pyserial
 import board  # noqa: E402
 import build  # noqa: E402
 import iotest_board  # noqa: E402
+import make_vectors  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import singlestep_board  # noqa: E402
 
 
-def compile_bench(folder, bench, memory):
-    out = os.path.join(folder, bench + ".vvp")
-    files = [os.path.join(TB, bench + ".v")] + [os.path.join(HERE, "rtl", f) for f in
-                                                ("cputest_top.v", memory, "serial.v", "ws2812.v")]
-    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-I.", "-s", bench, "-o", out]
-                   + files + run_cpu_tests.CPU, cwd=run_cpu_tests.SRC, check=True)
+RTL = ["cputest_top.v", "serial.v", "ws2812.v"]
+
+
+def compile_bench(folder, bench, memory, name="", changes=()):
+    """changes: (file, text, new text) for a copy of the sources, in its own folder."""
+    out = os.path.join(folder, bench + name + ".vvp")
+    source = run_cpu_tests.SRC
+    if changes:
+        source = os.path.join(folder, bench + name)
+        shutil.copytree(run_cpu_tests.SRC, source)
+    for file, old, new in changes:
+        text = run_cpu_tests.read(os.path.join(source, file))
+        if text.count(old) != 1:
+            raise RuntimeError("%s: text found %d times in %s: %s" % (name, text.count(old), file, old))
+        run_cpu_tests.write(os.path.join(source, file), text.replace(old, new))
+    subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", "-I.", "-s", bench, "-o", out,
+                    os.path.join(TB, bench + ".v")] + RTL + [memory] + run_cpu_tests.CPU,
+                   cwd=source, check=True)
     return out
 
 
 def simulate(folder, vvp, *args):
     return subprocess.run(["vvp", "-n", vvp] + list(args), cwd=folder, capture_output=True,
                           text=True).stdout
+
+
+class SimLink:
+    """tb_link as the serial port of the PC tools. command: how to start the simulation."""
+    CLOCKS = 250000         # for each second that a tool sleeps
+    here = threading.local()
+
+    def __init__(self, command):
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        SimLink.here.link = self
+
+    def _send(self, *numbers):
+        self.process.stdin.write(" ".join(map(str, numbers)) + "\n")
+
+    def write(self, data):
+        self._send(1, len(data), *data)
+
+    def read(self, count):
+        self._send(2, count)
+        self.process.stdin.flush()
+        return bytes(int(x, 16) for x in self.process.stdout.readline().split()[1:])
+
+    def close(self):
+        self.process.kill()
+        self.process.communicate()
+
+    @staticmethod
+    def sleep(seconds):
+        SimLink.here.link._send(3, int(seconds * SimLink.CLOCKS))
 
 
 def hex_file(path, data):
@@ -125,7 +177,7 @@ def mode_tests():
 
 
 def sst(folder, vectors):
-    tests = [t for t in singlestep_board.sst_tests(vectors, 1, 5) if t.op not in (0x44, 0x54)][::18]
+    tests = [t for t in singlestep_board.sst_tests(vectors, 1, 5, 0) if t.op not in (0x44, 0x54)][::18]
     tests += mode_tests()
     packets = [singlestep_board.packet(t) for t in tests]
     def led(fp, color):             # the command 'L', then wait for its 'K'
@@ -160,6 +212,147 @@ def sst(folder, vectors):
     ok = good == caught == len(tests)
     return ok, "%d of %d vectors right, %d of %d damaged ones found" % (
         good, len(tests), caught, len(tests))
+
+
+def python_model(folder):
+    """The expected values that make_vectors.py computes, against SingleStepTests."""
+    counts, wrong = collections.Counter(), 0
+    for name in ("54.n", "54.e", "44.n", "44.e", "69.n", "69.e", "e9.n", "e9.e"):
+        with open(os.path.join(folder, name + ".json")) as fp:
+            tests = json.load(fp)
+        op = int(name[:2], 16)
+        for v in tests:
+            i, f = v["initial"], v["final"]
+            ram, end = dict(i["ram"]), dict(f["ram"])
+            operand = [ram.get(i["pbr"] << 16 | i["pc"] + k & 0xffff) for k in (1, 2)]
+            if op in (0x44, 0x54):
+                pairs, a, x, y = make_vectors.move(op, i["a"], i["x"], i["y"],
+                                                   8 if i["e"] or i["p"] & 0x10 else 16)
+                for source, target in pairs:
+                    ram[operand[0] << 16 | target] = ram[operand[1] << 16 | source]
+                counts["moves"] += 1
+                wrong += (a, x, y, operand[0], ram) != (f["a"], f["x"], f["y"], f["dbr"], end)
+            elif i["p"] & 8:
+                size = 1 if i["e"] or i["p"] & 0x20 else 2
+                a, b = i["a"] & (1 << 8 * size) - 1, int.from_bytes(bytes(operand[:size]), "little")
+                if ("%x%x" % (a, b)).isdigit():         # valid BCD
+                    q, n, o, z, c = make_vectors.decimal_math(op == 0xe9, a, b, i["p"] & 1, size)
+                    counts["%d bit decimal" % (8 * size)] += 1
+                    wrong += (i["a"] - a + q, i["p"] & 0x3c | n << 7 | o << 6 | z << 1 | c) != (f["a"], f["p"])
+    return not wrong and len(counts) == 3, "%s, %d wrong" % (
+        ", ".join("%d %s" % (n, k) for k, n in counts.items()), wrong)
+
+
+# Short: 4 clocks for a serial bit, and a short wait after reset.
+FAST = [("cputest_top.v", ".UART_CLKS_PER_BIT (27)", ".UART_CLKS_PER_BIT (4)"),
+        ("w65c832.v", "delay_loop <= 12000", "delay_loop <= 100")]
+RMW = "is_store ? wb_count : size_imm - wb_count - 3'd1"
+SIZE_X = "    size_x <= x == 0 ? SIZE_32 : SIZE_8;"
+STP = "if (aaa == OP_STP)\n                      state <= STATE_HALTED;"
+AGAIN = "begin pc <= pc - 1; state <= STATE_FETCH_OP_0; end"
+STACK_16 = "wire stack_16 = instruction == 8'h22"
+MODES_832 = ["order 65832 E8=0", "order 65832 E8=1"]
+STACK = ["edge %02X" % op for op in singlestep_board.STACK]
+DP_X = ["edge %02X" % op for op in range(0x01, 0x100, 0x20)]
+
+# build, name, what must fail (see link_groups), file, text, damaged text
+CPU_DEFECTS = [
+    ("cputest", "read-modify-write starts with the low byte", ["order 65816"] + MODES_832,
+     "w65c832.v", RMW, "wb_count"),
+    ("cputest", "read-modify-write of 32 bits in the order 2 3 1 0", ["order 65832 E8=1"], "w65c832.v", RMW,
+     "is_store ? wb_count : size_imm == 4 && wb_count < 2 ? wb_count + 3'd2 : size_imm - wb_count - 3'd1"),
+    ("cputest", "a store starts with the high byte", ["order 65816"] + MODES_832,
+     "w65c832.v", RMW, "size_imm - wb_count - 3'd1"),
+    ("cputest", "STP is a jump to itself, not in 6502 mode",
+     ["stop 65816", "stop 65832 E8=1", "stop 65832 E8=0"], "w65c832.v", STP,
+     "if (aaa == OP_STP && is_emulation_8) state <= STATE_HALTED;\nelse if (aaa == OP_STP) " + AGAIN),
+    ("cputest", "an interrupt ends STP in the 65832 modes", ["stop 65832 E8=1", "stop 65832 E8=0"], "w65c832.v",
+     "          if (!button_halt) begin\n            state <= STATE_FETCH_OP_0;",
+     "          if (!button_halt || (!flag_e16 && interrupt_request)) begin\n            state <= STATE_FETCH_OP_0;"),
+    ("sst", "32 bit decimal stops after 4 digits", ["decimal cfg0", "decimal cfg1"], "w65c832.v",
+     "== { size_m, 1'b0 } - 4'd1;", "== (size_m == SIZE_8 ? 4'd1 : 4'd3);"),
+    ("sst", "16 bit decimal stops after 2 digits in the 65832 modes", ["decimal cfg3", "decimal cfg5"],
+     "w65c832.v", "== { size_m, 1'b0 } - 4'd1;",
+     "== (size_m == SIZE_16 && !flag_e16 ? 4'd1 : { size_m, 1'b0 } - 4'd1);"),
+    ("sst", "MVN with 16 bit X/Y steps Y by 2", ["move cfg8", "move cfg10"], "w65c832.v",
+     "reg_y[15:0] <= reg_y[15:0] + 1;", "reg_y[15:0] <= reg_y[15:0] + 2;"),
+    ("sst", "MVP with 8 bit X/Y steps X by 2", ["move cfg9", "move cfg11", "move cfg12"], "w65c832.v",
+     "reg_x[7:0] <= reg_x[7:0] - 8'd1;", "reg_x[7:0] <= reg_x[7:0] - 8'd2;"),
+    ("sst", "E8 = 1, M = X = 1: X/Y have 32 bits", ["mode cfg4"], "reg_mode.v", SIZE_X,
+     SIZE_X.replace("x == 0", "(x == 0 || (e8 && m))")),
+    ("sst", "E8 = 0, M = 0, X = 1: X/Y have 32 bits", ["mode cfg5"], "reg_mode.v", SIZE_X,
+     SIZE_X.replace("x == 0", "(x == 0 || (!e8 && !m))")),
+    ("sst", "E8 = 0, M = 1, X = 0: A has 16 bits", ["mode cfg6", "decimal cfg6"], "reg_mode.v", SIZE_X,
+     SIZE_X + "\n    if (!e8 && m && !x) size_m <= SIZE_16;"),
+    ("sst", "E8 = 0, M = 1, X = 1: A has 16 bits", ["mode cfg7", "decimal cfg7"], "reg_mode.v", SIZE_X,
+     SIZE_X + "\n    if (!e8 && m && x) size_m <= SIZE_16;"),
+    ("sst", "the 65816 stack instructions stay in page 1", STACK, "w65c832.v",
+     STACK_16, "wire stack_16 = 0;\nwire not_used = instruction == 8'h22"),
+    ("sst", "(dp,X) takes the high byte from the next page", DP_X, "w65c832.v",
+     "(addressing_mode == MODE_INDIRECT_X || dr[7:0] == 0)", "(dr[7:0] == 0)"),
+]
+
+
+# An IRQ (not an NMI) that comes during 42 FB splits it.
+IRQ_DEFECT = ("w65c832.v", "if (mem_read == 8'hfb) exchange(1);",
+              "if (irq && !irq_masked) pc <= pc - 1; else if (mem_read == 8'hfb) exchange(1);")
+XFE_DELAY = [1150, 1340, 180, 180]      # for each mode: 20 delays from here are next to a 42 FB
+
+
+def new_vectors(folder, sst_folder):
+    """Some of the vectors that the PC tool sends: [(group, tests)]."""
+    path = os.path.join(folder, "build", "vectors.txt")
+    source = run_cpu_tests.SRC
+    make_vectors.make(path, 1, None, os.path.join(folder, "make"))
+    run_cpu_tests.SRC = source
+    groups = collections.defaultdict(list)
+    for t in singlestep_board.vector_tests(path):
+        k = int(t.name.split()[1])
+        # Opcodes that show the widths: PHA, PHX, LDA #, LDX #, STA abs, INC abs
+        if k <= 8 * 256:
+            if t.op in (0x48, 0xda, 0xa9, 0xa2, 0x8d, 0xee):
+                groups["mode " + t.mode].append(t)
+        else:
+            groups[("move " if t.op in (0x44, 0x54) else "decimal ") + t.mode].append(t)
+    for t in singlestep_board.sst_tests(sst_folder, 0, 1, 2):
+        if "edge %02X" % t.op in STACK + DP_X:
+            groups["edge %02X" % t.op].append(t)
+    return groups
+
+
+def link_groups(link, build, vectors):
+    """Runs the tools of the PC. -> the groups that fail, number of tests."""
+    failed, count = set(), 0
+    if build == "sst":
+        for name, tests in vectors.items():
+            count += len(tests)
+            # One by one: at this speed a CPU that hangs would fill the receive buffer.
+            if any(singlestep_board.run_tests(link, [t], 0)[1] for t in tests):
+                failed.add(name)
+        return failed, count
+    cpu = board.CpuTest.__new__(board.CpuTest)
+    cpu.port = link
+    for name, test in (("order", board.write_order), ("stop", board.stop_test)):
+        for ok, mode, tests in test(cpu):
+            count += tests
+            if not ok:
+                failed.add("%s %s" % (name, mode))
+    return failed, count
+
+
+def tb_link(folder, build, vectors, number):
+    """The PC tools on a build, or on one with a defect in the CPU."""
+    _, name, expected, *change = CPU_DEFECTS[number] if number >= 0 else (0, "", [])
+    vvp = compile_bench(folder, "tb_link", build + "_memory_bus.v", "%s%d" % (build, number),
+                        FAST + ([tuple(change)] if change else []))
+    link = SimLink(["vvp", "-n", vvp])
+    try:
+        failed, count = link_groups(link, build, vectors)
+    finally:
+        link.close()
+    if number < 0:
+        return not failed, "%s: %d tests%s" % (build, count, ", FAIL: " + ", ".join(sorted(failed)) if failed else "")
+    return failed == set(expected), "defect %s: fails %s" % (name, ", ".join(sorted(failed)) or "nothing")
 
 
 # groups that must fail, file, text, damaged text. Group 11 also fails when the
@@ -224,6 +417,8 @@ def main():
         os.makedirs(os.path.join(folder, "build"))
         run_cpu_tests.SRC = os.path.join(folder, "src")
         run_cpu_tests.prepare_sources()
+        for name in RTL + ["cputest_memory_bus.v", "sst_memory_bus.v"]:
+            shutil.copy(os.path.join(HERE, "rtl", name), run_cpu_tests.SRC)
         code = board.ramtest_image(0x0400, 1, 0xA5)
         hex_file(os.path.join(folder, "build", "ramtest.txt"), bytes(code) + bytes(1024 - len(code)))
         with open(os.path.join(HERE, "asm", "irqtest.asm")) as fp:
@@ -233,11 +428,22 @@ def main():
         build.assemble(os.path.join(folder, "build", "iotest.asm"), os.path.join(folder, "build", "iotest"))
         plain = {b: compile_bench(folder, b, "cputest_memory_bus.v")
                  for b in ("tb_cputest", "tb_ramtest", "tb_irqtest")}
+        split_xfe = compile_bench(folder, "tb_irqtest", "cputest_memory_bus.v", "defect", [IRQ_DEFECT])
+        vectors = new_vectors(folder, sys.argv[1])
+        # The tools run here on tb_link: its clock for sleep, and no output for each group.
+        board.time = types.SimpleNamespace(time=time.time, sleep=SimLink.sleep)
+        board.print = singlestep_board.print = lambda *args, **kwargs: None
 
-        def bench(name, *args):
-            out = simulate(folder, plain[name], *args)
+        def bench(name, *args, vvp=None):
+            out = simulate(folder, vvp or plain[name], *args)
             lines = [x for x in out.splitlines() if x.startswith(("mode", "pass", "FAIL"))]
             return name + ": ALL TESTS PASSED" in out, " | ".join(lines)
+
+        def irq_test(mode, kind, defect=False):
+            first, count = (XFE_DELAY[mode], 20) if kind == 3 else (300, 2)
+            ok, note = bench("tb_irqtest", "+mode=%d" % mode, "+kind=%d" % kind, "+first=%d" % first,
+                             "+last=%d" % (first + count - 1), vvp=split_xfe if defect else None)
+            return ok != defect, ("defect IRQ splits 42 FB: " if defect else "") + note
 
         jobs = [("tb_cputest", lambda: bench("tb_cputest")),
                 ("tb_ramtest", lambda: bench("tb_ramtest")),
@@ -245,11 +451,14 @@ def main():
         jobs += [("test_led", lambda s=s: led_tools(s)) for s in (False, True)]
         jobs += [("tb_ws2812", lambda n=n: ws2812(folder, n)) for n in range(len(LED_DEFECTS) + 1)]
         jobs += [("tb_iotest", lambda n=n: iotest(folder, n)) for n in range(len(IO_DEFECTS) + 1)]
-        jobs += [("tb_irqtest", lambda m=m, k=k: bench("tb_irqtest", "+mode=%d" % m, "+kind=%d" % k,
-                                                       "+first=300", "+last=301"))
-                 for m in range(4) for k in range(3)]
+        jobs += [("tb_irqtest", lambda m=m, k=k: irq_test(m, k)) for m in range(4) for k in range(4)]
+        jobs += [("tb_irqtest", lambda m=m: irq_test(m, 3, True)) for m in range(4)]
+        jobs += [("vectors", lambda: python_model(sys.argv[1]))]
+        jobs += [("tb_link", lambda b=b: tb_link(folder, b, vectors, -1)) for b in ("cputest", "sst")]
+        jobs += [("tb_link", lambda n=n: tb_link(folder, CPU_DEFECTS[n][0], vectors, n))
+                 for n in range(len(CPU_DEFECTS))]
         failed = 0
-        with ThreadPoolExecutor(6) as pool:
+        with ThreadPoolExecutor(8) as pool:
             for (name, _), (ok, note) in zip(jobs, pool.map(lambda j: j[1](), jobs)):
                 failed += not ok
                 print("%s  %-11s %s" % ("PASS" if ok else "FAIL", name, note), flush=True)
