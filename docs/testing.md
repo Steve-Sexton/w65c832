@@ -5,6 +5,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 
 - How the core works: [architecture.md](architecture.md)
 - How to build and use the board: [tangnano20k/README.md](../tangnano20k/README.md)
+- Why the core has its CPU rules: [research/README.md](research/README.md)
 
 ![The CPU core in the middle, tested by simulation, by formal proof and on the Tang Nano 20K board, with the runner scripts, memory bus stand-ins, tools and test sources of each](images/test-setup.svg)
 
@@ -84,38 +85,36 @@ You can still run other benches, for example `--only qa`.
 | Word | Meaning |
 |---|---|
 | pass | The result is what the test wants. |
-| rule | The result differs, but only because of a documented rule of this core. |
-| disputed | Two test sources want different results. The core agrees with SingleStepTests. |
+| exception | The result differs from the test vector in the one known case below. This is correct. |
 | fail | Wrong result. Fix it. |
 | hang, not run | No result. This also counts as a failed run. |
 | VACUOUS | A proof with impossible assumptions. It proves nothing and counts as a failure. |
 | MISSED | A self test broke a copy of the source and no test saw it. |
 
-The two rules:
+Only `tb/singlestep/run.py` has exceptions. The case is `(dp,X)` in emulation
+mode, with the low byte of D not 0 and the pointer at `$xxFF`. The core reads the
+pointer high byte from the same page. The SingleStepTests vectors (264 of them)
+read it from the next page.
 
-- **XFE:** XCE in 65816 mode also swaps V and E16.
-- **STACK:** In 6502 emulation mode, S stays in page 1. This also applies to the
-  new 65816 instructions.
-
-The 13 disputed tests are `(dp,X)` in emulation mode, with the low byte of D not
-0 and the pointer at `$xxFF`. The snes-tests ROM wants the pointer high byte
-from the same page. SingleStepTests (264 vectors) and this core read it from the
-next page. Nobody checked a real chip.
+Two test sources that say they ran on real hardware want the same page:
+gilyon/snes-tests (on a SNES) and Acid800. We found no published trace of a real
+W65C816S for this case.
 
 ## Results
 
-Measured on 2026-12-24 with the color LED changes, on a 12 thread Windows PC. The
-suites ran side by side, so the times are approximate.
+Measured on 2026-12-24 at commit `33fb1b9`. The times are from an earlier run
+(commit `533c2ed`) on a 12 thread Windows PC, with the suites side by side. So
+they are approximate.
 
 | Suite | Result | Time |
 |---|---|---|
-| `formal/run.py` | PASS, 3851 tasks | 12 to 19 min |
-| `formal/bus/run.py` | PASS, 97 properties, 110 planted defects | 4 to 7 min |
+| `formal/run.py` | PASS, 3852 tasks | 12 to 19 min |
+| `formal/bus/run.py` | PASS, 98 properties, 111 planted defects | 4 to 7 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 2 to 5 min |
-| `tb/singlestep/run.py` | 5,080,400 tests: 5,074,856 pass, 5,544 rule, 0 fail | 0.5 to 1.5 min |
-| `tb/snescpu/run.py` | 1,610 tests: 1,585 pass, 12 rule, 13 disputed, 0 fail | 12 to 24 s |
-| Board tests | All passed, color LED check included (see below) | About 4.5 min |
+| `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
+| `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
+| Board tests | Not run yet with these CPU rules (see below) | About 4.5 min |
 
 ## Formal proof
 
@@ -131,7 +130,7 @@ python formal/run.py
 - All 256 opcodes in all 13 modes, and IRQ and NMI entry: registers, flags, the
   full list of bus reads and writes, and the number of CPU steps.
 - Reset, block moves of any length, WAI, STP, bus stalls and decimal mode.
-- 33 planted mutations of the core. Each must fail.
+- 47 planted mutations of the core. Each must fail.
 - The specification itself (`spec65832.v`) against SingleStepTests.
 
 **Does not check:**
@@ -200,8 +199,8 @@ python tb/singlestep/run.py --vectors <SingleStepTests/65816/v1>
 **Needs:** Verilator, g++, SingleStepTests.
 
 **Checks:** 512 files, one for each opcode in native and emulation mode. It
-compares all registers, the final memory, and that the core makes no extra
-writes or reads.
+compares all registers, the final memory and the order of the writes. It also
+checks that the core makes no extra writes or reads.
 
 **Does not check:** the 32 bit modes, interrupts, bus stalls and cycle counts.
 
@@ -241,7 +240,7 @@ SingleStepTests. It does not need the board.
 | `tb_cputest` | Loads, runs, stops and reads back over the serial link. Sets the color LED, also while a program runs |
 | `tb_ramtest` | The RAM test, also with planted errors |
 | `tb_irqtest` | The interrupt test in 4 CPU modes, for a few delays |
-| `tb_sst` | Some vectors, and damaged ones that must fail. Sets the color LED |
+| `tb_sst` | Some vectors, mode switches (`FB`, `42 FB`, `42 EA`), and damaged vectors that must fail. Sets the color LED |
 | `test_led` | The color LED logic of `board.py` and `singlestep_board.py`, with a fake link. Also with green and red swapped |
 | `tb_ws2812` | The color LED driver: WS2812B times, bit order, color held in a frame. Also with 6 defects |
 | `tb_iotest` | The full design with test devices, also with 18 defects |
@@ -254,12 +253,12 @@ These break **copies** of the source on purpose. `src/` does not change.
 
 | Command | What must happen |
 |---|---|
-| `python formal/run.py` | 33 mutations fail (part of the normal run) |
-| `python formal/bus/run.py` | 110 defects fail (part of the normal run) |
+| `python formal/run.py` | 47 mutations fail (part of the normal run) |
+| `python formal/bus/run.py` | 111 defects fail (part of the normal run) |
 | `python tb/run_board_tb.py <vectors>` | 6 driver defects, 18 design defects and the damaged vectors are found (part of the normal run) |
-| `python tb/run_cpu_tests.py --mutants` | Each broken copy is caught. Runs only the mutants |
-| `python tb/singlestep/run.py --vectors <vectors> --selftest` | 8 broken copies are caught |
-| `python tb/snescpu/run.py --zip <zip> --selftest` | Broken copies of the core and the ROM are caught. About 2 min |
+| `python tb/run_cpu_tests.py --mutants` | 20 broken copies are caught. Runs only the mutants |
+| `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
+| `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
 
 `board.py klaus` and `board.py irq` also have a test that must fail (a damaged
 image, or no interrupt lines).
@@ -301,10 +300,11 @@ SD card at 0x00C000. It does not check them. Without a card, press S1 after it.
 If the script does not find the serial port, give it with `--port`. For
 `board.py`, put it before the command: `board.py --port COM9 irq`.
 
-These results are with the color LED bitstreams. A person pressed the buttons and
-looked at the color LED: off, blue, then green after S1.
+**The board tests have not run yet with these CPU rules.** The results below are
+from commit `533c2ed`, with the color LED bitstreams. A person pressed the
+buttons and looked at the color LED: off, blue, then green after S1.
 
-| Test | Checks | Result on 2026-12-24 |
+| Test | Checks | Result at `533c2ed` |
 |---|---|---|
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
 | `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass |
@@ -326,9 +326,13 @@ looked at the color LED: off, blue, then green after S1.
   65816 or 65832 chip.
 - The SD card reader does not support SDHC or SDXC cards.
 - No test checks the cycle counts against a real chip.
+- The simulation benches join two equal writes that follow each other (same
+  address, same byte). So they do not see a double write. The CPU proof lists
+  each bus access and covers this.
 - The proofs and the simulations do not check synthesis or FPGA timing.
 - The full `tb/run_cpu_tests.py` needs Klaus images that the repo cannot make.
-- Who is right in the 13 disputed tests is not known.
+- No published trace of a real W65C816S shows the `(dp,X)` exception case.
+- The board tests have not run with these CPU rules.
 
 ## Clean up
 

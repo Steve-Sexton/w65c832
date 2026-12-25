@@ -10,6 +10,8 @@ This text goes with two graphics. All facts come from the code in `src/`.
 
 - The CPU uses `raw_clk` with an enable, `cpu_enable`.
 - One CPU step takes 2 `raw_clk` cycles.
+- While the reset button is down, the divider stays at 0 and `cpu_enable` stays 1.
+  After the release, the divider starts again.
 
 ### Reset
 
@@ -42,6 +44,7 @@ Not every instruction uses every step. Some have their own states:
 - `MOVE_BLOCK_*` for MVN and MVP.
 - `SET_FLAGS_*` for REP and SEP, `RTI_*` for RTI, `STZ` for STZ.
 - `TEST_BITS` for TSB and TRB, `CALC_PER` and `CALC_PEI_*` for PER, PEA and PEI.
+- `WDM` for the second byte of opcode 0x42. The byte 0xFB runs XFE.
 - `DECIMAL` for decimal ADC and SBC. It runs once for each BCD digit.
 - `HALTED` for STP and for the halt input. Only reset starts the CPU again.
 - `ERROR` for a decode that has no path. Only reset leaves it.
@@ -76,7 +79,13 @@ The names are the ports of `memory_bus`. The CPU wire names start with `mem_`.
 2. The memory answers on the next `raw_clk` edge.
 3. In the next CPU step, the CPU reads the data.
 
-A value of 2, 3 or 4 bytes uses one access for each byte. The low byte is first.
+A value of 2, 3 or 4 bytes uses one access for each byte.
+
+| Access | Order |
+|---|---|
+| Reads and stores | Low byte first |
+| Read-modify-write (the write) | High byte first |
+| Pushes | High byte first |
 
 ### bus_halt
 

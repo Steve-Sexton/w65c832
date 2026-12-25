@@ -4,9 +4,9 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 
 ## Short answer
 
-- Each design uses **less than half** of the LUT4 places.
-- `system` uses 29% of LUT4 and 5% of flip-flops.
-- `sst` is the largest: 49% of LUT4.
+- Three designs use one third of the LUT4 places or less.
+- `system` uses 30% of LUT4 and 5% of flip-flops.
+- `sst` is the largest: 50.2% of LUT4, a little more than half.
 - `cputest` uses the most block RAM: 32 of 46 blocks.
 - No design uses a PLL. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
 - All four designs pass at 27 MHz (tool estimate).
@@ -43,7 +43,7 @@ The tool is nextpnr. Its names can mislead:
 | Line in the report | What it really counts |
 |---|---|
 | `LUT4` | All LUT4 places that are taken: logic LUTs (LUT1 to LUT4), **plus** 1 for each ALU, **plus** 8 for each LUT RAM cell |
-| `ALU` | Carry cells. They are already in the `LUT4` line. It includes extra cells at the ends of carry chains (137 in `system`) |
+| `ALU` | Carry cells. They are already in the `LUT4` line. It includes extra cells at the ends of carry chains (139 in `system`) |
 | `DFF` | Flip-flops, **plus** 6 blocked places for each LUT RAM cell |
 | `RAM16SDP4` | LUT RAM cells. Their LUT places are already in the `LUT4` line |
 
@@ -57,10 +57,10 @@ What is inside the LUT4 line:
 
 | Design | Logic LUTs | ALU | LUT RAM (8 each) | LUT4 line |
 |---|---|---|---|---|
-| system | 4,573 | 1,466 | 0 | 6,039 |
-| cputest | 5,093 | 1,520 | 0 | 6,613 |
-| sst | 7,825 | 1,730 | 672 | 10,227 |
-| iotest | 4,901 | 1,824 | 0 | 6,725 |
+| system | 4,677 | 1,472 | 0 | 6,149 |
+| cputest | 5,205 | 1,528 | 0 | 6,733 |
+| sst | 8,002 | 1,740 | 672 | 10,414 |
+| iotest | 5,009 | 1,828 | 0 | 6,837 |
 
 For all four designs, the logic LUT number agrees with a separate yosys count.
 
@@ -72,10 +72,10 @@ Percent values are rounded to the nearest whole number. The tool report rounds d
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 6,039 | 29% | 14,697 | 71% |
-| cputest | 6,613 | 32% | 14,123 | 68% |
-| sst | 10,227 | 49% | 10,509 | 51% |
-| iotest | 6,725 | 32% | 14,011 | 68% |
+| system | 6,149 | 30% | 14,587 | 70% |
+| cputest | 6,733 | 32% | 14,003 | 68% |
+| sst | 10,414 | 50% | 10,322 | 50% |
+| iotest | 6,837 | 33% | 13,899 | 67% |
 
 ### Flip-flops (total 15,552)
 
@@ -92,12 +92,12 @@ In `sst`, 504 of the 3,101 are places that LUT RAM blocks.
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 1,466 | 9% | 14,086 | 91% |
-| cputest | 1,520 | 10% | 14,032 | 90% |
-| sst | 1,730 | 11% | 13,822 | 89% |
-| iotest | 1,824 | 12% | 13,728 | 88% |
+| system | 1,472 | 9% | 14,080 | 91% |
+| cputest | 1,528 | 10% | 14,024 | 90% |
+| sst | 1,740 | 11% | 13,812 | 89% |
+| iotest | 1,828 | 12% | 13,724 | 88% |
 
-In `sst`, only 10,509 LUT4 places are free. So fewer than 13,822 ALU cells are usable.
+In `sst`, only 10,322 LUT4 places are free. So fewer than 13,812 ALU cells are usable.
 
 ### LUT RAM cells (total 648)
 
@@ -121,10 +121,10 @@ In `sst`, only 10,509 LUT4 places are free. So fewer than 13,822 ALU cells are u
 
 | Design | LUT5 of 10,368 | LUT6 of 5,184 | LUT7 of 2,592 | LUT8 of 2,592 |
 |---|---|---|---|---|
-| system | 610 (6%) | 57 (1%) | 22 (1%) | 4 (under 1%) |
-| cputest | 850 (8%) | 144 (3%) | 58 (2%) | 21 (1%) |
-| sst | 921 (9%) | 51 (1%) | 18 (1%) | 5 (under 1%) |
-| iotest | 673 (6%) | 61 (1%) | 25 (1%) | 3 (under 1%) |
+| system | 650 (6%) | 66 (1%) | 28 (1%) | 10 (under 1%) |
+| cputest | 900 (9%) | 195 (4%) | 80 (3%) | 20 (1%) |
+| sst | 1,019 (10%) | 106 (2%) | 17 (1%) | 3 (under 1%) |
+| iotest | 666 (6%) | 77 (1%) | 33 (1%) | 11 (under 1%) |
 
 ### Multipliers
 
@@ -141,11 +141,11 @@ In `sst`, only 10,509 LUT4 places are free. So fewer than 13,822 ALU cells are u
 
 ## Which module uses how much (`system`)
 
-**The CPU is the large part: 5,241 of 6,876 (76%).**
+**The CPU is the large part: 5,288 of 6,923 (76%).**
 
 | Module | Logic LUTs | ALU | LUT places (sum) | Share | FF | Wide muxes | BSRAM |
 |---|---|---|---|---|---|---|---|
-| CPU (`w65c832`) | 4,066 | 1,175 | 5,241 | 76% | 462 | 667 | 0 |
+| CPU (`w65c832`) | 4,109 | 1,179 | 5,288 | 76% | 462 | 728 | 0 |
 | `peripherals` | 642 | 32 | 674 | 10% | 118 | 475 | 0 |
 | SD card reader (`sd_card`) | 382 | 34 | 416 | 6% | 98 | 248 | 1 |
 | `spi` (2 copies) | 152 | 22 | 174 | 3% | 64 | 86 | 0 |
@@ -157,11 +157,11 @@ In `sst`, only 10,509 LUT4 places are free. So fewer than 13,822 ALU cells are u
 | CPU helper `reg_mode` | 6 | 0 | 6 | under 1% | 0 | 0 | 0 |
 | `rom` | 0 | 0 | 0 | 0% | 0 | 0 | 2 |
 | `ram` | 0 | 0 | 0 | 0% | 0 | 0 | 2 |
-| **Sum of modules** | **5,553** | **1,323** | **6,876** | | **850** | **1,646** | **5** |
+| **Sum of modules** | **5,596** | **1,327** | **6,923** | | **850** | **1,707** | **5** |
 
 Each row counts the module without its submodules.
 
-**The sum is not equal to the finished design** (6,039 LUT4, 1,466 ALU, 855 FF). This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
+**The sum is not equal to the finished design** (6,149 LUT4, 1,472 ALU, 855 FF). This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
 
 ## Clock speed
 
@@ -169,10 +169,10 @@ Input clock: **27 MHz** (period 37.0 ns).
 
 | Design | Maximum (nextpnr estimate) | Margin above 27 MHz | Maximum / 27 |
 |---|---|---|---|
-| system | 78.00 MHz | 51.00 MHz | 2.89 |
-| cputest | 66.81 MHz | 39.81 MHz | 2.47 |
-| sst | 79.26 MHz | 52.26 MHz | 2.94 |
-| iotest | 79.59 MHz | 52.59 MHz | 2.95 |
+| system | 77.36 MHz | 50.36 MHz | 2.87 |
+| cputest | 66.48 MHz | 39.48 MHz | 2.46 |
+| sst | 80.74 MHz | 53.74 MHz | 2.99 |
+| iotest | 80.49 MHz | 53.49 MHz | 2.98 |
 
 - These are **estimates** from the nextpnr timing model after routing. They are not measurements on the board.
 - A higher clock needs a PLL or a different clock source, and a new test.
@@ -181,11 +181,11 @@ Input clock: **27 MHz** (period 37.0 ns).
 
 These statements come only from the numbers above.
 
-- `system` has 14,697 free LUT4 places. That is 2.4 times what it uses now.
+- `system` has 14,587 free LUT4 places. That is 2.4 times what it uses now.
 - `system` has 14,697 free flip-flops. That is 17 times what it uses now.
 - `system` has 41 free block RAM blocks. `cputest` has only 14.
 - Both PLLs are free in all designs. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
-- `sst` has the least free logic: 10,509 LUT4 places.
+- `sst` has the least free logic: 10,322 LUT4 places.
 
 A free count does not prove that new logic fits. Routing and timing can fail before the count reaches 100%. Only a build shows the result.
 
@@ -221,4 +221,4 @@ yosys -p "read_verilog -defer -DTANG_NANO -DRGB_LED -I$S rtl/tang20k_top.v rtl/w
 
 Logic LUTs in the module table = `LUT1` + `LUT2` + `LUT3` + `LUT4`. FF = all `DFF*` lines.
 
-The numbers in this page are from builds of 2026-12-24 with yosys 0.71+59 and nextpnr 0.11.1-120. Other tool versions or other sources give other numbers.
+The numbers in this page are from builds of commit `33fb1b9` on 2026-12-24 with yosys 0.71+59 and nextpnr 0.11.1-120. Other tool versions or other sources give other numbers.

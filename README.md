@@ -25,6 +25,7 @@ More documents:
 * [Tang Nano 20K](tangnano20k/README.md)
 * Tang Nano 20K, what is used and what is free: [FPGA fabric](docs/fpga-fabric.md),
   [memory](docs/fpga-memory.md), [pins](docs/fpga-pins.md)
+* [Study of W65C832 designs](docs/research/README.md): why the core has these rules
 
 Folders
 -------
@@ -80,8 +81,10 @@ other instructions will leave the upper bits of the registers alone.
 
 While X and Y are 8 bit, their upper bits are 0.
 
+In W65C816 mode, bits 31:16 of X and Y are always 0. Bits 31:16 of A are kept.
+
 There's also
-* SP  (16 bit stack pointer; stays in 0x0100-0x01ff in W65C02 emulation)
+* SP  (16 bit stack pointer; see [Stack in emulation mode](#stack-in-emulation-mode))
 * PC  (16 bit program counter)
 * DR  (16 bit Direct Register to extend the zero page)
 * DBR (8 bit Data Bank Register to extend data moves to 24 bit)
@@ -139,22 +142,75 @@ E16 and E8 change the emulation mode. At startup, all 4 flags are 1.
     //  1    0   1   1    8     8     W65C816 Emulation
     //  1    1   1  BRK   8     8     W65C02  Emulation
 
-To switch from W6502 emulation to W65C816 emulation:
+Mode Switching
+--------------
+
+Two instructions change E8 and E16. Both work in all modes.
+
+| Bytes | Name | Action |
+|---|---|---|
+| `FB` | xce | Swaps C and E8 |
+| `42 FB` | xfe | Swaps C and E8. Also swaps V and E16 |
+| `42 xx` (xx is not `FB`) | wdm | No operation, 2 bytes |
+
+The data sheet (Table 6-1) defines the xfe exchange, but gives no opcode for
+it. The use of `42 FB` is a choice of this core. naken_asm does not know the
+name xfe: write `.db 0x42, 0xfb`.
+
+**Breaking change:** Michael Kohn's original core uses `FB` for xfe in all modes
+except W65C02 emulation. A program for a 65832 mode does not work the same way
+on both cores.
+
+When xce or xfe changes the mode:
+
+| New mode | Effect |
+|---|---|
+| W65C02 emulation | M = 1, X = 1, SP high byte = 0x01, bits 31:8 of X and Y = 0 |
+| W65C816 | Bits 31:16 of X and Y = 0 |
+
+A and DR do not change.
+
+To switch from W65C02 emulation to W65C816 mode:
 
     clc
     xce
 
-Outside W65C02 emulation, the xce (Exchange C with E8) instruction becomes
-the xfe (Exchange C with E8 and Exchange V with E16) instruction. So
-to change to 65C832 mode while in W65C816 mode:
+To switch from W65C816 mode to W65C832 mode:
 
     clc
     clv
-    xce
+    .db 0x42, 0xfb      ; xfe
 
-The data sheet (Table 6-1) defines the xfe exchange, but gives no opcode for
-it. The use of $FB is a choice of this core. naken_asm does not know the name
-xfe: write xce.
+### Test for this CPU
+
+A program in W65C816 mode can find out if the CPU is this core:
+
+            clc
+            clv
+            .db 0x42, 0xfb      ; this core: V = 1. A 65816: no operation
+            bvc not_w65c832
+            .db 0x42, 0xfb      ; go back to W65C816 mode
+            ; code for this core
+            jmp done
+    not_w65c832:
+            ; code for a 65816
+    done:
+
+* On a 65816, V stays 0.
+* On this core, the first `42 FB` sets V = 1 and goes to a W65C832 mode (E16 = 0,
+  E8 = 0, C = 0).
+* To go back, run `42 FB` again immediately. C is 0 and V is 1, so E8 = 0 and
+  E16 = 1.
+* An interrupt between the two `42 FB` uses the W65C832 vectors.
+
+Stack in Emulation Mode
+-----------------------
+
+In W65C02 emulation, SP is in 0x0100-0x01ff between instructions.
+
+* JSL, JSR (abs,X), PEA, PEI, PER, PHD, PLD, RTL and PLB count SP in 16 bits.
+  They can read and write outside page 1. At their end, SP is in page 1 again.
+* All other stack instructions, and interrupts, stay in page 1.
 
 Addressing Modes
 ================
@@ -207,8 +263,15 @@ Indirect
     ea = { dbr, [ zp + dr ] } + Y
 
 The pointer is always read from bank 0; only the data it points to uses dbr.
-In W65C02 emulation with the low byte of dr equal to 0, a pointer at 0xff
-takes its high byte from 0x00 (as on a 6502).
+In W65C02 emulation, a 2 byte pointer whose low byte is at address 0x..ff can
+take its high byte from 0x..00 of the same page:
+
+| Mode | When |
+|---|---|
+| (zp, X) | Always, for any low byte of dr |
+| (zp), Y and (zp) | The low byte of dr is 0 (as on a 6502) |
+
+In all other cases the high byte comes from the next address.
 
 Instructions
 ============
@@ -383,7 +446,8 @@ Other 65C816 Instructions
 
     cop 0x02 - 000 000 10  Coprocessor Instruction (software interrupt, see Vectors)
     jsl 0x22 - 001 000 10  Jump Subroutine Long
-    wdm 0x42 - 010 000 10  Reserved (2 byte no-op)
+    wdm 0x42 - 010 000 10  Reserved (2 byte no-op; 0x42 0xfb is xfe)
+    xfe 0x42 0xfb          Exchange C with E8 and V with E16
     per 0x62 - 011 000 10  Push Effective Program Counter Relative Address
     brl 0x82 - 100 000 10  Branch Always Long
     ldx 0xa2 - 101 000 10  Load X Immediate
@@ -437,8 +501,7 @@ Other 65C816 Instructions
     txy 0x9b - 100 110 11  Transfer X to Y
     tyx 0xbb - 101 110 11  Transfer Y to X
     stp 0xdb - 110 110 11  Stop the Clock
-    xce 0xfb - 111 110 11  Exchange Carry and Emulation Bits
-    xfe 0xfb - 111 110 11  Exchange C with E8 and V with E16
+    xce 0xfb - 111 110 11  Exchange C with E8
 
 65C832 Notes
 ------------

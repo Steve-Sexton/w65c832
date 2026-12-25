@@ -25,7 +25,7 @@
 <text x="35" y="105" font-weight="700">Clock divider</text>
 <text x="35" y="130">clock_div[2:0] counts raw_clk</text>
 <text x="35" y="152">clk = clock_div[0]</text>
-<text x="35" y="174">cpu_enable = 1 on every 2nd raw_clk</text>
+<text x="35" y="174">cpu_enable: each 2nd raw_clk; 1 in reset</text>
 <text x="35" y="196">All CPU steps use raw_clk</text>
 
 <text x="505" y="105" font-weight="700">State machine</text>
