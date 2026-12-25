@@ -1,20 +1,20 @@
-// tb_hdmi_phy.v - serializer path test: hdmi_phy (3 x OSER10 + 4 x TLVDS_OBUF)
+// tb_hdmi_phy.v - serializer path test: hdmi_phy (4 x OSER10 + 4 x TLVDS_OBUF)
 // with the behavioural Gowin models in gowin_prims_sim.v.
 // A different pseudo-random 10-bit symbol is presented on each lane every
 // pixel clock. The TB samples the serial outputs in the middle of every bit
 // (both FCLK edges), finds the word alignment and latency once, and then
 // requires every deserialised word to equal the symbol sent, for 4000 words
-// per lane. It also checks O/OB are complementary and the clock lane is the
-// pixel clock.
+// per lane. It also checks O/OB are complementary, and that the clock lane sends
+// 5 bits 1 and 5 bits 0 for each symbol, with bit 0 of the data on its rising edge.
 // From the TangNano9K project (MIT, Copyright (c) 2026 Steve Sexton, see
 // ../rtl/video/LICENSE).
 `timescale 1ns / 1ps
 `default_nettype none
 
 module tb_hdmi_phy;
-    localparam real TPIX = 39.683;       // 25.2 MHz
+    localparam real TPIX = 11.2233;      // 89.1 MHz
     reg clk_ser = 0, clk_pix = 0, rst = 1;
-    // 126 MHz serial clock; pixel clock = /5, rising edges aligned
+    // 445.5 MHz serial clock; pixel clock = /5, rising edges aligned
     initial forever #(TPIX / 10.0) clk_ser = ~clk_ser;
     integer sc = 0;
     always @(posedge clk_ser) begin
@@ -32,7 +32,7 @@ module tb_hdmi_phy;
 
     localparam NW = 4000;
     reg [9:0] sent [0:2][0:NW+20];
-    reg       bits [0:2][0:(NW+30)*10];
+    reg       bits [0:3][0:(NW+30)*10];
     integer   nsent = 0, nbits = 0;
     integer   errors = 0, comp_err = 0, clk_err = 0;
     reg [31:0] lfsr = 32'hACE1_2345;
@@ -55,10 +55,10 @@ module tb_hdmi_phy;
             bits[0][nbits] = tp[0];
             bits[1][nbits] = tp[1];
             bits[2][nbits] = tp[2];
+            bits[3][nbits] = tclk_p;
             nbits = nbits + 1;
         end
-        if (tn !== ~tp) comp_err = comp_err + 1;
-        if (tclk_p !== clk_pix || tclk_n !== ~clk_pix) clk_err = clk_err + 1;
+        if (tn !== ~tp || tclk_n !== ~tclk_p) comp_err = comp_err + 1;
     end
 
     integer lane, off, lat, j, b, ok, best_off, best_lat, good, bad;
@@ -92,10 +92,12 @@ module tb_hdmi_phy;
                 $display("lane %0d: bit offset %0d, latency %0d pixel clocks, %0d words match, %0d mismatch (D0 sent first)",
                          lane, best_off, best_lat, good, bad);
                 if (bad != 0) errors = errors + 1;
+                for (j = 100; j < NW * 10; j = j + 1)
+                    if (bits[3][best_off + j] !== (j % 10 < 5)) clk_err = clk_err + 1;
             end
         end
         if (comp_err != 0) begin errors = errors + 1; $display("FAIL: TLVDS O/OB not complementary"); end
-        if (clk_err != 0)  begin errors = errors + 1; $display("FAIL: TMDS clock lane != pixel clock"); end
+        if (clk_err != 0)  begin errors = errors + 1; $display("FAIL: TMDS clock lane: not 5 bits 1 and 5 bits 0 with the symbols"); end
         if (errors == 0) $display("tb_hdmi_phy: ALL TESTS PASSED");
         else             $display("tb_hdmi_phy: FAILED (%0d)", errors);
         $finish;

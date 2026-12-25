@@ -68,9 +68,10 @@ H_POLARITY = TIMING, "H_POL    = 0", "H_POL    = 1"
 V_POLARITY = TIMING, "V_POL    = 0", "V_POL    = 1"
 # (what is wrong, (file, text, new text), bench or view, checks that must fail)
 DEFECTS = [
-    ("serializer bits 7 and 8 swapped", (PHY, ".D7(sym[i*10+7]), .D8(sym[i*10+8])",
-                                         ".D7(sym[i*10+8]), .D8(sym[i*10+7])"), "tb_hdmi_phy", None),
-    ("no DC balance", (TMDS, "cnt == 0 || diff == 0", "1"), "tb_tmds_encoder", None),
+    ("serializer bits 7 and 8 swapped", (PHY, ".D7 (symbols[i * 10 + 7]), .D8 (symbols[i * 10 + 8])",
+                                         ".D7 (symbols[i * 10 + 8]), .D8 (symbols[i * 10 + 7])"), "tb_hdmi_phy", None),
+    ("the TMDS clock has 4 bits 1", (PHY, "10'b0000011111", "10'b0000001111"), "tb_hdmi_phy", None),
+    ("no DC balance", (TMDS, "cnt == 0 || even3", "1"), "tb_tmds_encoder", None),
     ("one line too many", EXTRA_LINE, "tb_video_timing", None),
     ("hsync polarity", H_POLARITY, "tb_video_timing", None),
     ("vsync polarity", V_POLARITY, "tb_video_timing", None),
