@@ -1,0 +1,68 @@
+diff --git a/asm/65816.cpp b/asm/65816.cpp
+index 45e9754..672753b 100644
+--- a/asm/65816.cpp
++++ b/asm/65816.cpp
+@@ -219,6 +219,7 @@ int parse_instruction_65816(AsmContext *asm_context, char *instr)
+   int i = 0;
+   int src = 0, dst = 0;
+   int bank_count = 0;
++  bool is_xfe = false;
+ 
+   // make lowercase
+   lower_copy(instr_case, instr);
+@@ -240,6 +241,14 @@ int parse_instruction_65816(AsmContext *asm_context, char *instr)
+     size = 24;
+   }
+     else
++  if (strcmp(instr_case, "xfe") == 0 && asm_context->flags == 32)
++  {
++    // 65C832: xfe is wdm (0x42) followed by the opcode of xce (0xfb).
++    instr_enum = M65816_WDM;
++    op = OP_NONE;
++    is_xfe = true;
++  }
++    else
+   {
+     // search instruction table
+     for (i = 0; i < 90; i++)
+@@ -935,6 +944,12 @@ int parse_instruction_65816(AsmContext *asm_context, char *instr)
+   // write output
+   add_bin8(asm_context, opcode & 0xff, IS_OPCODE);
+ 
++  if (is_xfe)
++  {
++    add_bin8(asm_context, 0xfb, IS_OPCODE);
++    return 2;
++  }
++
+   if (bytes > 1)
+   {
+     add_bin8(asm_context, num & 0xff, IS_OPCODE);
+diff --git a/disasm/65816.cpp b/disasm/65816.cpp
+index b0bcb70..630e333 100644
+--- a/disasm/65816.cpp
++++ b/disasm/65816.cpp
+@@ -53,6 +53,13 @@ int disasm_65816(
+   *cycles_max = -1;
+   opcode = READ_RAM(address);
+ 
++  // 65C832: xfe is wdm (0x42) followed by the opcode of xce (0xfb).
++  if (flags == 32 && opcode == 0x42 && READ_RAM(address + 1) == 0xfb)
++  {
++    strcpy(instruction, "xfe");
++    return 2;
++  }
++
+   snprintf(temp, sizeof(temp), " ");
+ 
+   strcpy(instruction, table_65816[table_65816_opcodes[opcode].instr].name);
+diff --git a/tests/comparison/65832.txt b/tests/comparison/65832.txt
+index e78e4ac..a875eb4 100644
+--- a/tests/comparison/65832.txt
++++ b/tests/comparison/65832.txt
+@@ -1,3 +1,5 @@
++xce|:01000000FB04
++xfe|:0200000042FBC1
+ mvn|:0100000054AB
+ mvp|:0100000044BB
+ mvn $12,$34|:0300000054341263

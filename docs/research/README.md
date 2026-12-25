@@ -5,6 +5,24 @@ WDC never made the W65C832, and its data sheet gives no opcode for XFE. So each 
 
 **Result:** design **D6** is the most correct. The rules are in [12-judge2.md](12-judge2.md), section 6.
 
+## What is in the core now
+
+All rules of D6 are in the core since 2026-12-24. They passed all tests and the board tests ([testing.md](../testing.md)).
+
+| Change | Data sheet | Other proof | Strength | Commit |
+|---|---|---|---|---|
+| FB is always XCE | Table 6-4: FB swaps only C and E. V does not change. Section 1.9 names XCE and XFE as two instructions | snes-tests: 374 of 1,610 pass with the old rule, 1,588 with the new rule | Very strong | `67b36cb` |
+| 42 FB is XFE | No opcode for XFE. 42 is reserved for future processors | jdswain's core uses the same bytes | A choice | `67b36cb` |
+| Bits 31:16 of X and Y are 0 in 65816 mode | Silent | A 65816 has only 16 bits there | Our reasoning | `c3a2819` |
+| 9 stack instructions can leave page 1 | Section 8.1 lists 8 of them, not PLB | snes-tests and SingleStepTests show all 9 | Very strong | `e2e66be` |
+| (dp,X) stays in one page | Silent | snes-tests and Acid800 agree. SingleStepTests does not | Medium | `03df57e` |
+| Read-modify-write writes the high byte first | Table 6-5: "Bytes 3-1", then "Byte 0" | SingleStepTests has the same order for 16 bits | Strong | `4b7f1ce` |
+
+Michael Kohn's original core (`cff6303`) does not have these changes.
+
+The study also led to two assembler patches: [naken-asm.md](../naken-asm.md). Reports 4 and 8 describe an older patch where
+xfe was `FB`. The patches in this project write `42 FB`.
+
 ## Read first
 
 | Question | Report |

@@ -26,6 +26,7 @@ More documents:
 * Tang Nano 20K, what is used and what is free: [FPGA fabric](docs/fpga-fabric.md),
   [memory](docs/fpga-memory.md), [pins](docs/fpga-pins.md)
 * [Study of W65C832 designs](docs/research/README.md): why the core has these rules
+* [naken_asm](docs/naken-asm.md): what to write for xfe, mvn and mvp, and two optional patches
 
 Folders
 -------
@@ -155,7 +156,8 @@ Two instructions change E8 and E16. Both work in all modes.
 
 The data sheet (Table 6-1) defines the xfe exchange, but gives no opcode for
 it. The use of `42 FB` is a choice of this core. naken_asm does not know the
-name xfe: write `.db 0x42, 0xfb`.
+name xfe: write `.db 0x42, 0xfb`. An [optional patch](docs/naken-asm.md) adds
+the name.
 
 **Breaking change:** Michael Kohn's original core uses `FB` for xfe in all modes
 except W65C02 emulation. A program for a 65832 mode does not work the same way
@@ -545,7 +547,8 @@ Examples:
 In 32 bit X/Y mode, write the opcode with .db. naken_asm accepts mvn and mvp
 without operands, but it adds two 0 bytes. The CPU runs these bytes as
 instructions (0x00 is brk) and probably crashes. The same happens if you give
-operands in this mode.
+operands in this mode. An [optional patch](docs/naken-asm.md) for naken_asm
+corrects the form without operands.
 
 Vectors
 -------

@@ -1,0 +1,92 @@
+diff --git a/asm/65816.cpp b/asm/65816.cpp
+index 8521862..45e9754 100644
+--- a/asm/65816.cpp
++++ b/asm/65816.cpp
+@@ -218,6 +218,7 @@ int parse_instruction_65816(AsmContext *asm_context, char *instr)
+   int bytes = 0;
+   int i = 0;
+   int src = 0, dst = 0;
++  int bank_count = 0;
+ 
+   // make lowercase
+   lower_copy(instr_case, instr);
+@@ -423,6 +424,7 @@ int parse_instruction_65816(AsmContext *asm_context, char *instr)
+       }
+ 
+       src = num;
++      bank_count++;
+ 
+       if (src < 0 || src > 0xff)
+       {
+@@ -454,6 +456,7 @@ int parse_instruction_65816(AsmContext *asm_context, char *instr)
+       }
+ 
+       dst = num;
++      bank_count++;
+ 
+       if (dst < 0 || dst > 0xff)
+       {
+@@ -897,6 +900,21 @@ int parse_instruction_65816(AsmContext *asm_context, char *instr)
+     return -1;
+   }
+ 
++  if (op == OP_BLOCK_MOVE)
++  {
++    if (bank_count == 0 && asm_context->flags == 32)
++    {
++      // 65C832: With 32 bit X/Y, mvn and mvp are only the opcode.
++      op = OP_NONE;
++    }
++      else
++    if (bank_count != 2)
++    {
++      print_error_opcount(asm_context, instr);
++      return -1;
++    }
++  }
++
+   // fix for .b in immediate mode
+   if (size == 8 && op == OP_IMMEDIATE16)
+   {
+diff --git a/disasm/65816.cpp b/disasm/65816.cpp
+index 3a9048a..b0bcb70 100644
+--- a/disasm/65816.cpp
++++ b/disasm/65816.cpp
+@@ -221,6 +221,15 @@ void list_output_65816(
+     &cycles_min,
+     &cycles_max);
+ 
++  // 65C832: With 32 bit X/Y, mvn and mvp are only the opcode. The next
++  // bytes are not banks.
++  int index = memory->read8(start);
++
++  if (count == 1 && table_65816_opcodes[index].op == OP_BLOCK_MOVE)
++  {
++    strcpy(instruction, table_65816[table_65816_opcodes[index].instr].name);
++  }
++
+   bytes[0] = 0;
+ 
+   for (n = 0; n < count; n++)
+diff --git a/tests/comparison/65832.txt b/tests/comparison/65832.txt
+new file mode 100644
+index 0000000..e78e4ac
+--- /dev/null
++++ b/tests/comparison/65832.txt
+@@ -0,0 +1,4 @@
++mvn|:0100000054AB
++mvp|:0100000044BB
++mvn $12,$34|:0300000054341263
++mvp $12,$34|:0300000044341273
+diff --git a/tests/comparison/Makefile b/tests/comparison/Makefile
+index 6709c13..5d70958 100644
+--- a/tests/comparison/Makefile
++++ b/tests/comparison/Makefile
+@@ -4,6 +4,7 @@ default:
+ 	bash run_test.sh 4004
+ 	python3 run_test.py 6502
+ 	bash run_test.sh 65816
++	bash run_test.sh 65832
+ 	bash run_test.sh 6800
+ 	bash run_test.sh 6809
+ 	bash run_test.sh 68hc08

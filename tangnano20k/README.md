@@ -12,7 +12,8 @@ formal proof, and on the board.
   board needs the WinUSB driver ([Zadig](https://zadig.akeo.ie) can install it).
 - [naken_asm](https://github.com/mikeakohn/naken_asm), commit `ab593fc`
   (2026-12-18) or newer, on the PATH, or its path in `NAKEN_ASM`. Older versions
-  assemble `mvn` and `mvp` with the banks in the wrong order.
+  assemble `mvn` and `mvp` with the banks in the wrong order. You do not need
+  a patch. See [naken-asm.md](../docs/naken-asm.md).
 - Python 3. The board tools also need pyserial
   (`python -m pip install pyserial`).
 
