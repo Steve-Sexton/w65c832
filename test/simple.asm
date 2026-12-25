@@ -39,7 +39,7 @@ brk
   ldx.l #0x0221
   ldy.l #0x0223
   lda.b #1
-  mvn 0x00, 0x00
+  .db 0x54               ; mvn, 1 byte with 32 bit X and Y
 
   asl 0x0223
 
