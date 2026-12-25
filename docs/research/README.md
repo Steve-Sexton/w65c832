@@ -54,6 +54,18 @@ xfe was `FB`. The patches in this project write `42 FB`.
 | [15-user-retro.md](15-user-retro.md) | View of retro and software users |
 | [16-user-industry.md](16-user-industry.md) | View of product and industry users |
 
+## Check of the finished project
+
+Five agents checked commit `5d9138e` on the same day. They looked for gaps, not for praise.
+
+| Report | About |
+|---|---|
+| [17-audit-goals.md](17-audit-goals.md) | Is each request complete? |
+| [18-audit-board.md](18-audit-board.md) | Fresh build and tests on the Tang Nano 20K |
+| [19-audit-coverage.md](19-audit-coverage.md) | What the board tests show, and what they miss |
+| [20-audit-proofs.md](20-audit-proofs.md) | What "proved" means here, and the choices in the specification |
+| [21-audit-documents.md](21-audit-documents.md) | Faults in the guides and the example programs |
+
 ## Limits
 
 - AI agents wrote these reports. Each report lists what it did not confirm.
