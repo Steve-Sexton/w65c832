@@ -7,7 +7,7 @@
   pins             each port in the .cst file is on its pin, and there is no other
   tb_video_timing  sync and picture times of 1280 x 720 at 60 Hz
   tb_tmds_encoder  all byte values against the DVI rules
-  tb_hdmi_phy      the serializers send each symbol, bit 0 first, and start right with all delays
+  tb_hdmi_phy      the serializers send each symbol, bit 0 first, and start right (reset delay to 3 ns)
   tb_hdmi_test     hdmitest. The bench reads the HDMI pins as a monitor does. Each dot of
                    the 2400 characters of tools/layout.py, of the white frame and of the 3
                    test fields must be right. With S2 down: each dot of the 8 color bars

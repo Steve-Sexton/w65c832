@@ -74,15 +74,15 @@ The screen is an Acer AL2216W with 1680 x 1050 dots. All sizes were right in the
 
 | Size | Bit rate | Phase detector | Start of the serializers | CPU stopped | Busy CPU |
 |---|---|---|---|---|---|
-| 640 x 480 | 252 Mbit/s | 9 MHz | Old | Clean | Clean |
+| 640 x 480 | 252 Mbit/s | 9 MHz | Old | Not asked | Clean |
 | 1440 x 900 | 891 Mbit/s | 13.5 MHz | Old | Moving green dots, shimmer at the letters | Not tested |
 | 1440 x 900 | 891 Mbit/s | 13.5 MHz | New | Clean | Picture, then black, again and again |
 | 1440 x 900, other route of the serial clock | 891 Mbit/s | 13.5 MHz | New | Clean | Very bad |
 | 1440 x 900 | 864 Mbit/s | 27 MHz | New | Not asked | Clean, 1 minute |
 | 1280 x 720, trial with a counter on the LEDs | 648 Mbit/s | 27 MHz | New | Not asked | Clean, 1 minute |
-| **1280 x 720, final build, in use** | **648 Mbit/s** | **27 MHz** | **New** | Not asked | **Clean, 1 minute, and page 2** |
+| **1280 x 720, final build, in use** | **648 Mbit/s** | **27 MHz** | **New** | Not asked | **Clean, also page 2** |
 
-The final build was seen on 2026-12-25. Its `monitor.fs` has the sha256 `bca1773c1ea7...`. The
+A person looked at each size for about 1 minute or less. The final build was seen on 2026-12-25. Its `monitor.fs` has the sha256 `bca1773c1ea7...`. The
 busy CPU was `asm/monitor_busy.asm` at full speed.
 
 So 1280 x 720 has a reserve: the same clock parts were also clean with a 33% higher bit rate.
@@ -482,7 +482,8 @@ wire to the peripherals or the SD card, so a look at memory does not change them
 Each serializer (OSER10) takes its 10 bits at the pixel clock, and moves them into the serial
 clock one time in 5 serial clocks. **The release of its reset sets this moment**: it is close to
 the release. The bits change at the rising edge of the pixel clock. So the reset is released at
-the falling edge, about half a dot away. Then a wire delay cannot bring the two together.
+the falling edge, about half a dot away. Then a normal wire delay (tested to 3 ns) cannot bring
+the two together.
 
 | | |
 |---|---|

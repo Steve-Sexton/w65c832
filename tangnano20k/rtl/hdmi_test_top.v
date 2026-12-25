@@ -5,7 +5,7 @@
 //             3 test fields in the lower right corner (row 28, columns 56 to 79):
 //             columns, lines and a chess board of 1 dot, black and white
 //   S2 down   8 color bars: black, blue, green, cyan, red, magenta, yellow, white
-//   LED 1     the PLL is locked
+//   LED 1     the PLL was locked at the start
 //   LED 2     on and off, about 0.5 s each: the pixel clock runs
 // The picture is 1280 x 720 at 60 Hz, sent as DVI (no sound) on the HDMI connector.
 module hdmi_test_top

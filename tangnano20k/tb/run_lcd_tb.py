@@ -549,7 +549,7 @@ DEFECTS = [
     ("a byte that comes during the copy is lost", page, 1, (SYSTEM, "waits <= 1;", "waits <= 0;")),
     ("gaps in the lines around the text LCD", pins, ("rtl/video/text_core.v", "in4   <= in3 || line_char;", "in4   <= in3;")),
     ("LCD window too far right", pins, (WINDOW, "LEFT = 31 * 16", "LEFT = 32 * 16")),
-    ("LCD window too low", pins, (WINDOW, "TOP = 13 * 24", "TOP = 13 * 24 - 1")),
+    ("LCD window too low", pins, (WINDOW, "TOP = 13 * 24", "TOP = 13 * 24 + 1")),
     ("LCD window 5 times larger, not 6", pins, (WINDOW, "SCALE = 6", "SCALE = 5")),
     ("LCD picture one clock late", pins, (SSD_FILE, "color <= visible ? shown : 16'd0;",
                                           "late <= visible ? shown : 16'd0; color <= late;",
