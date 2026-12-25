@@ -7,10 +7,12 @@
 ;; must give the same results and stack pointer as the first run.
 ;;
 ;; The PC sets MODE   0 6502, 1 65816, 2 65832 with E8 = 1, 3 65832 with E8 = 0
-;;            KIND   0 IRQ, 1 NMI while I = 1, 2 IRQ while I = 1 (must wait)
+;;            KIND   0 IRQ, 1 NMI while I = 1, 2 IRQ while I = 1 (must wait),
+;;                   3 IRQ with I = 0 also during the mode changes (42 FB)
 ;;            LAST   last delay
 ;; and reads ERRORS, FIRST (first delay with an error, and its code), INBODY
-;; (interrupts taken in the mode under test) and WAIERR.
+;; (interrupts taken in the mode under test), WAIERR, and XBEFORE and XAFTER
+;; (interrupts directly before and directly after a 42 FB).
 ;; The control code runs in 6502 mode.
 
 .65832
@@ -26,12 +28,19 @@ CODE:   .db 0
 INBODY: .dw 0
 WAIERR: .db 0
 DELAY:  .dw 0
+XBEFORE: .dw 0
+XAFTER: .dw 0
 COUNT:  .db 0          ; interrupts taken in this run
 WHO:    .db 0          ; handler: MODE + 1, 1 outside of BODY, 0xff wrong vector
 SPSAVE: .db 0
 SEENX:  .db 0, 0, 0, 0 ; X in the handler
 ZERO:   .db 0, 0, 0, 0
 PSAVE:  .db 0
+SEENPC: .dw 0          ; return address in the handler
+VEC:    .db 0          ; vector of the handler: 1 6502, 2 65816, 3 65832
+VECTORS: .db 1, 2, 3, 3    ; for each MODE
+XFE_AT: .dw xfe_e8_0, xfe_e8_1, xfe_leave
+XFE_VEC: .db 2, 3, 2, 3, 0, 1      ; right vector before and after each of them
 PHASE:  .db 0, 0, 0, 0 ; not 0 while BODY runs in the mode under test
 K1:     .db 0x99, 0x27, 0x81, 0x46
 K2:     .db 0x72, 0x95, 0x34, 0x58
@@ -69,12 +78,22 @@ fill:
   lda.b #move_1 >> 8
   sta MOVEV + 1
 set_first:
+  ldx MODE
+  lda VECTORS, x
+  sta XFE_VEC + 4
   lda.b #0x58          ; CLI
+  ldy.b #0x58
   ldx KIND
+  cpx.b #3
   beq set_mask
-  lda.b #0x78          ; SEI
+  ldy.b #0x78          ; SEI
+  cpx.b #0
+  beq set_mask
+  lda.b #0x78
 set_mask:
   sta body
+  sty run_first
+  sty body_last
   ;; Reference run.
   jsr clear
   jsr run_mode
@@ -137,6 +156,9 @@ taken:
   cmp MODE
   bne error            ; wrong vector
 who_ok:
+  jsr xfe_check
+  ldy.b #6
+  bcs error
   ldy.b #5
   ldx.b #47
 compare:
@@ -314,6 +336,52 @@ mask_bad:
   pla
   jmp wai_error
 
+;; An interrupt directly before 42 FB uses the vector of the old mode, directly
+;; after it the vector of the new mode, and never comes between its two bytes.
+;; C = 1: error.
+xfe_check:
+  ldx.b #4
+xfe_site:
+  lda SEENPC
+  sec
+  sbc XFE_AT, x
+  tay
+  lda SEENPC + 1
+  sbc XFE_AT + 1, x
+  bne xfe_other
+  cpy.b #1
+  beq xfe_bad
+  bcc xfe_before
+  cpy.b #2
+  beq xfe_after
+xfe_other:
+  dex
+  dex
+  bpl xfe_site
+  clc
+  rts
+xfe_before:
+  inc XBEFORE
+  bne xfe_before_vec
+  inc XBEFORE + 1
+xfe_before_vec:
+  lda XFE_VEC, x
+  bra xfe_vec
+xfe_after:
+  inc XAFTER
+  bne xfe_after_vec
+  inc XAFTER + 1
+xfe_after_vec:
+  lda XFE_VEC + 1, x
+xfe_vec:
+  cmp VEC
+  bne xfe_bad
+  clc
+  rts
+xfe_bad:
+  sec
+  rts
+
 ;; Zero the results, the counter and the interrupt lines, and B: a block move
 ;; leaves 0xffff in A, and its count is 16 bits in 6502 mode too.
 clear:
@@ -339,11 +407,14 @@ clear_dest:
 run_mode:
   tsx
   stx SPSAVE
+run_first:
+  sei                  ; or CLI
   jsr enter
   inc PHASE
   jsr body
   dec PHASE
   jsr leave
+  sei
   ldx.b #7             ; the moved bytes are results too
 moved:
   lda 0x0e40, x
@@ -369,6 +440,7 @@ enter:
   xce
   clc
   clv
+xfe_e8_0:
   .db 0x42, 0xfb         ; xfe: E16 = 0, E8 = 0
   rep #0x30
   rts
@@ -377,6 +449,7 @@ enter_832_e8:
   xce
   sec
   clv
+xfe_e8_1:
   .db 0x42, 0xfb         ; xfe: E16 = 0, E8 = 1
   rep #0x30
   rts
@@ -390,6 +463,7 @@ enter_done:
 ;; Back to 6502 mode from any mode.
 leave:
   sep #0x41            ; V and C become E16 and E8
+xfe_leave:
   .db 0x42, 0xfb         ; xfe
   cld
   rts
@@ -429,7 +503,8 @@ body:
   sta RES + 24
   stx RES + 28
   sty RES + 32
-  sei
+body_last:
+  sei                  ; or CLI
   rts
 
 sub:
@@ -451,6 +526,12 @@ move_1:
 ;; Handlers. Each saves what it uses at the full width of its mode.
 irq_emu:
   pha
+  lda 3, s
+  sta SEENPC
+  lda 4, s
+  sta SEENPC + 1
+  lda.b #1
+  sta VEC
   stx SEENX
   lda.b #0
   sta 0xbffc
@@ -472,6 +553,12 @@ irq_816:
   pha
   stx SEENX
   sep #0x20
+  lda 4, s
+  sta SEENPC
+  lda 5, s
+  sta SEENPC + 1
+  lda.b #2
+  sta VEC
   lda.b #0
   sta 0xbffc
   lda MODE
@@ -494,6 +581,21 @@ irq_832:
   pha
   stx SEENX
   sep #0x20
+  lda MODE             ; A has 2 bytes with E8 = 0, and 4 with E8 = 1
+  cmp.b #2
+  beq irq_832_long
+  lda 4, s
+  sta SEENPC
+  lda 5, s
+  bra irq_832_pc
+irq_832_long:
+  lda 6, s
+  sta SEENPC
+  lda 7, s
+irq_832_pc:
+  sta SEENPC + 1
+  lda.b #3
+  sta VEC
   lda.b #0
   sta 0xbffc
   lda MODE             ; 2 and 3 use the same vectors

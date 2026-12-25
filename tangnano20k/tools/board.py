@@ -6,6 +6,9 @@
   python board.py ram
   python board.py irq
 
+irq puts an interrupt at every clock of a program. Then it tests the order of the
+writes of read-modify-write and store instructions, and STP in the 4 CPU modes.
+
 The color LED is blue while klaus, ram or irq runs, then green after a pass and
 red after a failure or an error, also when the build does not answer.
 
@@ -141,6 +144,10 @@ class CpuTest:
             raise IOError("the image read back is not the image written")
         self.port.write(b"P\1" if feedback else b"P\0")
         self._ok()
+        return self.run_loaded(start, timeout)
+
+    def run_loaded(self, start, timeout):
+        """run() without the load."""
         self.go(start)
         begin = time.time()
         time.sleep(0.02)
@@ -228,11 +235,18 @@ def ram(cpu, args):
 
 
 IRQ_MODES = ["6502", "65816", "65832 E8=1", "65832 E8=0"]
-IRQ_KINDS = ["IRQ", "NMI, I = 1", "IRQ, I = 1"]
+IRQ_KINDS = ["IRQ", "NMI, I = 1", "IRQ, I = 1", "IRQ, I = 0"]
 
 
 def irq(cpu, args):
-    """asm/irqtest.asm: an interrupt at every clock of a program, in every mode."""
+    """An interrupt at every clock, then the write order and STP."""
+    failed = irq_every_clock(cpu)
+    return failed + sum(not ok for test in (write_order, stop_test) for ok, _, _ in test(cpu))
+
+
+def irq_every_clock(cpu):
+    """asm/irqtest.asm: an interrupt at every clock of a program, in every mode.
+    In the last kind I = 0 also while the program changes the mode with 42 FB."""
     with open(os.path.join(build.HERE, "asm", "irqtest.asm")) as fp:
         code = assemble(fp.read(), 65536)
 
@@ -240,13 +254,14 @@ def irq(cpu, args):
         image = bytearray(0x400) + bytearray(code)
         image[0x403], image[0x404] = mode, kind
         end, seconds, outside = cpu.run(bytes(image), 0x400, 60, feedback)
-        last, errors, first, code_, inside, wai = struct.unpack("<HHHBHB", cpu.read(0x405, 10))
-        return end not in (None, "STP"), last, errors, first, code_, inside, wai, outside
+        last, errors, first, code_, inside, wai, _, before, after = struct.unpack(
+            "<HHHBHBHHH", cpu.read(0x405, 16))
+        return end not in (None, "STP"), last, errors, first, code_, inside, wai, before, after, outside
 
     failed = 0
     for mode, mode_name in enumerate(IRQ_MODES):
         for kind, kind_name in enumerate(IRQ_KINDS):
-            ended, last, errors, first, code_, inside, wai, outside = one(mode, kind)
+            ended, last, errors, first, code_, inside, wai, before, after, outside = one(mode, kind)
             # An IRQ with I = 1 must not come inside the program. The others must,
             # and the last ones after it: then every clock of it had its turn.
             ok = ended and not errors and not wai and (
@@ -254,16 +269,101 @@ def irq(cpu, args):
             # The program reads K1,Y with Y = 0x20000 (0 with 16 bit registers):
             # only the 32 bit index leaves bank 0 (the count stops at 255).
             ok = ok and outside == (255 if mode >= 2 else 0)
+            # Interrupts between 42 FB and the instruction before it, and after it.
+            ok = ok and (min(before, after) > 0 if kind in (1, 3) else before == after == 0)
             failed += not ok
-            print("irq        %s: %-10s %-10s at %d clocks, %d inside the program, %d errors%s" %
-                  ("PASS" if ok else "FAIL", mode_name, kind_name, last + 1, inside, errors,
+            print("irq        %s: %-10s %-10s at %d clocks, %d inside the program, "
+                  "%d before and %d after 42 FB, %d errors%s" %
+                  ("PASS" if ok else "FAIL", mode_name, kind_name, last + 1, inside, before, after, errors,
                    "" if ok else ", first at %d code %d, WAI %d, ended %s" % (first, code_, wai, ended)))
-    ended, last, errors, first, code_, inside, wai, outside = one(1, 0, False)
+    ended, last, errors, first, code_, inside, wai, before, after, outside = one(1, 0, False)
     ok = errors == last + 1 & 0xffff and inside == 0
     failed += not ok
     print("negative   %s: without interrupt lines %d of %d runs are errors" %
           ("PASS" if ok else "FAIL", errors, last + 1))
     return failed
+
+
+class IrqCase:
+    """asm/irqcase.asm: a few bytes of code next to the interrupt lines."""
+
+    def __init__(self, cpu):
+        self.cpu = cpu
+        with open(os.path.join(build.HERE, "asm", "irqcase.asm")) as fp:
+            code = assemble(fp.read(), 65536)
+        cpu.stop()
+        cpu.port.write(b"P\1")
+        cpu._ok()
+        cpu.write(0x400, code[:0x100])
+        cpu.write(0xffd0, code[0xffd0 - 0x400:])
+
+    def run(self, mode, code, a=0, delay=0, target=bytes(8)):
+        """target: the bytes from BFF8 to BFFF before the run. -> end address or "STP"
+        or None, IRQs, NMIs, 1 when the CPU went on after code, the bytes after the run."""
+        assert len(code) <= 8
+        self.cpu.write(0x403, struct.pack("<BHI3x", mode, delay, a) + code.ljust(8, b"\xea"))
+        self.cpu.write(0xbff8, target)
+        end = self.cpu.run_loaded(0x400, 10)[0]
+        irqs, nmis, done = self.cpu.read(0x40a, 3)
+        return end, irqs, nmis, done, self.cpu.read(0xbff8, 8)
+
+
+# Read-modify-write, absolute: opcode, then memory and A that give r. bit: any bit that is 0 in r.
+WRITERS = [
+    ("ASL", 0x0e, lambda r, bit: (r >> 1, 0)), ("LSR", 0x4e, lambda r, bit: (r << 1, 0)),
+    ("ROL", 0x2e, lambda r, bit: (r >> 1, 0)), ("ROR", 0x6e, lambda r, bit: (r << 1, 0)),
+    ("INC", 0xee, lambda r, bit: (r - 1, 0)), ("DEC", 0xce, lambda r, bit: (r + 1, 0)),
+    ("TSB", 0x0c, lambda r, bit: (0, r)), ("TRB", 0x1c, lambda r, bit: (r | bit, bit)),
+    ("STA", 0x8d, lambda r, bit: (0, r))]
+
+
+def write_order(cpu):
+    """Read-modify-write writes the high byte first, a store the low byte first (W65C832
+    data sheet Table 6-5). Two bytes next to each other go to BFFC (value 0: IRQ off)
+    and to BFFD (value 1: IRQ on). An IRQ comes only when BFFD was the second one.
+    Yields for each mode: passed, name, number of runs."""
+    case = IrqCase(cpu)
+    for mode, bits in ((1, 16), (3, 16), (2, 32)):
+        bad = []
+        pairs = range(bits // 8 - 1)
+        for name, opcode, start in WRITERS:
+            for low in pairs:               # the byte that goes to BFFC
+                at = 0xbffc - low
+                r = 1 << 8 * low + 8
+                value, a = start(r, 1 << 8 * low)
+                target = bytearray(8)
+                target[at - 0xbff8:at - 0xbff8 + bits // 8] = value.to_bytes(bits // 8, "little")
+                end, irqs, nmis, done, back = case.run(
+                    mode, struct.pack("<BH", opcode, at), a, target=bytes(target))
+                result = int.from_bytes(back[at - 0xbff8:at - 0xbff8 + bits // 8], "little")
+                if (irqs, nmis, done, result) != (name == "STA", 0, 1, r):
+                    bad.append("%s bytes %d and %d: %d IRQ, result %X" % (name, low, low + 1, irqs, result))
+        print("order      %s: %-10s %d bit, %d instructions x %d byte pairs, %d wrong%s" %
+              ("FAIL" if bad else "PASS", IRQ_MODES[mode], bits, len(WRITERS), len(pairs), len(bad),
+               ", first " + bad[0] if bad else ""))
+        yield not bad, IRQ_MODES[mode], len(WRITERS) * len(pairs)
+
+
+def stop_test(cpu):
+    """STP stops the CPU: no bus access, and an IRQ (I = 0) or NMI 500 clocks later
+    changes nothing. The same code with WAI goes on: so the interrupt did come.
+    Yields for each mode: passed, name, number of runs."""
+    case = IrqCase(cpu)
+    for mode, mode_name in enumerate(IRQ_MODES):
+        passed = True
+        for line, kind in ((1, "IRQ"), (2, "NMI")):
+            # SEP #$20, LDA #line, STA $BFFD, then STP or WAI
+            code = bytes([0xe2, 0x20, 0xa9, line, 0x8d, 0xfd, 0xbf])
+            end, irqs, nmis, done, _ = case.run(mode, code + b"\xdb", delay=500)
+            ok = (end, irqs, nmis, done) == ("STP", 0, 0, 0)
+            wai = case.run(mode, code + b"\xcb", delay=500)
+            ok_wai = wai[0] not in (None, "STP") and wai[1:4] == (line == 1, line == 2, 1)
+            passed = passed and ok and ok_wai
+            print("stop       %s: %-10s STP then %s: %s, %d interrupts; WAI then %s: %s, %d interrupts" % (
+                "PASS" if ok and ok_wai else "FAIL", mode_name,
+                kind, "no bus access" if end == "STP" else "the CPU runs", irqs + nmis,
+                kind, "went on" if wai[3] else "did not go on", wai[1] + wai[2]))
+        yield passed, mode_name, 4
 
 
 def show(end):

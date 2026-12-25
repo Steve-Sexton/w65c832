@@ -1,5 +1,6 @@
 // Runs asm/irqtest.asm (build/irqtest.txt) on the CPU test build for a short
-// range of delays: +mode=0..3 +kind=0..2 +first=n +last=n (run_board_tb.py).
+// range of delays: +mode=0..3 +kind=0..3 +first=n +last=n (run_board_tb.py).
+// For kind 3 the range must have an interrupt before and one after a 42 FB.
 `timescale 1ns/1ps
 module tb_irqtest;
 reg clk = 0;
@@ -47,13 +48,15 @@ initial begin
     if (dut.w65c832_0.state == 2 && dut.w65c832_0.pc[15:8] < 8'h10 && m[dut.w65c832_0.pc] == 8'h4c &&
         { m[dut.w65c832_0.pc + 16'd2], m[dut.w65c832_0.pc + 16'd1] } == dut.w65c832_0.pc) done = 1;
   end
-  $display("mode %0d kind %0d delays %0d to %0d: errors %0d first %0d code %0d inside %0d wai %0d", mode, kind,
+  $display("mode %0d kind %0d delays %0d to %0d: errors %0d first %0d code %0d inside %0d wai %0d, before 42 FB %0d, after %0d", mode, kind,
     first, last, { m[16'h0408], m[16'h0407] }, { m[16'h040a], m[16'h0409] }, m[16'h040b],
-    { m[16'h040d], m[16'h040c] }, m[16'h040e]);
+    { m[16'h040d], m[16'h040c] }, m[16'h040e], m[16'h0411], m[16'h0413]);
   if ({ m[16'h0408], m[16'h0407] } == 0 && m[16'h040e] == 0 &&
-      { m[16'h040d], m[16'h040c] } == (kind == 2 ? 0 : last - first + 1))
+      { m[16'h040d], m[16'h040c] } == (kind == 2 ? 0 : last - first + 1) &&
+      (kind != 3 || (m[16'h0411] != 0 && m[16'h0413] != 0)))
     $display("tb_irqtest: ALL TESTS PASSED");
   else $display("tb_irqtest: FAILED");
   $finish;
 end
+initial begin #40000000; $display("FAIL: timeout"); $display("tb_irqtest: FAILED"); $finish; end
 endmodule
