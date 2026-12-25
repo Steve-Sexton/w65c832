@@ -1,0 +1,146 @@
+// The CPU monitor on the Tang Nano 20K: the CPU runs a program slowly, and the HDMI
+// screen shows its registers, flags, counters, stack and memory.
+//   led_n[0]          PORT0 bit 0 (0x8008), led_n[4:1] PORT1 bits 3:0
+//   led_n[5]          SD card selected
+//   uart_tx, uart_rx  serial port of the program, 115200 baud, 8N1
+//   sd_*              microSD slot in SPI mode (0x010000 and up)
+//   rgb_led           color LED (WS2812), registers 0x8014 to 0x8016
+//   tmds_*            HDMI, 640 x 480 at 60 Hz, sent as DVI
+module monitor_top
+#(
+  parameter ROM_FILE = "build/monitor_demo",
+  parameter SPEED = 2             // 5 instructions each second, see monitor_run.v
+)
+(
+  input        clk,
+  output [5:0] led_n,
+  output       uart_tx,
+  input        uart_rx,
+  output       sd_clk,
+  output       sd_cmd,
+  input        sd_dat0,
+  output       sd_dat3,
+  output       rgb_led,
+  output       tmds_clk_p,
+  output       tmds_clk_n,
+  output [2:0] tmds_d_p,
+  output [2:0] tmds_d_n
+);
+
+// Reset for 128 clocks after power-up.
+reg [7:0] power_up = 0;
+always @(posedge clk) if (!power_up[7]) power_up <= power_up + 1;
+
+reg [1:0] rx_sync = 2'b11;
+always @(posedge clk) rx_sync <= { rx_sync[0], uart_rx };
+
+wire [4:0] ioport;
+assign led_n = ~{ ~sd_dat3, ioport };
+
+wire [23:0] rgb;
+ws2812 ws2812_0(.clk(clk), .rgb(rgb), .out(rgb_led));
+
+wire vblank;
+wire text_write;
+wire [12:0] text_address;
+wire [7:0]  text_data;
+monitor_system #(.ROM_FILE (ROM_FILE)) monitor(
+  .clk          (clk),
+  .reset        (!power_up[7]),
+  .speed        (SPEED[2:0]),
+  .irq          (1'b0),
+  .nmi          (1'b0),
+  .vblank       (vblank),
+  .text_write   (text_write),
+  .text_address (text_address),
+  .text_data    (text_data),
+  .ioport       (ioport),
+  .rgb          (rgb),
+  .uart_tx      (uart_tx),
+  .uart_rx      (rx_sync[1]),
+  .sd_clk       (sd_clk),
+  .sd_cmd       (sd_cmd),
+  .sd_dat0      (sd_dat0),
+  .sd_dat3      (sd_dat3)
+);
+
+wire clk_ser, clk_pix, locked;
+video_clocks video_clocks_0(
+  .clk_27  (clk),
+  .clk_ser (clk_ser),
+  .clk_pix (clk_pix),
+  .locked  (locked)
+);
+
+reg [3:0] reset_shift = 4'hf;
+wire reset_pix = reset_shift[3];
+always @(posedge clk_pix or negedge locked)
+  if (!locked) reset_shift <= 4'hf;
+  else         reset_shift <= { reset_shift[2:0], 1'b0 };
+
+wire [7:0] red, green, blue;
+wire hsync, vsync, de;
+video_core #(
+  .CTRL_RESET (8'h01),
+  .TEXT_INIT  ("build/monitor_text"),
+  .ATTR_INIT  ("build/monitor_attr")
+) video_core_0(
+  .cpu_clk   (clk),
+  .cpu_rst   (1'b0),
+  .cpu_en    (text_write),
+  .cpu_we    (1'b1),
+  .cpu_addr  ({ 2'b00, text_address }),
+  .cpu_wdata (text_data),
+  .cpu_rdata (),
+  .cpu_irq   (),
+  .pix_clk   (clk_pix),
+  .pix_rst   (reset_pix),
+  .red       (red),
+  .green     (green),
+  .blue      (blue),
+  .hsync     (hsync),
+  .vsync     (vsync),
+  .de        (de),
+  .vblank    (vblank)
+);
+
+wire [9:0] symbol0, symbol1, symbol2;
+tmds_encoder encoder_blue(
+  .clk  (clk_pix),
+  .rst  (reset_pix),
+  .de   (de),
+  .ctrl ({ vsync, hsync }),
+  .d    (blue),
+  .q    (symbol0)
+);
+tmds_encoder encoder_green(
+  .clk  (clk_pix),
+  .rst  (reset_pix),
+  .de   (de),
+  .ctrl (2'b00),
+  .d    (green),
+  .q    (symbol1)
+);
+tmds_encoder encoder_red(
+  .clk  (clk_pix),
+  .rst  (reset_pix),
+  .de   (de),
+  .ctrl (2'b00),
+  .d    (red),
+  .q    (symbol2)
+);
+
+hdmi_phy hdmi_phy_0(
+  .clk_pix    (clk_pix),
+  .clk_ser    (clk_ser),
+  .rst        (reset_pix),
+  .tmds0      (symbol0),
+  .tmds1      (symbol1),
+  .tmds2      (symbol2),
+  .tmds_clk_p (tmds_clk_p),
+  .tmds_clk_n (tmds_clk_n),
+  .tmds_d_p   (tmds_d_p),
+  .tmds_d_n   (tmds_d_n)
+);
+
+endmodule

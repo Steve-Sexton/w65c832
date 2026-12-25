@@ -6,8 +6,8 @@
 // The picture is 640 x 480 at 60 Hz, sent as DVI (no sound) on the HDMI connector.
 module hdmi_test_top
 #(
-  parameter TEXT_FILE = "build/page1_text.hex",
-  parameter ATTR_FILE = "build/page1_attr.hex"
+  parameter TEXT_FILE = "build/page1_text",
+  parameter ATTR_FILE = "build/page1_attr"
 )
 (
   input        clk,

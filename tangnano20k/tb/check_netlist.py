@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Checks of the netlist that yosys made for an HDMI design. build.py runs them on
+hdmitest and monitor, before the placement.
+
+Block RAM: these forms have faults on this chip or with these tools (README, apicula
+issues 647, 649 and 650), so no block may have them:
+  - data narrower than 8 bits, or 32 bits and more
+  - byte enables that are not constant
+  - the output register of the block (READ_MODE 1)
+  - an enable that is not constant 1: then nothing depends on an output that keeps its
+    value
+
+Clocks: each flip-flop that takes data from a flip-flop of another clock must be in
+CROSSINGS. nextpnr does not check the time of these paths.
+"""
+import json
+import re
+import sys
+
+CROSSINGS = {
+    r"^monitor\.run\.vblank_sync$": "the vertical blank, first of two flip-flops",
+}
+# The page buffer of ../src/sd_card.v has an enable. It is the same in the system design, and
+# two-port blocks keep their output (apicula issue 649).
+ENABLE_ALLOWED = "sd_card_0.memory"
+RAM = ("SP", "SPX9", "SDPB", "SDPX9B", "DPB", "DPX9B", "pROM", "pROMX9")
+IGNORE = ("$scopeinfo",)
+
+
+def check(path):
+    """Returns the list of errors, and a note."""
+    with open(path) as fp:
+        design = json.load(fp)
+    module = next(m for m in design["modules"].values() if int(m["attributes"].get("top", "0"), 2))
+    cells = module["cells"]
+    names = {}
+    for name, net in module["netnames"].items():
+        for bit in net["bits"]:
+            if bit not in names or len(name) < len(names[bit]):
+                names[bit] = name
+    ones = {"1"} | {c["connections"]["V"][0] for c in cells.values() if c["type"] == "VCC"}
+    zeros = {"0"} | {c["connections"]["G"][0] for c in cells.values() if c["type"] == "GND"}
+    errors = []
+
+    blocks = 0
+    for name, cell in cells.items():
+        if cell["type"] not in RAM:
+            continue
+        blocks += 1
+        parameters, pins = cell["parameters"], cell["connections"]
+        number = lambda key: int(str(parameters[key]), 2)
+        for key in [k for k in parameters if k.startswith("BIT_WIDTH")]:
+            if number(key) not in (8, 9, 16, 18):
+                errors.append("%s: %s = %d" % (name, key, number(key)))
+            if number(key) > 9:
+                port = {"BIT_WIDTH": "AD", "BIT_WIDTH_0": "ADA", "BIT_WIDTH_1": "ADB"}[key]
+                write = {"AD": "WRE", "ADA": "WREA", "ADB": "WREB"}[port]
+                if pins.get(write, ["0"])[0] not in zeros and not {*pins[port][:2]} <= ones:
+                    errors.append("%s: byte enables" % name)
+        for key in [k for k in parameters if k.startswith("READ_MODE")]:
+            if number(key):
+                errors.append("%s: output register" % name)
+        for pin in ("CE", "CEA", "CEB", "OCE", "OCEA", "OCEB"):
+            if pin in pins and pins[pin][0] not in ones and ENABLE_ALLOWED not in name:
+                errors.append("%s: %s is not constant 1" % (name, pin))
+
+    # Which clocks can change each net: back through the logic to the flip-flops.
+    driver, clocks_of = {}, {}
+    sequential = {}
+    for name, cell in cells.items():
+        if cell["type"] in IGNORE:
+            continue
+        pins = cell["connections"]
+        clocked = {p: pins[p][0] for p in ("CLK", "CLKA", "CLKB") if p in pins}
+        for pin, bits in pins.items():
+            if cell["port_directions"][pin] == "output":
+                for bit in bits:
+                    driver[bit] = name
+                    if clocked:
+                        clocks_of[bit] = {clocked.get({"DOA": "CLKA", "DOB": "CLKB"}.get(pin, "CLK"))}
+        if clocked:
+            sequential[name] = clocked
+    sys.setrecursionlimit(100000)
+
+    def clocks(bit):
+        if bit not in clocks_of:
+            clocks_of[bit] = set()          # also ends a loop
+            if bit in driver:
+                cell = cells[driver[bit]]
+                clocks_of[bit] = set().union(*(clocks(b) for pin, bits in cell["connections"].items()
+                                               if cell["port_directions"][pin] == "input"
+                                               for b in bits if not isinstance(b, str)), set())
+        return clocks_of[bit]
+
+    crossings = {}
+    for name, clocked in sequential.items():
+        cell = cells[name]
+        for pin, bits in cell["connections"].items():
+            if cell["port_directions"][pin] != "input" or pin in clocked:
+                continue
+            own = clocked.get({"A": "CLKA", "B": "CLKB"}.get(pin[-1], "CLK")) if "CLKA" in clocked else clocked["CLK"]
+            if cell["type"].startswith("DFF") and pin in ("PRESET", "CLEAR"):
+                continue                    # the reset of the pixel clock: from the PLL
+            for bit in bits:
+                other = clocks(bit) - {own, None} if not isinstance(bit, str) else set()
+                if other:
+                    output = cell["connections"].get("Q", [None])[0]
+                    crossings.setdefault(re.sub(r"\[\d+\]$", "", names.get(output, name)), set()).update(
+                        names.get(b, "?") for b in other)
+    for name in sorted(crossings):
+        if not any(re.search(pattern, name) for pattern in CROSSINGS):
+            errors.append("%s takes data from the clock %s" % (name, ", ".join(sorted(crossings[name]))))
+    return errors, "%d block RAMs and %d clock crossings checked" % (blocks, len(crossings))
+
+
+if __name__ == "__main__":
+    found, text = check(sys.argv[1])
+    print("\n".join("error: " + line for line in found) or text)
+    sys.exit(bool(found))

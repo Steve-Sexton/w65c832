@@ -2,7 +2,7 @@
 """Build the Tang Nano 20K bitstreams with the open source tools.
 
   python build.py [system] [cputest] [sst] [iotest]   (default: these 4, in parallel)
-  python build.py hdmitest      the HDMI test picture
+  python build.py hdmitest monitor      the HDMI designs, only by name
   python build.py cputest:2     another placement (seed 2), build/cputest_2.fs
   python build.py clean         delete everything that builds and tests made
 
@@ -13,6 +13,8 @@
            counter inside the FPGA
   hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, or color
            bars while S2 is down. No CPU
+  monitor  the CPU runs asm/monitor_demo.asm slowly. The HDMI screen shows its registers,
+           flags, counters, stack and memory
 
 Needs yosys, nextpnr-himbaechel and gowin_pack (OSS CAD Suite) and naken_asm
 (system and iotest only; or set NAKEN_ASM). Output: build/<name>.fs and the report of
@@ -45,10 +47,16 @@ BUILDS = {
     "iotest": ("iotest_top", "tang20k.cst",
                ["rtl/iotest_top.v", "rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
     "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v"] + VIDEO),
+    "monitor": ("monitor_top", "monitor.cst",
+                ["rtl/monitor_%s.v" % f for f in ("top", "system", "run", "values", "paint", "memory_bus")]
+                + ["rtl/ws2812.v"] + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
+                + VIDEO),
 }
 DEFAULT = ["system", "cputest", "sst", "iotest"]
 NO_CPU = ["hdmitest"]
+SCREEN = ["hdmitest", "monitor"]
 DEFINES = "-DTANG_NANO -DRGB_LED"
+MORE_DEFINES = {"monitor": " -DDEBUG_PORT"}
 
 
 def tool(*command):
@@ -72,6 +80,18 @@ def assemble(source, out, limit=4096):
     with open(os.path.join(HERE, out + ".txt"), "w") as fp:
         fp.write("".join("%02x\n" % b for b in code))
     return len(code)
+
+
+def memory_blocks(base):
+    """The program of the monitor design, one file for each 2 KB block of its memory."""
+    with open(os.path.join(HERE, base + ".bin"), "rb") as fp:
+        memory = bytes(0x4000) + fp.read()
+    if any(memory[0x8000:0xC000]):
+        raise RuntimeError(base + ": code or data in 0x8000 to 0xBFFF")
+    memory += bytes(65536 - len(memory))
+    for block in [*range(8, 16), *range(24, 32)]:
+        with open(os.path.join(HERE, "%s_%02d.txt" % (base, block)), "w") as fp:
+            fp.write("".join("%02x\n" % b for b in memory[block * 2048:block * 2048 + 2048]))
 
 
 def iotest_source(first_note=60, note_wait=12000, sectors=17):
@@ -99,15 +119,18 @@ def build(name):
         with open(os.path.join(HERE, "build", "iotest.asm"), "w") as fp:
             fp.write(iotest_source())
         note = ", ROM %d bytes" % assemble("build/iotest.asm", "build/iotest")
-    if name == "hdmitest":
-        tool(sys.executable, "tools/layout.py")
+    if name == "monitor":
+        assemble("asm/monitor_demo.asm", "build/monitor_demo", 0xC000)
+        memory_blocks("build/monitor_demo")
     if name not in NO_CPU:
         sources = sources + CPU
     clocks = pins.replace(".cst", ".sdc")
     base = "build/" + name + (seed and "_" + seed)
     tool("yosys", "-q", "-l", base + ".ylog", "-p",
          "read_verilog -defer %s -I../src %s; synth_gowin -top %s -family gw2a -json %s.json"
-         % (DEFINES, " ".join(sources), top, base))
+         % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources), top, base))
+    if name in SCREEN:
+        note += ", " + tool(sys.executable, "tb/check_netlist.py", base + ".json").strip()
     log = tool("nextpnr-himbaechel", "--json", base + ".json", "--write", base + "_pnr.json",
                "--freq", "27", "--vopt", "family=GW2A-18C", "--vopt", "cst=" + pins,
                "--device", DEVICE, *(["--seed", seed] if seed else []),
@@ -120,9 +143,12 @@ def build(name):
     for end in (".json", "_pnr.json", ".ylog"):
         os.remove(os.path.join(HERE, base + end))
     used = dict(re.findall(r"(LUT4|DFF|BSRAM):\s+(\d+)/", log))
-    speed, needs = re.findall(r"Max frequency for clock.*?: ([\d.]+) MHz \(\w+ at ([\d.]+)", log)[-1]
-    return "%-8s %s.fs, max %s MHz (needs %g), LUT4 %s, DFF %s, BSRAM %s%s" % (
-        name, base, speed, float(needs), used.get("LUT4"), used.get("DFF"), used.get("BSRAM", 0), note)
+    # The report after the routing is the last one. It has a line for each clock.
+    clocks = dict(re.findall(r"Max frequency for clock\s+'(.*?)': ([\d.]+ MHz \(\w+ at [\d.]+)", log))
+    speed = ", ".join("max %s MHz (needs %g)" % (now, float(needs)) for now, needs in (
+        re.findall(r"[\d.]+", text) for text in clocks.values()))
+    return "%-8s %s.fs, %s, LUT4 %s, DFF %s, BSRAM %s%s" % (
+        name, base, speed, used.get("LUT4"), used.get("DFF"), used.get("BSRAM", 0), note)
 
 
 def clean():
@@ -141,6 +167,8 @@ def main():
     if set(n.partition(":")[0] for n in names) - set(BUILDS):
         sys.exit(__doc__)
     os.makedirs(os.path.join(HERE, "build"), exist_ok=True)
+    if set(n.partition(":")[0] for n in names) & set(SCREEN):
+        tool(sys.executable, "tools/layout.py")
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for name, job in [(n, pool.submit(build, n)) for n in names]:

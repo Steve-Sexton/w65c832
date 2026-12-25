@@ -1,4 +1,5 @@
-font.hex holds 256 characters (code page 437) of the font unscii-16, 8 x 16 pixels.
+font_0.hex and font_1.hex hold 256 characters (code page 437) of the font
+unscii-16, 8 x 16 pixels.
 
 Source:  http://viznut.fi/unscii/unscii-16.hex
 Author:  Viznut

@@ -17,8 +17,8 @@
 //   synchronous slave, 8-bit data, 15-bit byte address (32 KB window).
 //   A write happens on the cpu_clk edge where cpu_en & cpu_we.
 //   A read is requested with cpu_en & !cpu_we; cpu_rdata is valid on the
-//   following cycle (1 clock latency, like a synchronous block RAM) and holds
-//   until the next read. The CPU never waits: the pixel side has its own RAM
+//   following cycle only (1 clock latency, like a synchronous block RAM). The CPU
+//   never waits: the pixel side has its own RAM
 //   ports, so neither side stalls the other.
 //
 //   0x0000-0x0FFF  TEXT  character codes, address = row*128 + col
@@ -56,8 +56,8 @@
 `default_nettype none
 
 module video_core #(
-    parameter FONT_INIT     = "rtl/video/font.hex",
-    parameter TEXT_INIT     = "",           // hex file, "" = zeros
+    parameter FONT_INIT     = "rtl/video/font",
+    parameter TEXT_INIT     = "",           // <name>_0.hex and so on, "" = zeros
     parameter ATTR_INIT     = "",
     parameter BMP_INIT      = "",
     parameter ENABLE_GFX    = 0,            // 1 adds the bitmap (5 BSRAM)
