@@ -42,7 +42,7 @@ design uses them.
 | Python 3 | All scripts |
 | OSS CAD Suite (yosys, yosys-smtbmc, yices, btormc, Icarus Verilog, Verilator, nextpnr-himbaechel, gowin_pack) | Simulation, proofs, build |
 | naken_asm | `run_cpu_tests.py`, `run_board_tb.py`, `board.py irq` and `ram`, `build.py system`, `iotest` and `monitor`, the runners and tools of the monitor |
-| g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py`, `tb/run_lcd_tb.py` |
+| g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py`, `tb/run_lcd_tb.py`, `tb/run_link_tb.py` |
 | MSVC 2022 Build Tools | `tb/run_cpu_tests.py` (Klaus model) |
 | openFPGALoader | Board tests |
 | pyserial | Board tests |
@@ -58,7 +58,7 @@ Set a variable when your tool or data is not in the default place.
 | `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu` | `C:\oss-cad-suite` |
 | `OSS_CAD` | `tb/run_cpu_tests.py`, `tb/run_board_tb.py`, `tools/make_vectors.py` | `C:\oss-cad-suite` |
 | `NAKEN_ASM` | naken_asm | PATH. But `run_cpu_tests.py` does not look on the PATH: set this variable for it, unless naken_asm is in its default folder (see the script) |
-| `SST_GXX` | g++ for the three Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
+| `SST_GXX` | g++ for the four Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
 | `VCVARS64` | `vcvars64.bat` of MSVC | The BuildTools 2022 folder |
 | `KLAUS_SRC` | Klaus Dormann sources | A folder next to the repo (see the script) |
 | `KLAUS_IMAGES` | Klaus memory images (`.hex`) | A folder outside the repo (see the script) |
@@ -279,19 +279,25 @@ python tb/run_disasm_tb.py
 python tb/check_debug_port.py
 ```
 
-**Needs:** Icarus Verilog and naken_asm. `run_lcd_tb.py` also needs Verilator and g++.
+**Needs:** Icarus Verilog and naken_asm. `run_lcd_tb.py` and `run_link_tb.py` also need
+Verilator and g++.
 
 | Runner | What it shows | Time |
 |---|---|---|
-| `run_monitor_tb.py` | Each character of page 1 is right after each instruction, also on the HDMI pins. The sync times. The CPU gives the same results with and without stops | 8 min |
-| `run_link_tb.py` | The serial link, each key of `monitor.py`, all tests of `monitor_board.py`, the buttons and the demo work on the simulated design | 3 min |
+| `run_monitor_tb.py` | Each character of page 1 is right after each instruction, also on the HDMI pins. The sync times. The CPU gives the same results with and without stops | 7 min |
+| `run_link_tb.py` | The serial link, each key of `monitor.py`, all tests of `monitor_board.py`, the buttons and the demo work on the simulated design. Also with an SD card that does not answer | 7 min |
 | `run_lcd_tb.py` | Page 2: each character, and each pixel of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 6 min |
 | `run_control_tb.py` | Breakpoints, steps, speeds, buttons, and interrupts at each clock | 3 min |
 | `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
 | `check_debug_port.py` | Without the debug port, `src/w65c832.v` is the same as before | 1 s |
 
 Run one runner after the other. `run_cpu_tests.py` deletes the folder `tb/build` of all of
-them. All 5 runners also test planted defects: 39, 26, 32, 35 and 24.
+them. All 5 runners also test planted defects: 41, 28, 32, 35 and 24.
+
+Most benches use short times, because the simulation is slow. A short time can hide a fault.
+So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27
+MHz, both baud rates, 60 pictures in a second, the 0.9 ms that the CPU needs after a reset,
+the 10 ms of the buttons, and a USB delay of up to 16 ms.
 
 The programs run complete and not changed in `run_lcd_tb.py`. The real PC tool loads them.
 The bench reads the picture at the input of the HDMI encoder. The HDMI pins are tested with
@@ -387,9 +393,9 @@ python tools/board.py load build/monitor.fs
 python tools/monitor_board.py
 ```
 
-It runs 13 tests of the link, the memory, steps, breakpoints, interrupts, speeds and both
-pages (also a text LCD). It cannot see the HDMI signal or the color LCD: look at the screen.
-There is no result from a real board yet. In simulation all 13 tests pass.
+It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
+(also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
+There is no result from a real board yet. In simulation all 14 tests pass.
 
 ## Known limits
 

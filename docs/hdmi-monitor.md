@@ -49,8 +49,9 @@ to try is 720 x 480 with a 27 MHz pixel clock.
 The simulation reads the 8 HDMI pins as a screen does, and compares each character
 and each pixel. It does not check the voltage levels, the cable or a real screen.
 
-On 2026-12-24 a user saw page 1 on a real screen, and color bars with S2 down. The text was
-a little fuzzy on this screen. It has 1680 x 1050 pixels and must stretch the picture.
+On 2026-12-24 a user saw page 1 on a real screen, and color bars with S2 down. The user said
+that the font may be a little fuzzy. This screen has 1680 x 1050 pixels, so it must stretch
+the picture.
 
 ## Use the monitor
 
@@ -80,12 +81,15 @@ demo runs at 5 instructions each second, and the buttons work.
 | M | Address of the memory window. Only Enter = follow D | MEMORY shows this address |
 | 1 and 2 | IRQ and NMI | The same as S1 and S2 |
 | R | Reset | All counters start at 0 again |
-| L | Load an `.asm` file and run it | PC starts at 4000 (or C000). MEMORY and NEXT show your program |
+| L | Load an `.asm` file and run it | PC starts at 4000 (or C000). MEMORY and NEXT show your program. With a breakpoint on the first instruction it stops there |
 | P | The other page | Page 1 or page 2. At full speed it can take a quarter of a second |
 | T | Type to the serial port of the program. Esc ends this | The PC window and page 2 show the text of the program |
 | U | Use of S1 and S2: as interrupts, or as in `system` (S1 = reset, S2 = button of the program) | The PC window shows the new use. The last line of the screen does not change |
 | ? | Show the keys | In the PC window |
 | Q | End of the tool | The CPU goes on |
+
+If a breakpoint stopped the CPU just before you press SPACE, S or N, the tool shows this stop
+first. Press the key again to go on.
 
 | Colors of the state box | |
 |---|---|
@@ -98,7 +102,7 @@ demo runs at 5 instructions each second, and the buttons work.
 | Instructions | Clocks | The CPU |
 |---|---|---|
 | Moves | Moves in small steps | Runs slowly |
-| Stands still | Runs fast | Waits for something: `BUS WAIT` = the SD card, `WAIT` = an interrupt (WAI) |
+| Stands still | Runs fast | Waits for something: `BUS WAIT` = the SD card (a read or a write), `WAIT` = an interrupt (WAI) |
 | Stands still | Stands still | The monitor stopped it |
 
 **Breakpoints.** Press B, then one key:
@@ -186,12 +190,12 @@ the timing changes, look at the time for the painter again.
 
 ## Tests
 
-Run these commands in `tangnano20k`. They need no board. Together they take about 20 minutes.
+Run these commands in `tangnano20k`. They need no board. Together they take about 23 minutes.
 
 | Command | What it tests | Time |
 |---|---|---|
-| `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, the HDMI pins, and stops at each instruction | 8 minutes |
-| `python tb/run_link_tb.py` | The link, the PC tool with each key, `monitor_board.py`, the buttons and the demo, all on the simulated design | 3 minutes |
+| `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, the HDMI pins, and stops at each instruction | 7 minutes |
+| `python tb/run_link_tb.py` | The link, the PC tool with each key, `monitor_board.py`, the buttons and the demo, all on the simulated design. The most important ones also with the real times of the board | 7 minutes |
 | `python tb/run_lcd_tb.py` | Page 2: text, both LCDs, the change of the page, and the 4 programs with an LCD | 6 minutes |
 | `python tb/run_control_tb.py` | Run control and buttons: breakpoints, steps, interrupts at each clock | 3 minutes |
 | `python tb/run_disasm_tb.py` | Disassembler and history: all opcodes in all modes, against naken_asm and the CPU | 1 minute |
@@ -277,7 +281,7 @@ The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
 |---|---|
 | Gray | Label |
 | White | Value |
-| Yellow | Changed by the last step. For memory: written by the last step |
+| Yellow | Changed by the last instruction. For memory: written by it. Also after a stop from full speed |
 | Cyan | Heading |
 | Dark gray | Not in use: the upper digits of a short register, a flag that is 0 |
 | Red | The program stopped here |
@@ -289,7 +293,7 @@ The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
 | Text right of it | Why it stopped: a breakpoint, `BRK`, `IRQ`, `NMI` or a key |
 | NEXT | The instruction at PBR:PC. It runs at the next step |
 | DATA | The last data access: address, read or write, value, bytes |
-| HISTORY | The last 8 instructions. An interrupt has its own line: `-- IRQ --` |
+| HISTORY | The last 8 instructions. An interrupt has its own line: `-- IRQ --`. The names come from memory when the screen is written: code that changes itself shows its new instruction |
 | STACK | 8 bytes from S + 1 |
 | MEMORY | 64 bytes from D, or from an address that you give |
 | OUTPUT | The last line that the program sent, 71 characters. Page 2 has 9 lines of 78 characters |
@@ -300,7 +304,8 @@ The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
 | BUTTONS | S1 and S2 up or down. IRQ: `none`, `waits`, or `waits: I flag is 1`. NMI: `none` or `waits` |
 
 The screen changes after each step or stop. In full speed it changes 4 times each
-second, with no yellow.
+second, with no yellow. When the CPU stops, yellow shows what the last instruction changed,
+not all changes since the stop before.
 
 ## Values out of the core
 
@@ -418,7 +423,7 @@ makes two blocks from one, with an enable. The rule for the writes of the link i
 |---|---|---|---|---|---|
 | `hdmitest` | 290 of 20,736 | 142 | 5 of 46 | No CPU | 172 MHz (needs 25.2) |
 | `monitor`, stage 2 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
-| `monitor`, stages 3 to 6 | 12,315 of 20,736 | 3,457 | 38 of 46 | 65 MHz (needs 27) | 85 MHz (needs 25.2) |
+| `monitor`, stages 3 to 6 | 12,298 of 20,736 | 3,702 | 38 of 46 | 64 MHz (needs 27) | 84 MHz (needs 25.2) |
 
 8 blocks are free. The LCD picture has 16 bits for each pixel (6 blocks). With
 `COLOR_BITS` = 8 in `lcd_ssd1331.v` it needs 3 blocks less.

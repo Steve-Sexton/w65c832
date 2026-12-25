@@ -149,9 +149,9 @@ In `sst`, only 10,368 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Resource | Total | `monitor` | `hdmitest` |
 |---|---|---|---|
-| LUT4 | 20,736 | 12,315 (59%) | 290 (1%) |
-| Flip-flops | 15,552 | 3,457 (22%) | 142 (1%) |
-| ALU | 15,552 | 2,958 (19%) | 136 (1%) |
+| LUT4 | 20,736 | 12,298 (59%) | 290 (1%) |
+| Flip-flops | 15,552 | 3,702 (24%) | 142 (1%) |
+| ALU | 15,552 | 2,960 (19%) | 136 (1%) |
 | LUT RAM cells | 648 | 24 (4%) | 0 |
 | Block RAM | 46 | 38 (83%) | 5 (11%) |
 | Multipliers | 48 | 0 | 0 |
@@ -160,8 +160,8 @@ In `sst`, only 10,368 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Clock | Needs | `monitor` | `hdmitest` |
 |---|---|---|---|
-| CPU | 27 MHz | 64.64 MHz | No CPU |
-| Picture | 25.2 MHz | 84.88 MHz | 172.38 MHz |
+| CPU | 27 MHz | 63.78 MHz | No CPU |
+| Picture | 25.2 MHz | 83.93 MHz | 172.38 MHz |
 
 The CPU in `monitor` also has a debug port. The CPU in the other designs does not have it.
 
@@ -211,7 +211,7 @@ These statements come only from the numbers above.
 - `system` has 14,697 free flip-flops. That is 17 times what it uses now.
 - `system` has 41 free block RAM blocks. `cputest` has only 14.
 - Both PLLs are free in all four designs. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
-- `sst` has the least free logic of the four: 10,368 LUT4 places. `monitor` has 8,421.
+- `sst` has the least free logic of the four: 10,368 LUT4 places. `monitor` has 8,438.
 
 A free count does not prove that new logic fits. Routing and timing can fail before the count reaches 100%. Only a build shows the result.
 
