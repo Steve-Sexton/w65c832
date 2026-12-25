@@ -9,6 +9,9 @@ The system design uses 24 of the FPGA pins. 10 are free.
 The file `tangnano20k.cst` in the root folder is for an old build target.
 This page does not describe it.
 
+The designs `monitor` and `hdmitest` use other pins. See
+[Pins of the HDMI designs](#pins-of-the-hdmi-designs).
+
 ## Your board version
 
 This page is for versions 3920, 3921, 3922 and **3923**. The header is the same.
@@ -113,6 +116,31 @@ If you do not use that part, you can usually use the pin. Read the note.
 | 71 | FREE | not used | | none | 1 | 3.3 V |
 | 53 | USED | `program_select` | in | HDMI DDC clock, 2.2 kΩ pull-up | 3 | 3.3 V |
 | 52 | SHARED | not used | | HDMI DDC data, 2.2 kΩ pull-up | 3 | 3.3 V |
+
+## Pins of the HDMI designs
+
+`monitor` and `hdmitest` use no header pin for a signal of their own: only the LEDs and
+the color LED are also on the header.
+
+| Pin | Signal | Part | Design |
+|---|---|---|---|
+| 33, 34 | `tmds_clk_p`, `tmds_clk_n` | HDMI clock | Both |
+| 35, 36 | `tmds_d_p[0]`, `tmds_d_n[0]` | HDMI blue and sync | Both |
+| 37, 38 | `tmds_d_p[1]`, `tmds_d_n[1]` | HDMI green | Both |
+| 39, 40 | `tmds_d_p[2]`, `tmds_d_n[2]` | HDMI red | Both |
+| 4 | `clk` | 27 MHz oscillator | Both |
+| 15 to 20 | `led_n[0]` to `led_n[5]` | LEDs | Both |
+| 87 | `s2` | Button S2 | Both |
+| 88 | `s1` | Button S1 | `monitor` |
+| 69, 70 | `uart_tx`, `uart_rx` | USB serial | `monitor` |
+| 81 to 84 | `sd_dat3`, `sd_cmd`, `sd_clk`, `sd_dat0` | SD card slot | `monitor` |
+| 79 | `rgb_led` | Color LED | `monitor` |
+
+- Pins 33 to 40 are not on the header. The connector for an RGB LCD has the same pins: do
+  not use both at the same time.
+- Pins 25, 26, 52 and 53 also go to the HDMI connector. These designs do not use them.
+- `iotest` drives pin 53. **Unplug the HDMI cable before `iotest_board.py`.** `system` reads
+  pin 53 at reset: a screen that pulls it low starts the SD card program.
 
 ## Pins that are used and are not on the header
 

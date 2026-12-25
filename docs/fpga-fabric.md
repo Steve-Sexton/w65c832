@@ -4,12 +4,15 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 
 ## Short answer
 
-- Three designs use one third of the LUT4 places or less.
-- `system` uses 30% of LUT4 and 5% of flip-flops.
-- `sst` is the largest: 50.2% of LUT4, a little more than half.
-- `cputest` uses the most block RAM: 32 of 46 blocks.
-- No design uses a PLL. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
-- All four designs pass at 27 MHz (tool estimate).
+- The four designs of `python build.py` are `system`, `cputest`, `sst` and `iotest`. The [HDMI
+  designs](#hdmi-designs) have their own section.
+- Three of the four use one third of the LUT4 places or less.
+- `system` uses 29% of LUT4 and 5% of flip-flops.
+- `sst` is the largest of the four: 50% of LUT4.
+- `cputest` uses the most block RAM of the four: 32 of 46 blocks.
+- None of the four uses a PLL. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
+- `monitor` is the largest design of all: 59% of LUT4, 38 of 46 blocks and one PLL.
+- All designs pass at 27 MHz (tool estimate).
 
 ![Bars for the used and free part of LUT4, flip-flops, ALU cells, block RAM and LUT RAM in the four designs. The same numbers are in the tables below.](images/fpga-fabric.svg)
 
@@ -57,12 +60,12 @@ What is inside the LUT4 line:
 
 | Design | Logic LUTs | ALU | LUT RAM (8 each) | LUT4 line |
 |---|---|---|---|---|
-| system | 4,677 | 1,472 | 0 | 6,149 |
-| cputest | 5,205 | 1,528 | 0 | 6,733 |
-| sst | 8,002 | 1,740 | 672 | 10,414 |
-| iotest | 5,009 | 1,828 | 0 | 6,837 |
+| system | 4,584 | 1,472 | 0 | 6,056 |
+| cputest | 5,163 | 1,524 | 0 | 6,687 |
+| sst | 7,956 | 1,740 | 672 | 10,368 |
+| iotest | 5,035 | 1,812 | 0 | 6,847 |
 
-For all four designs, the logic LUT number agrees with a separate yosys count.
+At commit `33fb1b9`, the logic LUT number of all four designs agreed with a separate yosys count.
 
 ## Used and free for each design
 
@@ -72,10 +75,10 @@ Percent values are rounded to the nearest whole number. The tool report rounds d
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 6,149 | 30% | 14,587 | 70% |
-| cputest | 6,733 | 32% | 14,003 | 68% |
-| sst | 10,414 | 50% | 10,322 | 50% |
-| iotest | 6,837 | 33% | 13,899 | 67% |
+| system | 6,056 | 29% | 14,680 | 71% |
+| cputest | 6,687 | 32% | 14,049 | 68% |
+| sst | 10,368 | 50% | 10,368 | 50% |
+| iotest | 6,847 | 33% | 13,889 | 67% |
 
 ### Flip-flops (total 15,552)
 
@@ -93,11 +96,11 @@ In `sst`, 504 of the 3,101 are places that LUT RAM blocks.
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
 | system | 1,472 | 9% | 14,080 | 91% |
-| cputest | 1,528 | 10% | 14,024 | 90% |
+| cputest | 1,524 | 10% | 14,028 | 90% |
 | sst | 1,740 | 11% | 13,812 | 89% |
-| iotest | 1,828 | 12% | 13,724 | 88% |
+| iotest | 1,812 | 12% | 13,740 | 88% |
 
-In `sst`, only 10,322 LUT4 places are free. So fewer than 13,812 ALU cells are usable.
+In `sst`, only 10,368 LUT4 places are free. So fewer than 13,812 ALU cells are usable.
 
 ### LUT RAM cells (total 648)
 
@@ -121,10 +124,10 @@ In `sst`, only 10,322 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Design | LUT5 of 10,368 | LUT6 of 5,184 | LUT7 of 2,592 | LUT8 of 2,592 |
 |---|---|---|---|---|
-| system | 650 (6%) | 66 (1%) | 28 (1%) | 10 (under 1%) |
-| cputest | 900 (9%) | 195 (4%) | 80 (3%) | 20 (1%) |
-| sst | 1,019 (10%) | 106 (2%) | 17 (1%) | 3 (under 1%) |
-| iotest | 666 (6%) | 77 (1%) | 33 (1%) | 11 (under 1%) |
+| system | 590 (6%) | 43 (1%) | 16 (1%) | 3 (under 1%) |
+| cputest | 855 (8%) | 164 (3%) | 68 (3%) | 19 (1%) |
+| sst | 1,015 (10%) | 91 (2%) | 16 (1%) | 3 (under 1%) |
+| iotest | 690 (7%) | 76 (1%) | 32 (1%) | 7 (under 1%) |
 
 ### Multipliers
 
@@ -138,6 +141,29 @@ In `sst`, only 10,322 LUT4 places are free. So fewer than 13,812 ALU cells are u
 |---|---|---|
 | PLLs | 0 (0%) | 2 (100%) |
 | Clock buffers | 1 (4%) | 23 (96%) |
+
+## HDMI designs
+
+`python build.py monitor hdmitest` builds them. They are not in the picture above. What they do:
+[hdmi-monitor.md](hdmi-monitor.md).
+
+| Resource | Total | `monitor` | `hdmitest` |
+|---|---|---|---|
+| LUT4 | 20,736 | 12,315 (59%) | 290 (1%) |
+| Flip-flops | 15,552 | 3,457 (22%) | 142 (1%) |
+| ALU | 15,552 | 2,958 (19%) | 136 (1%) |
+| LUT RAM cells | 648 | 24 (4%) | 0 |
+| Block RAM | 46 | 38 (83%) | 5 (11%) |
+| Multipliers | 48 | 0 | 0 |
+| PLLs | 2 | 1 | 1 |
+| Clock dividers | 8 | 1 | 1 |
+
+| Clock | Needs | `monitor` | `hdmitest` |
+|---|---|---|---|
+| CPU | 27 MHz | 64.64 MHz | No CPU |
+| Picture | 25.2 MHz | 84.88 MHz | 172.38 MHz |
+
+The CPU in `monitor` also has a debug port. The CPU in the other designs does not have it.
 
 ## Which module uses how much (`system`)
 
@@ -161,7 +187,7 @@ In `sst`, only 10,322 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 Each row counts the module without its submodules.
 
-**The sum is not equal to the finished design** (6,149 LUT4, 1,472 ALU, 855 FF). This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
+**The sum is not equal to the finished design** (6,056 LUT4, 1,472 ALU, 855 FF). This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
 
 ## Clock speed
 
@@ -169,10 +195,10 @@ Input clock: **27 MHz** (period 37.0 ns).
 
 | Design | Maximum (nextpnr estimate) | Margin above 27 MHz | Maximum / 27 |
 |---|---|---|---|
-| system | 77.36 MHz | 50.36 MHz | 2.87 |
-| cputest | 66.48 MHz | 39.48 MHz | 2.46 |
-| sst | 80.74 MHz | 53.74 MHz | 2.99 |
-| iotest | 80.49 MHz | 53.49 MHz | 2.98 |
+| system | 79.26 MHz | 52.26 MHz | 2.94 |
+| cputest | 68.37 MHz | 41.37 MHz | 2.53 |
+| sst | 79.81 MHz | 52.81 MHz | 2.96 |
+| iotest | 83.31 MHz | 56.31 MHz | 3.09 |
 
 - These are **estimates** from the nextpnr timing model after routing. They are not measurements on the board.
 - A higher clock needs a PLL or a different clock source, and a new test.
@@ -181,11 +207,11 @@ Input clock: **27 MHz** (period 37.0 ns).
 
 These statements come only from the numbers above.
 
-- `system` has 14,587 free LUT4 places. That is 2.4 times what it uses now.
+- `system` has 14,680 free LUT4 places. That is 2.4 times what it uses now.
 - `system` has 14,697 free flip-flops. That is 17 times what it uses now.
 - `system` has 41 free block RAM blocks. `cputest` has only 14.
-- Both PLLs are free in all designs. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
-- `sst` has the least free logic: 10,322 LUT4 places.
+- Both PLLs are free in all four designs. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
+- `sst` has the least free logic of the four: 10,368 LUT4 places. `monitor` has 8,421.
 
 A free count does not prove that new logic fits. Routing and timing can fail before the count reaches 100%. Only a build shows the result.
 
@@ -206,7 +232,7 @@ grep -E "(LUT4|DFF|ALU|BSRAM|RAM16SDP4|MUX2_LUT.|BUFG|rPLL|MULT18X18|MULT9X9):" 
 grep "Max frequency" build/system.nlog | tail -1
 ```
 
-Do the same for `cputest`, `sst` and `iotest`. Use the **last** "Max frequency" line. The first one is from before routing.
+Do the same for `cputest`, `sst` and `iotest`. For the HDMI designs, build them by name first. Use the **last** "Max frequency" line. The first one is from before routing.
 
 **3. Count each module of `system`** (run step 1 first, because the ROM file must exist)
 
@@ -221,4 +247,4 @@ yosys -p "read_verilog -defer -DTANG_NANO -DRGB_LED -I$S rtl/tang20k_top.v rtl/w
 
 Logic LUTs in the module table = `LUT1` + `LUT2` + `LUT3` + `LUT4`. FF = all `DFF*` lines.
 
-The numbers in this page are from builds of commit `33fb1b9` on 2026-12-24 with yosys 0.71+59 and nextpnr 0.11.1-120. Other tool versions or other sources give other numbers.
+The numbers of the four designs are from builds of commit `4448525`, the others from a build of 2026-12-25, all with yosys 0.71+59 and nextpnr 0.11.1-120. Other tool versions or other sources give other numbers.

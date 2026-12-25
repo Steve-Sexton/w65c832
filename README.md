@@ -24,6 +24,7 @@ More documents:
 * [CPU rules](docs/w65c832-rules.md): what each instruction does in the 65832 modes, and where each rule comes from
 * [Testing](docs/testing.md)
 * [Tang Nano 20K](tangnano20k/README.md)
+* [HDMI monitor](docs/hdmi-monitor.md): see the CPU work on a screen
 * Tang Nano 20K, what is used and what is free: [FPGA fabric](docs/fpga-fabric.md),
   [memory](docs/fpga-memory.md), [pins](docs/fpga-pins.md)
 * [Study of W65C832 designs](docs/research/README.md): why the core has these rules
@@ -68,14 +69,36 @@ The root `Makefile` also has a `tang_nano` target. **It does not build.** Its
 pin file `tangnano20k.cst` has no pins for the SD card, so nextpnr stops with
 `Unconstrained IO:sd_card_di_OBUF_O`. Use `build.py`: the tests use it too.
 
+### HDMI monitor (Tang Nano 20K)
+
+The design `monitor` shows the CPU on an HDMI screen: registers, flags,
+counters, the next instruction, the last 8 instructions, the stack and memory.
+You can run, step and stop a program, and set breakpoints. Page 2 shows the text
+of the program, a text LCD and a color LCD. The two buttons make an IRQ and an
+NMI.
+
+    cd tangnano20k
+    python build.py monitor
+    python tools/board.py load build/monitor.fs
+    python tools/monitor.py
+
+How to use it: [docs/hdmi-monitor.md](docs/hdmi-monitor.md).
+
 Programs
 --------
 
-No tool or test runs the programs in `test` automatically. To run one, put it
-into the ROM:
+How to run a program of the folder `test`:
 
-* iceFUN: for example `make blink`, then `make`.
-* Tang Nano 20K: see [the example](tangnano20k/README.md#example-set-the-color).
+* HDMI monitor: `python tools/monitor.py ../test/uart.asm`. This loads it into
+  the running design. See
+  [the programs with an LCD](docs/hdmi-monitor.md#programs-with-an-lcd).
+* iceFUN: for example `make blink`, then `make`. This puts it into the ROM.
+* Tang Nano 20K, design `system`: put it into the ROM, see
+  [the example](tangnano20k/README.md#example-set-the-color).
+
+`tangnano20k/tb/run_lcd_tb.py` runs the 4 programs for an LCD in a
+[simulation](docs/testing.md#hdmi-monitor). No test runs the other programs in
+`test`.
 
 The programs in `qa` run in the
 [simulation](docs/testing.md#cpu-benches-tbrun_cpu_testspy).
@@ -86,13 +109,11 @@ These programs do not do all that you can expect:
 |---|---|
 | `test/simple.asm` | Stops at the `brk` in line 25. The code after it does not run |
 | `test/read_winbond.asm` | Reads address 0xc000, then ends at a `brk` |
-| `test/serlcd_tang_nano.asm` | **Does not work.** It prints only the first letter. `spi_send_data` sets X and Y to 8 bits, and this clears the high bytes of the text pointer in X |
-| `test/winbond_lcd.asm` | **Does not work.** naken_asm makes the labels after `mandelbrot_stop` 2 bytes too low, so each `jsr` to them goes to a wrong address. It is made for a flash chip that no design uses |
 | `test/winbond_data.asm` | Only data, no code |
 
 `brk` does not stop the CPU. It is a software interrupt and jumps through its
 [vector](#vectors). The vectors are on the SD card. Without a card, the CPU waits
-for ever. To stop a program, use `stp` or a loop that jumps to itself.
+for ever. (The design `monitor` has them in its program memory.) To stop a program, use `stp` or a loop that jumps to itself.
 
 Registers
 =========

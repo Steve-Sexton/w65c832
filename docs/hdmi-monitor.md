@@ -3,9 +3,9 @@
 A new board design for the Tang Nano 20K. The CPU runs a program, and an HDMI
 screen shows its registers, flags, counters, stack and memory. You can run the
 program, run it slowly, step it, or stop it at a breakpoint. The two buttons make
-interrupts.
+interrupts. Page 2 shows the text of the program and two LCDs.
 
-Pages 1 and 2 below are drawings with example values. Page 2 comes with stage 5. `tangnano20k/tools/layout.py`
+Pages 1 and 2 below are drawings with example values. `tangnano20k/tools/layout.py`
 makes them.
 
 ## Stages
@@ -16,8 +16,8 @@ makes them.
 | 2. Live registers | Done. An early build was seen on a real screen on 2026-12-24 | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
 | 3. Run control | Done in simulation. Not yet on the board | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
 | 4. Buttons | Done in simulation. Not yet on the board | S1 = IRQ, S2 = NMI, both for 1 s = reset |
-| 5. Text and LCD | Planned | Page 2: program output, text LCD, color LCD |
-| 6. LCD programs | Planned | Repair `test/serlcd_tang_nano.asm` and `test/winbond_lcd.asm` |
+| 5. Text and LCD | Done in simulation. Not yet on the board | Page 2: program output, text LCD, color LCD. Key P |
+| 6. LCD programs | Done in simulation. Not yet on the board | Repaired `test/serlcd_tang_nano.asm`, `test/lcd.asm` and `test/winbond_lcd.asm` |
 
 ## Stage 1: the test picture
 
@@ -81,7 +81,8 @@ demo runs at 5 instructions each second, and the buttons work.
 | 1 and 2 | IRQ and NMI | The same as S1 and S2 |
 | R | Reset | All counters start at 0 again |
 | L | Load an `.asm` file and run it | PC starts at 4000 (or C000). MEMORY and NEXT show your program |
-| T | Type to the serial port of the program. Esc ends this | The PC window shows the text of the program |
+| P | The other page | Page 1 or page 2. At full speed it can take a quarter of a second |
+| T | Type to the serial port of the program. Esc ends this | The PC window and page 2 show the text of the program |
 | U | Use of S1 and S2: as interrupts, or as in `system` (S1 = reset, S2 = button of the program) | The PC window shows the new use. The last line of the screen does not change |
 | ? | Show the keys | In the PC window |
 | Q | End of the tool | The CPU goes on |
@@ -117,12 +118,43 @@ mode with E8 = 1 and E8 = 0. In each mode it shows math, flags, the stack or a b
 One pass takes about 24 seconds at 5 instructions each second. LEDs 1 to 4 count the passes.
 In a short part of each pass the flag I is 1: an IRQ then waits, and BUTTONS shows it.
 
-`python tools/monitor_board.py` tests the monitor on the board, without a person.
+`python tools/monitor_board.py` tests the monitor on the board, without a person. It cannot
+see the color LCD.
 
 Seen on a real board on 2026-12-24, with an early build of stage 2: the numbers move, changes
 are yellow, and the speed is good. `BUS WAIT` was seen too: Instructions stood still, and
 Clocks went on. No person compared the values with the right ones. The simulation does this
 for each character.
+
+## Programs with an LCD
+
+Page 2 shows two LCDs. They are not real parts: the design makes them, and they listen to
+the SPI ports of the CPU. So you need no wires.
+
+| LCD | Where | What it understands |
+|---|---|---|
+| Text, 20 x 4 | SPI port 1 | Characters. The bytes 0x7C 0x2D (a bar and `-`) clear it. Other commands (0x7C or 0xFE and one more byte) do nothing |
+| Color, 96 x 64 | SPI port 0. PORT1 bit 0 = reset, bit 1 = D/C, bit 2 = CS | SSD1331: column and row window, remap, pixels with 8 or 16 bits. The commands that draw lines, copy and scroll do nothing |
+
+Run these commands in `tangnano20k`. The design `monitor` must be on the board. After the
+first command, press these keys in the PC window: **+ three times** (until it says `full
+speed`), then **P** (page 2). The board keeps the speed and the page for the next program. Q
+ends the tool.
+
+| Command | What to do | What you must see on page 2 |
+|---|---|---|
+| `python tools/monitor.py ../test/serlcd.asm` | | TEXT LCD: `A: 1234ABCD` |
+| `python tools/monitor.py ../test/serlcd_tang_nano.asm` | | TEXT LCD, 3 lines: `Tang Nano running`, `w65c832 (32bit 6502)`, `code` |
+| `python tools/monitor.py ../test/winbond_lcd.asm` | Wait until the window is all green. Then press **U**, and hold **S2** for 1 second | COLOR LCD: green. After S2 a Mandelbrot picture, line by line from the top. The whole picture takes about 15 seconds |
+| `python tools/monitor.py --include FOLDER ../test/lcd.asm` | The same | The same picture |
+
+- `lcd.asm` needs the file `lcd/ssd1331.inc`. It is in the folder `include` of
+  [naken_asm](https://github.com/mikeakohn/naken_asm), not in this project (it has the GPL-3
+  license). Give the path of this folder in place of `FOLDER`, or set the variable
+  `NAKEN_INCLUDE`. Without the file, the tool says what is missing.
+- `winbond_lcd.asm` is the same program and does not need this file. It runs from 0xC000.
+- After U, S1 is the reset. Press U again to get IRQ and NMI back.
+- The color picture stays after a reset. The text LCD and the text of the program are cleared.
 
 ## Files
 
@@ -138,6 +170,12 @@ for each character.
 | `monitor_lines.v` | Writes NEXT and HISTORY |
 | `monitor_disasm.v` | Makes the text of an instruction |
 | `monitor_history.v` | The last 8 instructions and interrupts |
+| `monitor_text.v` | The last 9 lines that the program sent |
+| `lcd_text.v` | The text LCD |
+| `lcd_ssd1331.v` | The color LCD |
+| `monitor_copy.v` | Writes the text of the program and of the text LCD to the text memory |
+| `monitor_window.v` | Puts the color LCD into the picture |
+| `screen_place.v` | The place of each character of the two pages in one memory |
 | `monitor_memory_bus.v` | Memory with a second port for the monitor |
 
 `tools/layout.py` has the place, the label and the source of each field. It makes the
@@ -148,12 +186,13 @@ the timing changes, look at the time for the painter again.
 
 ## Tests
 
-Run these commands in `tangnano20k`. They need no board. Together they take about 13 minutes.
+Run these commands in `tangnano20k`. They need no board. Together they take about 20 minutes.
 
 | Command | What it tests | Time |
 |---|---|---|
-| `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, the HDMI pins, and stops at each instruction | 6 minutes |
+| `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, the HDMI pins, and stops at each instruction | 8 minutes |
 | `python tb/run_link_tb.py` | The link, the PC tool with each key, `monitor_board.py`, the buttons and the demo, all on the simulated design | 3 minutes |
+| `python tb/run_lcd_tb.py` | Page 2: text, both LCDs, the change of the page, and the 4 programs with an LCD | 6 minutes |
 | `python tb/run_control_tb.py` | Run control and buttons: breakpoints, steps, interrupts at each clock | 3 minutes |
 | `python tb/run_disasm_tb.py` | Disassembler and history: all opcodes in all modes, against naken_asm and the CPU | 1 minute |
 
@@ -163,7 +202,7 @@ command also has planted defects. Each of them must be found.
 ## Page 1
 
 ```
- W65C832 MONITOR    BREAK     breakpoint 1         speed 10 per s      PAGE 1
+ W65C832 MONITOR    BREAK     breakpoint 1         speed 10 per s      PAGE 1/2
 
  REGISTERS                FLAGS  P = 05           MODE
  A    00005678  16 bit    N 0  negative           65832       E16 0   E8 0
@@ -191,25 +230,25 @@ command also has planted defects. Each of them must be found.
  BREAKPOINTS                     hits     1       BUTTONS
  1 code  00:4012 3 off           opcode off       S1 up   IRQ waits: I flag is 1
  2 write 00:0300 4 off           BRK IRQ NMI      S2 up   NMI none
- OUTPUT  count 0042
- S1 IRQ  S2 NMI  S1+S2 1 s: reset   PC: SPACE run/stop  S step  +- speed  ? keys
+ OUTPUT count 0042
+ S1 IRQ S2 NMI both 1 s: reset  SPACE run/stop  S step  +- speed  P page  ? keys
 ```
 
 ## Page 2
 
 ```
- W65C832 MONITOR    BREAK   breakpoint 1           speed 10 per s      PAGE 2/2
+ W65C832 MONITOR    BREAK     breakpoint 1         speed 10 per s      PAGE 2/2
 
  PROGRAM OUTPUT  serial port, newest at the bottom
+
+
+
+
  W65C832 demo
  mode 6502: ok
  mode 65816: ok
  mode 65832: ok
  count 0042
-
-
-
-
  TEXT LCD  SPI port 1, 20 x 4  COLOR LCD  SPI port 0, 96 x 64, shown 4 x larger
  ┌────────────────────┐
  │Tang Nano running   │
@@ -218,16 +257,16 @@ command also has planted defects. Each of them must be found.
  │                    │
  └────────────────────┘
 
- REGISTERS                                      LCD WINDOW
+ REGISTERS                                      96 x 64 pixels
  A    00005678
  X    00000210
  Y    00002000
  PC    00:4012
  P    nvmxdIzC
 
- INSTRUCTIONS  1234
+ INSTRUCTIONS        1234
 
- SPACE run/stop  S step  T type to the program  +- speed  R reset  P page
+ S1 IRQ S2 NMI both 1 s: reset  SPACE run/stop  S step  +- speed  P page  ? keys
 ```
 
 The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
@@ -253,6 +292,7 @@ The color LCD window is 384 x 256 pixels: 96 x 64 pixels, each 4 x 4.
 | HISTORY | The last 8 instructions. An interrupt has its own line: `-- IRQ --` |
 | STACK | 8 bytes from S + 1 |
 | MEMORY | 64 bytes from D, or from an address that you give |
+| OUTPUT | The last line that the program sent, 71 characters. Page 2 has 9 lines of 78 characters |
 | `--` in place of a byte | I/O (0x8000 to 0xBFFF), or an address from 0x010000 |
 | A, X, Y | With 8 bit X and Y, the upper digits of X and Y are 0. The upper digits of A keep their value |
 | Instructions | A block move counts as one, plus one after each interrupt in it |
@@ -338,16 +378,21 @@ wire to the peripherals or the SD card, so a look at memory does not change them
 
 **No torn picture:** in the vertical blank, the monitor copies all values in one clock,
 between two instructions. Then it writes the text memory. This takes at most
-5,700 clocks (0.21 ms). No instruction starts in this time. An instruction that does not end (WAI, STP,
+5,800 clocks (0.21 ms). No instruction starts in this time. An instruction that does not end (WAI, STP,
 no SD card) is copied after 512 clocks.
 
 The painter must be ready before line 512. From there the picture reads row 0 again. It has
 27,000 clocks for this. The tests fail above 10,000 clocks: then it also fits in the short
 vertical blank of 1680 x 1050.
 
-**Two clocks:** the CPU part runs at 27 MHz, the picture at 25.2 MHz. One signal goes from
-one to the other through two flip-flops: the vertical blank. The text and the colors go
-through block RAM with two clocks. `tb/check_netlist.py` finds each other path between the
+**Two pages:** one memory of 4096 characters has both pages. The cells behind the color LCD
+have no place in it. After key P, the painter first writes all of the new page. Then the
+picture changes to it at the next vertical blank. So a page never shows old values, and it
+never changes in the middle of a picture.
+
+**Two clocks:** the CPU part runs at 27 MHz, the picture at 25.2 MHz. Two signals go from
+one to the other through two flip-flops: the vertical blank, and the number of the page. The
+text, the colors and the LCD picture go through block RAM with two clocks. `tb/check_netlist.py` finds each other path between the
 clocks. `build.py` runs it and stops if there is one.
 
 **Block RAM:** some forms of block RAM have faults with these tools or on this board. The
@@ -356,7 +401,7 @@ same script checks that the HDMI designs do not have them.
 | Fault | How the HDMI designs avoid it |
 |---|---|
 | 1 bit wide blocks: a write also changes a second byte ([README](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks)) | All memories that are written are made of 2048 x 8 parts. yosys makes 4 bit wide blocks from a 4096 x 8 memory, so text, colors and font are split too |
-| Byte enables, and the output register of narrow blocks ([647](https://github.com/YosysHQ/apicula/issues/647)) | Not used |
+| Byte enables, and the output register of narrow blocks ([647](https://github.com/YosysHQ/apicula/issues/647)) | Not used. A 16 bit wide block that is written needs them, so the LCD picture is made of 8 bit wide blocks |
 | The output does not keep its value while the enable is 0. Word 0 of a 32 bit wide ROM is wrong ([649](https://github.com/YosysHQ/apicula/issues/649)) | All enables are 1. The data is taken in the next clock. The painter table is two ROMs of 16 bits. The page buffer of the SD card has an enable, as in `system` |
 | nextpnr stops at narrow two-port blocks with output registers ([650](https://github.com/YosysHQ/apicula/issues/650)) | No output registers |
 
@@ -371,10 +416,9 @@ makes two blocks from one, with an enable. The rule for the writes of the link i
 
 | Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
 |---|---|---|---|---|---|
-| `hdmitest` | 288 of 20,736 | 142 | 5 of 46 | No CPU | 171 MHz (needs 25.2) |
+| `hdmitest` | 290 of 20,736 | 142 | 5 of 46 | No CPU | 172 MHz (needs 25.2) |
 | `monitor`, stage 2 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
-| `monitor`, stages 3 and 4 | 11,675 of 20,736 | 2,945 | 31 of 46 | 71 MHz (needs 27) | 141 MHz (needs 25.2) |
-| `monitor`, all stages, estimate | 12,500 to 13,500 of 20,736 | 3,400 | 38 to 41 of 46 | Above 50 MHz | Above 50 MHz |
+| `monitor`, stages 3 to 6 | 12,315 of 20,736 | 3,457 | 38 of 46 | 65 MHz (needs 27) | 85 MHz (needs 25.2) |
 
-If the block RAM is not enough: 8 bit colors for the LCD window (3 blocks less), or 8 KB
-at 0xC000 (4 blocks less).
+8 blocks are free. The LCD picture has 16 bits for each pixel (6 blocks). With
+`COLOR_BITS` = 8 in `lcd_ssd1331.v` it needs 3 blocks less.

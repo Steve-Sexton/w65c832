@@ -37,7 +37,7 @@ If the tool does not find the serial port, add `--port COM9` (your port).
 
 ## Build and load
 
-    python build.py                 # all four designs
+    python build.py                 # the first four designs
     python tools/board.py load build/system.fs
 
 | Design | What it is |
@@ -46,8 +46,36 @@ If the tool does not find the serial port, add `--port COM9` (your port).
 | `cputest` | The CPU with 64 KB of RAM, for whole test programs |
 | `sst` | The CPU for single instruction test vectors |
 | `iotest` | The full design with test devices inside the FPGA |
+| `monitor` | The CPU with an HDMI screen that shows its registers, memory and more. See [below](#hdmi-monitor) |
+| `hdmitest` | A test picture for the HDMI screen. No CPU |
+
+`python build.py` builds the first four. Give the other two by name.
 
 Designs are loaded into SRAM only. A power cycle brings back what was in flash.
+
+## HDMI monitor
+
+1. Connect the board and the screen with an HDMI cable.
+2. Run these commands from this folder:
+
+       python build.py monitor
+       python tools/board.py load build/monitor.fs
+       python tools/monitor.py
+
+3. The screen shows the demo at 5 instructions each second. Press `?` in the PC
+   window to see the keys.
+
+| You want | Do this |
+|---|---|
+| Your own program | `python tools/monitor.py my_program.asm` |
+| An interrupt | S1 = IRQ, S2 = NMI |
+| A reset | Hold S1 and S2 for 1 second |
+| No PC | It works too. Only the keys are missing |
+
+All keys, colors and fields: [../docs/hdmi-monitor.md](../docs/hdmi-monitor.md).
+
+**Unplug the HDMI cable before you run `iotest_board.py`.** That test drives
+pin 53, and a screen drives the same wire of the cable.
 
 ## The full design on the board
 
@@ -169,12 +197,14 @@ Limits of `../src/sd_card.v`, not changed here:
 | All parts around the CPU, on the board | `python tools/iotest_board.py` |
 | CPU simulation | `python tb/run_cpu_tests.py` |
 | Formal proof | `python formal/run.py` and `python formal/bus/run.py` |
+| HDMI monitor, in simulation | `python tb/run_monitor_tb.py` and 4 more |
+| HDMI monitor, on the board | `python tools/monitor_board.py` |
 
 There are more tests. See [../docs/testing.md](../docs/testing.md) for what each
 one checks, what it needs and how long it takes.
 
-`iotest_board.py` needs no extra parts. **Take the SD card out and connect
-nothing to the header pins first: this test drives them.** It does not test a
+`iotest_board.py` needs no extra parts. **Take the SD card out, unplug the HDMI
+cable, and connect nothing to the header pins first: this test drives them.** It does not test a
 real SD card, or the wires and parts after the pins.
 
 ## Clean up

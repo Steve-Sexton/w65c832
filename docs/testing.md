@@ -26,6 +26,9 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | Pin file `tang20k.cst` | (no simulation) | `selftest_board.py`, `iotest_board.py` |
 | Pin file `cputest.cst` | (no simulation) | `board.py`, `singlestep_board.py` |
 | `formal/spec65832.v`, `formal/optable.txt` | `formal/run.py` | |
+| HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
+| `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
+| `test/lcd.asm`, `winbond_lcd.asm`, `serlcd.asm`, `serlcd_tang_nano.asm` | `tb/run_lcd_tb.py` | Load it with `monitor.py`. Look at page 2 |
 
 `src/sd_card_sdhc.v`, `src/eeprom.v` and `src/flash_rom.v` have no test. No
 design uses them.
@@ -38,8 +41,8 @@ design uses them.
 |---|---|
 | Python 3 | All scripts |
 | OSS CAD Suite (yosys, yosys-smtbmc, yices, btormc, Icarus Verilog, Verilator, nextpnr-himbaechel, gowin_pack) | Simulation, proofs, build |
-| naken_asm | `run_cpu_tests.py`, `run_board_tb.py`, `board.py irq` and `ram`, `build.py system` and `iotest` |
-| g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py` |
+| naken_asm | `run_cpu_tests.py`, `run_board_tb.py`, `board.py irq` and `ram`, `build.py system`, `iotest` and `monitor`, the runners and tools of the monitor |
+| g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py`, `tb/run_lcd_tb.py` |
 | MSVC 2022 Build Tools | `tb/run_cpu_tests.py` (Klaus model) |
 | openFPGALoader | Board tests |
 | pyserial | Board tests |
@@ -55,7 +58,7 @@ Set a variable when your tool or data is not in the default place.
 | `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu` | `C:\oss-cad-suite` |
 | `OSS_CAD` | `tb/run_cpu_tests.py`, `tb/run_board_tb.py`, `tools/make_vectors.py` | `C:\oss-cad-suite` |
 | `NAKEN_ASM` | naken_asm | PATH. But `run_cpu_tests.py` does not look on the PATH: set this variable for it, unless naken_asm is in its default folder (see the script) |
-| `SST_GXX` | g++ for the two Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
+| `SST_GXX` | g++ for the three Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
 | `VCVARS64` | `vcvars64.bat` of MSVC | The BuildTools 2022 folder |
 | `KLAUS_SRC` | Klaus Dormann sources | A folder next to the repo (see the script) |
 | `KLAUS_IMAGES` | Klaus memory images (`.hex`) | A folder outside the repo (see the script) |
@@ -265,6 +268,37 @@ SingleStepTests. It does not need the board.
 
 **Does not check:** synthesis, timing or the real board.
 
+### HDMI monitor
+
+```
+python tb/run_monitor_tb.py
+python tb/run_link_tb.py
+python tb/run_lcd_tb.py
+python tb/run_control_tb.py
+python tb/run_disasm_tb.py
+python tb/check_debug_port.py
+```
+
+**Needs:** Icarus Verilog and naken_asm. `run_lcd_tb.py` also needs Verilator and g++.
+
+| Runner | What it shows | Time |
+|---|---|---|
+| `run_monitor_tb.py` | Each character of page 1 is right after each instruction, also on the HDMI pins. The sync times. The CPU gives the same results with and without stops | 8 min |
+| `run_link_tb.py` | The serial link, each key of `monitor.py`, all tests of `monitor_board.py`, the buttons and the demo work on the simulated design | 3 min |
+| `run_lcd_tb.py` | Page 2: each character, and each pixel of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 6 min |
+| `run_control_tb.py` | Breakpoints, steps, speeds, buttons, and interrupts at each clock | 3 min |
+| `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
+| `check_debug_port.py` | Without the debug port, `src/w65c832.v` is the same as before | 1 s |
+
+Run one runner after the other. `run_cpu_tests.py` deletes the folder `tb/build` of all of
+them. All 5 runners also test planted defects: 39, 26, 32, 35 and 24.
+
+The programs run complete and not changed in `run_lcd_tb.py`. The real PC tool loads them.
+The bench reads the picture at the input of the HDMI encoder. The HDMI pins are tested with
+another program, because that simulation is too slow for a complete picture.
+
+**Does not check:** a real screen, the cable, the USB serial port, or a real SD card.
+
 ## Self tests: does the test catch a broken core?
 
 These break **copies** of the source on purpose. `src/` does not change.
@@ -343,8 +377,19 @@ Where the expected values come from:
 | 65,536 random tests in the 65832 modes | The reference model in `tb_65832.v`. It follows the [CPU rules](w65c832-rules.md) of this project |
 | Decimal and block moves | Python code in `make_vectors.py`. The bench `vectors` compares it with SingleStepTests for 8 and 16 bits. For 32 bit decimal there is no outside test |
 
-> **Warning:** `iotest_board.py` drives the header pins. Take the SD card out and
-> connect nothing to the pins first.
+> **Warning:** `iotest_board.py` drives the header pins. Take the SD card out, unplug
+> the HDMI cable, and connect nothing to the pins first.
+
+### HDMI monitor on the board
+
+```
+python tools/board.py load build/monitor.fs
+python tools/monitor_board.py
+```
+
+It runs 13 tests of the link, the memory, steps, breakpoints, interrupts, speeds and both
+pages (also a text LCD). It cannot see the HDMI signal or the color LCD: look at the screen.
+There is no result from a real board yet. In simulation all 13 tests pass.
 
 ## Known limits
 

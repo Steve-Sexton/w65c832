@@ -1,6 +1,7 @@
 # Tang Nano 20K: memory
 
-**Short answer:** the `system` design uses 5 of 46 block RAMs. 41 are free.
+**Short answer:** the `system` design uses 5 of 46 block RAMs. 41 are free. The HDMI
+design `monitor` uses the most: 38. 8 are free.
 The SDRAM and the SPI flash are not used.
 
 Units: KB = 1024 bytes. MB = 1024 KB. Kbit = 1024 bits. Mbit = 1024 Kbit.
@@ -11,6 +12,10 @@ Units: KB = 1024 bytes. MB = 1024 KB. Kbit = 1024 bits. Mbit = 1024 Kbit.
 | `iotest` | 5 of 46 (10.9%) | 41 (89.1%) | 0 of 648 (0.0%) | 648 (100.0%) |
 | `cputest` | 32 of 46 (69.6%) | 14 (30.4%) | 0 of 648 (0.0%) | 648 (100.0%) |
 | `sst` | 0 of 46 (0.0%) | 46 (100.0%) | 84 of 648 (13.0%) | 564 (87.0%) |
+| `monitor` | 38 of 46 (82.6%) | 8 (17.4%) | 24 of 648 (3.7%) | 624 (96.3%) |
+| `hdmitest` | 5 of 46 (10.9%) | 41 (89.1%) | 0 of 648 (0.0%) | 648 (100.0%) |
+
+The picture shows the first four designs.
 
 ![Used and free block RAM and distributed RAM for each design, the CPU address ranges and the memory behind each one, and the unused SDRAM and SPI flash](images/fpga-memory.svg)
 
@@ -20,11 +25,11 @@ See also: [FPGA fabric](fpga-fabric.md) and [pins](fpga-pins.md).
 
 | Memory | Where | Size | Used by this project | Free |
 |---|---|---|---|---|
-| Block RAM (BSRAM) | In the FPGA | 46 blocks of 18 Kbit = 828 Kbit | Yes: `system`, `iotest`, `cputest` | See the table above |
-| Distributed RAM (SSRAM) | In the FPGA, made from LUTs | 41,472 bits (40.5 Kbit) | Yes: `sst` only | 36,096 bits in `sst`, all in the others |
+| Block RAM (BSRAM) | In the FPGA | 46 blocks of 18 Kbit = 828 Kbit | Yes: all but `sst` | See the table above |
+| Distributed RAM (SSRAM) | In the FPGA, made from LUTs | 41,472 bits (40.5 Kbit) | Yes: `sst` and `monitor` | 36,096 bits in `sst`, 39,936 in `monitor`, all in the others |
 | SDRAM | In the GW2AR chip package | 64 Mbit (8 MB), 32 bits wide | No | All |
 | SPI flash | On the board | 64 Mbit (8 MB) | No. The project does not read or write it | Not checked: its content is not known |
-| microSD slot | On the board | Set by the card | `system`: yes. Others: no | Set by the card |
+| microSD slot | On the board | Set by the card | `system` and `monitor`: yes. Others: no | Set by the card |
 
 Notes:
 
@@ -51,6 +56,16 @@ are a 9th bit for each byte. A block that is only partly filled is still used.
 | | **Total** | **5** | **90 Kbit** | **68 Kbit** |
 | `cputest` | RAM, 64 KB (32 parts of 2 KB) | 32 | 576 Kbit | 512 Kbit |
 | `sst` | Nothing | 0 | 0 | 0 |
+| `monitor` | RAM, 8 KB | 4 | 72 Kbit | 64 Kbit |
+| | Program, 32 KB (2 parts of 16 KB) | 16 | 288 Kbit | 256 Kbit |
+| | Text and colors of the screen, 2 pages | 4 | 72 Kbit | 63 Kbit |
+| | Font | 2 | 36 Kbit | 32 Kbit |
+| | Picture of the color LCD, 96 x 64 x 16 bit | 6 | 108 Kbit | 96 Kbit |
+| | Tables of the painter and the disassembler | 3 | 54 Kbit | 48 Kbit |
+| | Text of the program, for the screen and for the PC | 2 | 36 Kbit | 32 Kbit |
+| | SD card page buffer, 512 bytes | 1 | 18 Kbit | 4 Kbit |
+| | **Total** | **38** | **684 Kbit** | **595 Kbit** |
+| `hdmitest` | Text, colors and font | 5 | 90 Kbit | 80 Kbit |
 
 Small memories in `sst`:
 
@@ -77,7 +92,11 @@ The CPU has 24 address bits, so it can address 16 MB (16,384 KB).
 - No card: a read from the SD range waits and does not end.
 - In `iotest`, the card model computes each byte. It does not store them.
 
-The other two designs:
+`monitor`: the same addresses, with other memory. RAM is 8 KB, repeated 2 times. 0x004000 to
+0x007FFF and 0x00C000 to 0x00FFFF are program memory, 16 KB each, that the PC loads. The SD
+card answers from 0x010000. See [hdmi-monitor.md](hdmi-monitor.md#memory-of-the-monitor-design).
+
+The other two designs with a CPU:
 
 - `cputest`: 64 KB of RAM answers in every bank. Address bits 23 to 16 are not
   used for data. No SD card.
@@ -105,6 +124,7 @@ still build and meet the 27 MHz timing.
 | `system`, `iotest` | 41 | 82 KB |
 | `cputest` | 14 | 28 KB (92 KB in total, so 128 KB does not fit) |
 | `sst` | 46 | 92 KB |
+| `monitor` | 8 | 16 KB |
 
 - In `system`, RAM and ROM can each grow from 4 KB to 16 KB and stay in their
   address windows. This needs 12 more blocks (17 used, 29 free). It also needs
@@ -119,6 +139,7 @@ Run these in Git Bash, in `tangnano20k`.
 1. Build all designs. Each output line shows the BSRAM count.
 
        python build.py
+       python build.py monitor hdmitest
 
 2. Read the block RAM and distributed RAM counts from the nextpnr reports.
 
@@ -140,4 +161,4 @@ One `RAM16SDP4` is one distributed RAM unit (16 x 4 = 64 bits).
   block RAM, distributed RAM, SDRAM, SPI flash, card slot.
 - [Sipeed schematics](https://dl.sipeed.com/shareURL/TANG/Nano_20K/2_Schematic):
   SPI flash.
-- Used counts: nextpnr reports of the builds of 2026-12-24.
+- Used counts: nextpnr reports of the builds of 2026-12-24 and 2026-12-25.

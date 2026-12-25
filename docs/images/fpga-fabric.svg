@@ -9,24 +9,24 @@
 <text x="30" y="110" font-size="16" font-weight="bold">LUT4 positions (logic, ALU and LUT RAM). Total: 20,736</text>
 <text x="30" y="137" font-size="14" >system</text>
 <rect x="110" y="122" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="122" width="154.2" height="20" fill="#1d4ed8"/>
-<text x="645" y="137" font-size="14" font-weight="bold">used 6,149 (30%)</text>
-<text x="815" y="137" font-size="14" >free 14,587 (70%)</text>
+<rect x="110" y="122" width="151.9" height="20" fill="#1d4ed8"/>
+<text x="645" y="137" font-size="14" font-weight="bold">used 6,056 (29%)</text>
+<text x="815" y="137" font-size="14" >free 14,680 (71%)</text>
 <text x="30" y="163" font-size="14" >cputest</text>
 <rect x="110" y="148" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="148" width="168.8" height="20" fill="#1d4ed8"/>
-<text x="645" y="163" font-size="14" font-weight="bold">used 6,733 (32%)</text>
-<text x="815" y="163" font-size="14" >free 14,003 (68%)</text>
+<rect x="110" y="148" width="167.7" height="20" fill="#1d4ed8"/>
+<text x="645" y="163" font-size="14" font-weight="bold">used 6,687 (32%)</text>
+<text x="815" y="163" font-size="14" >free 14,049 (68%)</text>
 <text x="30" y="189" font-size="14" >sst</text>
 <rect x="110" y="174" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="174" width="261.2" height="20" fill="#1d4ed8"/>
-<text x="645" y="189" font-size="14" font-weight="bold">used 10,414 (50%)</text>
-<text x="815" y="189" font-size="14" >free 10,322 (50%)</text>
+<rect x="110" y="174" width="260.0" height="20" fill="#1d4ed8"/>
+<text x="645" y="189" font-size="14" font-weight="bold">used 10,368 (50%)</text>
+<text x="815" y="189" font-size="14" >free 10,368 (50%)</text>
 <text x="30" y="215" font-size="14" >iotest</text>
 <rect x="110" y="200" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="200" width="171.5" height="20" fill="#1d4ed8"/>
-<text x="645" y="215" font-size="14" font-weight="bold">used 6,837 (33%)</text>
-<text x="815" y="215" font-size="14" >free 13,899 (67%)</text>
+<rect x="110" y="200" width="171.7" height="20" fill="#1d4ed8"/>
+<text x="645" y="215" font-size="14" font-weight="bold">used 6,847 (33%)</text>
+<text x="815" y="215" font-size="14" >free 13,889 (67%)</text>
 <text x="30" y="260" font-size="16" font-weight="bold">Flip-flops. Total: 15,552</text>
 <text x="30" y="287" font-size="14" >system</text>
 <rect x="110" y="272" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
@@ -56,9 +56,9 @@
 <text x="815" y="437" font-size="14" >free 14,080 (91%)</text>
 <text x="30" y="463" font-size="14" >cputest</text>
 <rect x="110" y="448" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="448" width="51.1" height="20" fill="#1d4ed8"/>
-<text x="645" y="463" font-size="14" font-weight="bold">used 1,528 (10%)</text>
-<text x="815" y="463" font-size="14" >free 14,024 (90%)</text>
+<rect x="110" y="448" width="51.0" height="20" fill="#1d4ed8"/>
+<text x="645" y="463" font-size="14" font-weight="bold">used 1,524 (10%)</text>
+<text x="815" y="463" font-size="14" >free 14,028 (90%)</text>
 <text x="30" y="489" font-size="14" >sst</text>
 <rect x="110" y="474" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
 <rect x="110" y="474" width="58.2" height="20" fill="#1d4ed8"/>
@@ -66,9 +66,9 @@
 <text x="815" y="489" font-size="14" >free 13,812 (89%)</text>
 <text x="30" y="515" font-size="14" >iotest</text>
 <rect x="110" y="500" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
-<rect x="110" y="500" width="61.1" height="20" fill="#1d4ed8"/>
-<text x="645" y="515" font-size="14" font-weight="bold">used 1,828 (12%)</text>
-<text x="815" y="515" font-size="14" >free 13,724 (88%)</text>
+<rect x="110" y="500" width="60.6" height="20" fill="#1d4ed8"/>
+<text x="645" y="515" font-size="14" font-weight="bold">used 1,812 (12%)</text>
+<text x="815" y="515" font-size="14" >free 13,740 (88%)</text>
 <text x="30" y="560" font-size="16" font-weight="bold">Block RAM (BSRAM blocks). Total: 46</text>
 <text x="30" y="587" font-size="14" >system</text>
 <rect x="110" y="572" width="520" height="20" fill="#dbeafe" stroke="#475569"/>
