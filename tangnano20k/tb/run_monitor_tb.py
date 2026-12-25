@@ -5,12 +5,12 @@
   python run_monitor_tb.py <text>      only jobs with this text in their line
 
   pins             each port in the .cst file is on its pin, and there is no other
-  tb_video_timing  sync and picture times of 640 x 480 at 60 Hz
+  tb_video_timing  sync and picture times of 1440 x 900 at 60 Hz
   tb_tmds_encoder  all byte values against the DVI rules
   tb_hdmi_phy      the serializer sends each symbol, bit 0 first
-  tb_hdmi_test     hdmitest. The bench reads the HDMI pins as a monitor does. Each of the
-                   2400 characters must be the one of tools/layout.py. With S2 down: each
-                   pixel of the 8 color bars
+  tb_hdmi_test     hdmitest. The bench reads the HDMI pins as a monitor does. Each dot of
+                   the 2400 characters of tools/layout.py, of the white frame and of the 3
+                   test fields must be right. With S2 down: each dot of the 8 color bars
   tb_hold          the debug port of the CPU: a program with stops does the same as
                    without them, with an interrupt at each instruction
   tb_monitor       the monitor without the video: after each instruction, the text and
@@ -42,7 +42,9 @@ import lcd_models  # noqa: E402
 import run_disasm_tb  # noqa: E402  (its model of the disassembler)
 
 SOURCES = build.BUILDS["hdmitest"][2]
-FONT = ["rtl/video/font_0.hex", "rtl/video/font_1.hex"]
+FONT = ["rtl/video/font_%d.hex" % n for n in range(8)]
+WIDTH, HEIGHT = 1440, 900               # dots
+CELL_W, CELL_H = 18, 30                 # of a character
 # The ports of the design. No header pin.
 PINS = {"clk": 4, "s2": 87, **{"led_n[%d]" % n: 15 + n for n in range(6)},
         "tmds_clk_p": 33, "tmds_clk_n": 34, "tmds_d_p[0]": 35, "tmds_d_n[0]": 36,
@@ -56,16 +58,13 @@ BARS = [0x000000, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0x
 UNITS = {"tb_video_timing": "video_timing.v", "tb_tmds_encoder": "tmds_encoder.v",
          "tb_hdmi_phy": "hdmi_phy.v"}
 PHY, TMDS, TIMING = ("rtl/video/" + n for n in ("hdmi_phy.v", "tmds_encoder.v", "video_timing.v"))
-TEXT_FILE = "build/page1_text_1.hex"          # rows 16 to 29
-COLORS = """  out_red   <= s2_sync[1] ? { 8 { bar[2] } } : red;
-  out_green <= s2_sync[1] ? { 8 { bar[1] } } : green;
-  out_blue  <= s2_sync[1] ? { 8 { bar[0] } } : blue;
-"""
-SWAPPED = COLORS.replace("out_red ", "out_x ").replace("out_blue", "out_red ").replace("out_x ", "out_blue")
+TEXT_FILE = "build/page1_text_0.hex"          # rows 0 to 24
+TOP, TEXT = "rtl/hdmi_test_top.v", "rtl/video/text_core.v"
+SWAPPED = TOP, "{ out_red, out_green, out_blue } <=", "{ out_blue, out_green, out_red } <="
 WRONG_CELL = 22, 10     # row and column of the "R" of "REP #30"
-EXTRA_LINE = TIMING, "V_BP     = 33", "V_BP     = 34"
-H_POLARITY = TIMING, "H_POL    = 0", "H_POL    = 1"
-V_POLARITY = TIMING, "V_POL    = 0", "V_POL    = 1"
+EXTRA_LINE = TIMING, "V_BP = 17", "V_BP = 18"
+H_POLARITY = TIMING, "H_POL = 1", "H_POL = 0"
+V_POLARITY = TIMING, "V_POL = 0", "V_POL = 1"
 # (what is wrong, (file, text, new text), bench or view, checks that must fail)
 DEFECTS = [
     ("serializer bits 7 and 8 swapped", (PHY, ".D7 (symbols[i * 10 + 7]), .D8 (symbols[i * 10 + 8])",
@@ -79,8 +78,12 @@ DEFECTS = [
     ("hsync polarity", H_POLARITY, "page", {"hsync"}),
     # The bench finds the start of the frame with this sync, so it sees all of these.
     ("vsync polarity", V_POLARITY, "page", {"vsync", "frame", "picture", "leds"}),
-    ("red and blue swapped", ("rtl/hdmi_test_top.v", COLORS, SWAPPED), "page", {"picture"}),
-    ("red and blue swapped", ("rtl/hdmi_test_top.v", COLORS, SWAPPED), "bars", {"picture"}),
+    ("red and blue swapped", SWAPPED, "page", {"picture"}),
+    ("red and blue swapped", SWAPPED, "bars", {"picture"}),
+    ("the glyphs are one line too low", (TEXT, "GLYPH_SKIP = 2", "GLYPH_SKIP = 1"), "page", {"picture"}),
+    ("the glyphs are mirrored", (TEXT, "dots5[~dot5]", "dots5[dot5]"), "page", {"picture"}),
+    ("the frame has no right side", (TOP, " || x == WIDTH - 1", ""), "page", {"picture"}),
+    ("a test field starts one dot too late", (TOP, "x >= 64 * CELL_W", "x > 64 * CELL_W"), "page", {"row 28 column 64"}),
     ("one wrong character", (TEXT_FILE, None, None), "page", {"row %d column %d" % WRONG_CELL}),
 ]
 
@@ -92,25 +95,61 @@ def pins(text, ports):
                   if found.get(port) != ports.get(port))
 
 
-def characters(frame, page):
-    """(row, column) of each character of the frame that is not the one of the page."""
-    font = []
-    for name in FONT:
-        with open(os.path.join(HERE, name)) as fp:
-            font += [int(line, 16) for line in fp]
-    wrong = []
+FONT_WORDS = []
+
+
+def glyph(code):
+    """The dots of a character: 30 lines of 18 dots. The line drawing codes go on to the edges."""
+    if not FONT_WORDS:
+        for name in FONT:
+            with open(os.path.join(HERE, name)) as fp:
+                FONT_WORDS.extend(int(line, 16) for line in fp)
+    lines = []
+    for word in FONT_WORDS[code * 32 + 2:code * 32 + 32]:
+        dots = [word >> 15 - x & 1 for x in range(16)]
+        left, right = (dots[0], dots[15]) if 0xB0 <= code < 0xE0 else (0, 0)
+        lines.append((left, *dots, right))
+    return lines
+
+
+def drawn(page):
+    """The dots that the screen must show: a list of colors for each line."""
+    cells = {}
+    picture = []
     for row in range(layout.ROWS):
+        lines = [[] for _ in range(CELL_H)]
         for column in range(layout.COLUMNS):
-            color = page.attr[row][column]
-            code = ord(page.text[row][column])
-            for y in range(16):
-                dots = font[code * 16 + y]
-                want = [PALETTE[color & 15 if dots >> 7 - x & 1 else color >> 4] for x in range(8)]
-                start = (row * 16 + y) * 640 + column * 8
-                if frame[start:start + 8] != want:
-                    wrong.append((row, column))
-                    break
-    return wrong
+            key = page.text[row][column], page.attr[row][column]
+            if key not in cells:
+                colors = PALETTE[key[1] >> 4], PALETTE[key[1] & 15]
+                cells[key] = [[colors[dot] for dot in line] for line in glyph(ord(key[0]))]
+            for line, dots in zip(lines, cells[key]):
+                line += dots
+        picture += lines
+    return picture
+
+
+def test_picture():
+    """The same for hdmitest: page 1, the 3 test fields and the white frame."""
+    picture = drawn(layout.page1())
+    for y in range(28 * CELL_H, 29 * CELL_H):
+        for x in range(56 * CELL_W, WIDTH):
+            column = x // CELL_W
+            dot = x & 1 if column < 63 else y & 1 if 64 <= column < 71 else (x ^ y) & 1 if column >= 72 else 0
+            picture[y][x] = 0xFFFFFF * dot
+    for y, line in enumerate(picture):
+        line[0] = line[-1] = 0xFFFFFF
+        if y in (0, HEIGHT - 1):
+            line[:] = [0xFFFFFF] * WIDTH
+    return picture
+
+
+def characters(frame, picture):
+    """(row, column) of each character of the frame with a dot that is not the one of the picture."""
+    return [(row, column) for row in range(layout.ROWS) for column in range(layout.COLUMNS)
+            if any(frame[y * WIDTH + column * CELL_W:y * WIDTH + (column + 1) * CELL_W]
+                   != picture[y][column * CELL_W:(column + 1) * CELL_W]
+                   for y in range(row * CELL_H, (row + 1) * CELL_H))]
 
 
 def read_frame(work):
@@ -132,7 +171,7 @@ def prepare(number, change):
             text = fp.read()
         if change[0] == TEXT_FILE:
             lines = text.split("\n")
-            cell = WRONG_CELL[0] * 128 + WRONG_CELL[1] - 2048
+            cell = WRONG_CELL[0] * layout.COLUMNS + WRONG_CELL[1]
             lines[cell] = "%02x" % (int(lines[cell], 16) + 1)
             new = "\n".join(lines)
         else:
@@ -173,13 +212,13 @@ def screen(number, view, change):
         return failed | {"no result"}, "no result"
     frame = read_frame(work)
     if view == "page":
-        wrong = characters(frame, layout.page1())
-        note = "%d of 2400 characters wrong" % len(wrong)
+        wrong = characters(frame, test_picture())
+        note = "%d of 2400 characters with a wrong dot" % len(wrong)
         failed |= {"row %d column %d" % cell for cell in wrong} if len(wrong) < 10 else {"picture"}
     else:
-        wrong = sum(pixel != BARS[n % 640 // 80] for n, pixel in enumerate(frame))
-        wrong += abs(len(frame) - 640 * 480)
-        note = "%d of 307200 pixels of the bars wrong" % wrong
+        wrong = sum(pixel != BARS[n % WIDTH // (WIDTH // 8)] for n, pixel in enumerate(frame))
+        wrong += abs(len(frame) - WIDTH * HEIGHT)
+        note = "%d of %d dots of the bars wrong" % (wrong, WIDTH * HEIGHT)
         failed |= {"picture"} if wrong else set()
     return failed, note + (", sync and symbols right" if passed else "")
 
@@ -243,6 +282,7 @@ MONITOR_DEFECTS = [
                                     "  sep #0x20              ; 8 bit A"), 3),
     ("the painter starts at line 0", (CONTROL, "vblank_sync[1] && !vblank_sync[2]", "!vblank_sync[1] && vblank_sync[2]"),
      STOPS[0]),
+    ("the picture reads the text while the painter writes it", (TEXT, "vb0 ? 12'd4095 : place0", "place0"), STOPS[0]),
     ("the PC gets a byte from a clock with a write", ("rtl/monitor_top.v", "screen_read <= !text_write;", "screen_read <= 1;"),
      STOPS[0]),
     ("yellow at full speed", (VALUES, "changed = p_full ? 28'd0 :", "changed ="), 3),
@@ -538,19 +578,21 @@ def pins_run(number, program, args, change=None, prepare=None):
         prepare(work)
     compile_monitor(work, "tb_monitor_pins", LOG + RTL + [os.path.join(TB, "hdmi_screen.v"),
                                                           os.path.join(TB, "gowin_prims_sim.v")])
-    failed, _ = run_bench(work, "tb_monitor_pins", *args)
+    failed, text = run_bench(work, "tb_monitor_pins", *args)
     v = list(screens(work))[-1][0]
     if failed or v is None:
         return failed or ["no values"], None, work
     page = drawing(v)
     # rtl/monitor_window.v puts the color LCD over these characters.
-    wrong = [(row, col) for row, col in characters(read_frame(work), page)
+    wrong = [(row, col) for row, col in characters(read_frame(work), drawn(page))
              if v.page == 1 or not (0 <= row - layout.LCD_ROW < 16 and 0 <= col - layout.LCD_COLUMN < 48)]
     if wrong:
-        failed.append("%d of 2400 characters wrong, first at row %d column %d" % (len(wrong), *wrong[0]))
+        failed.append("%d of 2400 characters with a wrong dot, first at row %d column %d" % (len(wrong), *wrong[0]))
     with open(os.path.join(work, "link.hex")) as fp:
         got = [int(line, 16) for line in fp]
     want = [ord(c) for row in page.text for c in row] + [color for row in page.attr for color in row]
+    v.painter = "painter ready %s clocks after the start of the blank, picture after %s" % re.search(
+        r"painter: last write (\d+) .* after (\d+)", text).groups()
     if got != [ord("D")] + want:
         failed.append("the PC reads another screen: %d bytes wrong" % (sum(a != b for a, b in zip(got[1:], want))))
     return failed, v, work
@@ -563,7 +605,7 @@ def monitor_pins(number, stop, e16, e8, change=None):
     if (v.e16, v.e8) != (e16, e8):
         failed.append("not the wanted mode")
     return failed, "E16 = %d, E8 = %d, PC = %04X: %s" % (
-        v.e16, v.e8, v.pc, ". ".join(failed) or "0 of 2400 characters wrong")
+        v.e16, v.e8, v.pc, ". ".join(failed) or "each dot of 2400 characters right, " + v.painter)
 
 
 def main():

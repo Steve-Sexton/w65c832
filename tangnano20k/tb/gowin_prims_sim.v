@@ -23,6 +23,7 @@ module OSER10 (D9, D8, D7, D6, D5, D4, D3, D2, D1, D0, FCLK, PCLK, RESET, Q);
     reg [9:0] hold = 10'd0;       // PCLK-domain capture register
     reg [9:0] cur  = 10'd0;       // word being shifted out
     integer   idx  = 0;
+    reg       stop = 0;           // a bench can stop the serializer to save time
     initial Q = 1'b0;
 
     always @(posedge PCLK or posedge RESET)
@@ -31,7 +32,7 @@ module OSER10 (D9, D8, D7, D6, D5, D4, D3, D2, D1, D0, FCLK, PCLK, RESET, Q);
 
     // Every FCLK edge sends one bit. Evaluate slightly after the edge so the
     // PCLK capture (which shares an edge with FCLK) has settled.
-    always @(FCLK) begin
+    always @(FCLK) if (!stop) begin
         #0.05;
         if (RESET) begin
             idx = 0;

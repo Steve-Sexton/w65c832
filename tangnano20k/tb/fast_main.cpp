@@ -6,12 +6,14 @@
 //   7            print the number of clocks since the start
 #include "Vmonitor_top.h"
 #include "Vmonitor_top__Dpi.h"
+#include "Vmonitor_top___024root.h"
 #include "verilated.h"
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <vector>
 
+#define PIXEL_CLOCK top->rootp->monitor_top__DOT__video_clocks_0__DOT__pixel_clock
 static const int LIMIT = 4000000;
 static int BIT;                                  // LINK_CLKS_PER_BIT of the design
 static Vmonitor_top *top;
@@ -25,8 +27,13 @@ void frame_end() { complete.swap(frame); frame.clear(); frames++; }
 
 static void tick() {
   static int count = 0, bits = 0;               // of the byte that comes in
+  static int phase = 0;
   top->clk = 1; top->eval();
-  top->clk = 0; top->eval();
+  // 89.1 MHz and 27 MHz: 33 pixel clocks in 10 clocks.
+  for (phase += 33; phase >= 10; phase -= 10) {
+    PIXEL_CLOCK = 1; top->eval();
+    PIXEL_CLOCK = 0; top->clk = 0; top->eval();
+  }
   clocks++;
   if (count == 0) {
     if (!top->uart_tx) count = 1;

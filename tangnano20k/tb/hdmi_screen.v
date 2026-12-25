@@ -1,6 +1,6 @@
 // A screen on the HDMI pins, for the benches of the HDMI designs: it gets its bit clock
 // from the TMDS clock pins, finds the symbols, decodes them, measures the sync of
-// 640 x 480 at 60 Hz, and keeps one full frame.
+// 1440 x 900 at 60 Hz, and keeps one full frame.
 //   in_frame  a frame started
 //   done      it is complete
 // The task finish writes it to frame.hex (one RGB value in each line) and prints a line
@@ -11,6 +11,11 @@ module hdmi_screen(
   output reg in_frame = 0, output reg done = 0
 );
 
+localparam H_ACTIVE = 1440, H_FP = 48, H_SYNC = 32, H_BP = 80;       // dots
+localparam V_ACTIVE = 900,  V_FP = 3,  V_SYNC = 6,  V_BP = 17;       // lines
+localparam H_BLANK = H_FP + H_SYNC + H_BP, H_TOTAL = H_ACTIVE + H_BLANK;
+localparam V_TOTAL = V_ACTIVE + V_FP + V_SYNC + V_BP;
+
 // One counter for each kind of error.
 integer bad_pair = 0, bad_blank = 0, bad_de = 0, bad_hsync = 0, bad_vsync = 0;
 integer bad_line = 0, bad_frame = 0, bad_clock = 0;
@@ -18,7 +23,7 @@ integer bad_line = 0, bad_frame = 0, bad_clock = 0;
 realtime rose = 0, period = 0;
 reg locked = 0;
 always @(posedge clk_p) begin
-  if (locked && (period < 39.48 || period > 39.88)) bad_clock = bad_clock + 1;
+  if (locked && (period < 11.17 || period > 11.28)) bad_clock = bad_clock + 1;
   period = $realtime - rose;
   rose = $realtime;
 end
@@ -39,7 +44,7 @@ endfunction
 // the symbol edge.
 reg [9:0] w0 = 0, w1 = 0, w2 = 0;
 integer bits = 0, phase = 0, good = 0, i;
-always @(posedge clk_p) if (period > 30) begin
+always @(posedge clk_p) if (period > 8 && period < 20) begin     // not the first edge
   #(period / 20.0);
   for (i = 0; i < 10; i = i + 1) begin
     if (i != 0) #(period / 10.0);
@@ -63,10 +68,10 @@ end
 
 // Times in symbols (pixels). The first frame is not complete, so only its sync
 // starts the measurement: in_frame.
-integer now = 0, hs_fell = 0, vs_fell = 0, de_rose = 0, de_fell = 0, hs_rose = 0;
+integer now = 0, hs_on = 0, hs_off = 0, vs_fell = 0, de_rose = 0, de_fell = 0;
 integer lines = 0, h_syncs = 0;
-reg hs = 1, vs = 1, de = 0, hs_last = 1, vs_last = 1, de_last = 0;
-reg [23:0] frame [0:640 * 480 - 1];
+reg hs = 0, vs = 1, de = 0, hs_last = 0, vs_last = 1, de_last = 0;    // hs: 1 = pulse. vs: 0 = pulse
+reg [23:0] frame [0:H_ACTIVE * V_ACTIVE - 1];
 
 task symbol;
   begin
@@ -80,8 +85,8 @@ task symbol;
     // The frame starts with the vertical sync, which comes with a horizontal line start.
     if (!vs && vs_last) begin
       if (in_frame) begin
-        if (now - vs_fell != 800 * 525 || lines != 480 || h_syncs != 525) bad_frame = bad_frame + 1;
-        if (now - de_fell != 160 + 10 * 800) bad_vsync = bad_vsync + 1;
+        if (now - vs_fell != H_TOTAL * V_TOTAL || lines != V_ACTIVE || h_syncs != V_TOTAL) bad_frame = bad_frame + 1;
+        if (now - de_fell != H_BLANK + V_FP * H_TOTAL) bad_vsync = bad_vsync + 1;
         done = 1;
       end
       in_frame = 1;
@@ -90,26 +95,26 @@ task symbol;
       vs_fell = now;
     end
     if (in_frame) begin
-      if (vs && !vs_last && now - vs_fell != 2 * 800) bad_vsync = bad_vsync + 1;
-      if (!hs && hs_last) begin
-        if (h_syncs > 0 && now - hs_fell != 800) bad_hsync = bad_hsync + 1;
-        if (lines > 0 && now - de_fell < 160 && now - de_fell != 16) bad_hsync = bad_hsync + 1;
-        h_syncs = h_syncs + 1;
-        hs_fell = now;
-      end
+      if (vs && !vs_last && now - vs_fell != V_SYNC * H_TOTAL) bad_vsync = bad_vsync + 1;
       if (hs && !hs_last) begin
-        if (h_syncs > 0 && now - hs_fell != 96) bad_hsync = bad_hsync + 1;
-        hs_rose = now;
+        if (h_syncs > 0 && now - hs_on != H_TOTAL) bad_hsync = bad_hsync + 1;
+        if (lines > 0 && now - de_fell < H_BLANK && now - de_fell != H_FP) bad_hsync = bad_hsync + 1;
+        h_syncs = h_syncs + 1;
+        hs_on = now;
+      end
+      if (!hs && hs_last) begin
+        if (h_syncs > 0 && now - hs_on != H_SYNC) bad_hsync = bad_hsync + 1;
+        hs_off = now;
       end
       if (de && !de_last) begin
-        if (now - hs_rose != 48) bad_hsync = bad_hsync + 1;
-        if (lines == 0 && now - vs_fell != (2 + 33) * 800) bad_vsync = bad_vsync + 1;
+        if (now - hs_off != H_BP) bad_hsync = bad_hsync + 1;
+        if (lines == 0 && now - vs_fell != (V_SYNC + V_BP) * H_TOTAL) bad_vsync = bad_vsync + 1;
         de_rose = now;
       end
-      if (de && lines < 480 && now - de_rose < 640 && !done)
-        frame[lines * 640 + now - de_rose] = { decode(w2), decode(w1), decode(w0) };
+      if (de && lines < V_ACTIVE && now - de_rose < H_ACTIVE && !done)
+        frame[lines * H_ACTIVE + now - de_rose] = { decode(w2), decode(w1), decode(w0) };
       if (!de && de_last) begin
-        if (now - de_rose != 640) bad_line = bad_line + 1;
+        if (now - de_rose != H_ACTIVE) bad_line = bad_line + 1;
         lines = lines + 1;
         de_fell = now;
       end

@@ -1,7 +1,7 @@
 // The whole HDMI test design, from the 27 MHz clock to the HDMI pins. hdmi_screen.v
 // writes a frame to frame.hex. run_monitor_tb.py compares it with the page or the bars.
 //   +bars    S2 is down
-//   +short   start at line 488, near the end of a frame, to save half of the time
+//   +short   start at line 901, near the end of a frame, to save half of the time
 `timescale 1ns/1ps
 module tb_hdmi_test;
 reg clk = 0;
@@ -23,7 +23,7 @@ initial begin
   #100 if (led_n !== 6'b111111) bad_led = bad_led + 1;
   if ($test$plusargs("short")) begin
     @(negedge dut.reset);
-    dut.video_core_0.u_timing.vcount = 488;
+    dut.text_core_0.u_timing.vcount = 901;
   end
   wait (in_frame);
   if (led_n !== 6'b111101) bad_led = bad_led + 1;

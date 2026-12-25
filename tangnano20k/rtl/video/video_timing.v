@@ -1,71 +1,64 @@
-// video_timing.v - raster timing generator (default VESA/CEA 640x480 @ 60 Hz).
+// The raster: 1440 x 900 at 60 Hz with a short blank (VESA CVT, reduced blanking). All
+// outputs come from flip-flops and tell of the same dot.
 //
-// hcount/vcount are registered counters. hsync/vsync/de/vblank are registered
-// too and describe the SAME pixel as (hcount, vcount) - all outputs are
-// aligned ("pipeline stage 0" of the video core).
+// 1600 x 926 dots in total. hsync: 32 dots, 48 dots after the picture, active high. vsync:
+// 6 lines, 3 lines after the picture, active low. With 89.1 MHz: 60.1 pictures each second.
 //
-// 640x480@60: 800 x 525 total, 25.175 MHz nominal (25.2 MHz used here),
-// hsync 96 px after a 16 px front porch, vsync 2 lines after a 10 line
-// front porch; both syncs are active LOW (negative polarity).
-// From the TangNano9K project (MIT, Copyright (c) 2026 Steve Sexton, see LICENSE).
-`timescale 1ns / 1ps
+// From the TangNano9K project (MIT, Copyright (c) 2026 Steve Sexton, see LICENSE), with
+// other values, and less logic between the flip-flops.
 `default_nettype none
-
-module video_timing #(
-    parameter H_ACTIVE = 640,
-    parameter H_FP     = 16,
-    parameter H_SYNC   = 96,
-    parameter H_BP     = 48,
-    parameter V_ACTIVE = 480,
-    parameter V_FP     = 10,
-    parameter V_SYNC   = 2,
-    parameter V_BP     = 33,
-    parameter H_POL    = 0,      // sync level during the pulse: 0 = active low
-    parameter V_POL    = 0
-) (
-    input  wire        clk,
-    input  wire        rst,
-    output reg  [10:0] hcount,
-    output reg  [9:0]  vcount,
-    output reg         hsync,
-    output reg         vsync,
-    output reg         de,
-    output reg         vblank,      // 1 while vcount >= V_ACTIVE
-    output reg         frame_start  // 1 for the first pixel (0,0) of a frame
+module video_timing
+#(
+  parameter H_ACTIVE = 1440, H_FP = 48, H_SYNC = 32, H_BP = 80,
+  parameter V_ACTIVE = 900,  V_FP = 3,  V_SYNC = 6,  V_BP = 17,
+  parameter H_POL = 1, V_POL = 0                // level of the sync pulse
+)
+(
+  input  wire        clk,
+  input  wire        rst,
+  output reg  [10:0] hcount,
+  output reg  [10:0] vcount,
+  output reg         hsync,
+  output reg         vsync,
+  output reg         de,
+  output reg         vblank                     // 1 while vcount >= V_ACTIVE
 );
-    localparam H_TOTAL = H_ACTIVE + H_FP + H_SYNC + H_BP;
-    localparam V_TOTAL = V_ACTIVE + V_FP + V_SYNC + V_BP;
+localparam H_TOTAL = H_ACTIVE + H_FP + H_SYNC + H_BP;
+localparam V_TOTAL = V_ACTIVE + V_FP + V_SYNC + V_BP;
 
-    // next-state counters
-    wire        h_last = (hcount == H_TOTAL - 1);
-    wire        v_last = (vcount == V_TOTAL - 1);
-    wire [10:0] h_n = h_last ? 11'd0 : hcount + 11'd1;
-    wire [9:0]  v_n = h_last ? (v_last ? 10'd0 : vcount + 10'd1) : vcount;
+initial begin
+  hcount = H_TOTAL - 1; vcount = V_TOTAL - 1;
+  hsync = !H_POL; vsync = !V_POL; de = 0; vblank = 1;
+end
 
-    initial begin
-        hcount = H_TOTAL - 1; vcount = V_TOTAL - 1;
-        hsync = !H_POL; vsync = !V_POL; de = 0; vblank = 1; frame_start = 0;
+// The outputs change at fixed counts, so each needs only one compare with a constant.
+wire h_last = hcount == H_TOTAL - 1;
+always @(posedge clk)
+  if (rst) begin
+    hcount <= H_TOTAL - 1;
+    vcount <= V_TOTAL - 1;
+    hsync  <= !H_POL;
+    vsync  <= !V_POL;
+    de     <= 0;
+    vblank <= 1;
+  end else begin
+    hcount <= h_last ? 11'd0 : hcount + 11'd1;
+    if (hcount == H_ACTIVE + H_FP - 1)          hsync <= H_POL;
+    if (hcount == H_ACTIVE + H_FP + H_SYNC - 1) hsync <= !H_POL;
+    if (hcount == H_ACTIVE - 1)                 de    <= 0;
+    if (h_last) begin
+      if (vcount == V_TOTAL - 1) begin
+        vcount <= 0;
+        vblank <= 0;
+        de     <= 1;
+      end else begin
+        vcount <= vcount + 11'd1;
+        if (vcount == V_ACTIVE - 1) vblank <= 1;
+        else if (!vblank)           de     <= 1;
+      end
+      if (vcount == V_ACTIVE + V_FP - 1)          vsync <= V_POL;
+      if (vcount == V_ACTIVE + V_FP + V_SYNC - 1) vsync <= !V_POL;
     end
-
-    always @(posedge clk) begin
-        if (rst) begin
-            hcount      <= H_TOTAL - 1;
-            vcount      <= V_TOTAL - 1;
-            hsync       <= !H_POL;
-            vsync       <= !V_POL;
-            de          <= 1'b0;
-            vblank      <= 1'b1;
-            frame_start <= 1'b0;
-        end else begin
-            hcount      <= h_n;
-            vcount      <= v_n;
-            de          <= (h_n < H_ACTIVE) && (v_n < V_ACTIVE);
-            hsync       <= ((h_n >= H_ACTIVE + H_FP) && (h_n < H_ACTIVE + H_FP + H_SYNC)) ? H_POL[0] : !H_POL[0];
-            vsync       <= ((v_n >= V_ACTIVE + V_FP) && (v_n < V_ACTIVE + V_FP + V_SYNC)) ? V_POL[0] : !V_POL[0];
-            vblank      <= (v_n >= V_ACTIVE);
-            frame_start <= (h_n == 0) && (v_n == 0);
-        end
-    end
+  end
 endmodule
-
 `default_nettype wire

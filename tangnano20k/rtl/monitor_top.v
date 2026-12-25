@@ -7,7 +7,7 @@
 //   uart_tx, uart_rx  serial port to the PC, 1,000,000 baud, for tools/monitor.py
 //   sd_*              microSD slot in SPI mode (0x010000 and up)
 //   rgb_led           color LED (WS2812), registers 0x8014 to 0x8016
-//   tmds_*            HDMI, 640 x 480 at 60 Hz, sent as DVI
+//   tmds_*            HDMI, 1440 x 900 at 60 Hz, sent as DVI
 module monitor_top
 #(
   parameter ROM_FILE = "build/monitor_demo"
@@ -103,22 +103,16 @@ always @(posedge clk_pix or negedge locked)
 
 wire [7:0] text_red, text_green, text_blue;
 wire text_hsync, text_vsync, text_de, page_shown;
-wire [10:0] x;
-wire [9:0]  y;
-video_core #(
-  .PAGES      (2),
-  .CTRL_RESET (8'h01),
-  .TEXT_INIT  ("build/monitor_text"),
-  .ATTR_INIT  ("build/monitor_attr")
-) video_core_0(
-  .cpu_clk    (clk),
-  .cpu_rst    (1'b0),
-  .cpu_en     (1'b1),
-  .cpu_we     (text_write),
-  .cpu_addr   ({ 2'b00, address[12], address_place }),
-  .cpu_wdata  (text_data),
-  .cpu_rdata  (screen_out),
-  .cpu_irq    (),
+wire [10:0] x, y;
+text_core #(
+  .TEXT_INIT ("build/monitor_text"),
+  .ATTR_INIT ("build/monitor_attr")
+) text_core_0(
+  .clk        (clk),
+  .write      (text_write),
+  .address    ({ address[12], address_place }),
+  .data_in    (text_data),
+  .data_out   (screen_out),
   .pix_clk    (clk_pix),
   .pix_rst    (reset_pix),
   .red        (text_red),

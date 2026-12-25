@@ -11,8 +11,8 @@
   sst      the CPU for single instruction test vectors
   iotest   the whole design with an SD card model, SPI loops and a speaker
            counter inside the FPGA
-  hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, or color
-           bars while S2 is down. No CPU
+  hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, with
+           a white frame and 3 test fields, or color bars while S2 is down. No CPU
   monitor  the CPU runs asm/monitor_demo.asm slowly. The HDMI screen shows its registers,
            flags, counters, stack and memory
 
@@ -37,7 +37,7 @@ CPU = ["../src/" + f for f in ("w65c832.v", "addressing_mode.v", "reg_mode.v")]
 SYSTEM = ["../src/" + f for f in ("memory_bus.v", "peripherals.v", "ram.v", "rom.v",
                                   "sd_card.v", "spi.v", "uart.v")]
 VIDEO = ["rtl/video/" + f for f in ("hdmi_phy.v", "tmds_encoder.v", "vid_dpram.v", "video_clocks.v",
-                                    "video_core.v", "video_timing.v")]
+                                    "text_core.v", "video_timing.v")]
 BUILDS = {
     "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
     "cputest": ("cputest_top", "cputest.cst",
@@ -46,7 +46,7 @@ BUILDS = {
             ["rtl/cputest_top.v", "rtl/sst_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "iotest": ("iotest_top", "tang20k.cst",
                ["rtl/iotest_top.v", "rtl/tang20k_top.v", "rtl/ws2812.v"] + SYSTEM),
-    "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v"] + VIDEO),
+    "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v", "rtl/screen_place.v"] + VIDEO),
     "monitor": ("monitor_top", "monitor.cst",
                 ["rtl/monitor_%s.v" % f for f in (
                     "top", "system", "control", "values", "paint", "lines", "disasm", "history", "link", "text", "copy",

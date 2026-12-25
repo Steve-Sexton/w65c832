@@ -1,5 +1,5 @@
 // The monitor without the video: the CPU with its memory, run control, the values for the
-// screen, and the painter. The output is a write port for the text memory of video_core, and
+// screen, and the painter. The output is a write port for the text memory of text_core, and
 // the pins of the color LCD.
 //
 // The second port of the CPU memory has one user at a time. The first one that asks gets

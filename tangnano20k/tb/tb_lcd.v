@@ -92,10 +92,10 @@ reg [15:0] op;
 task checkpoint;
   begin
     repeat (4) @(negedge clk);
-    // One address in each pixel clock: the color comes 2 clocks later.
-    for (n = 0; n < 8192 + 2; n = n + 1) begin
+    // One address in each pixel clock: the color comes 3 clocks later.
+    for (n = 0; n < 8192 + 3; n = n + 1) begin
       @(negedge pix_clk);
-      if (n >= 2) $fdisplay(out, "%04x %04x", color16, color8);
+      if (n >= 3) $fdisplay(out, "%04x %04x", color16, color8);
       { y, x } = n < 8192 ? n[12:0] : 13'd0;
     end
     for (n = 0; n < 128; n = n + 1) begin

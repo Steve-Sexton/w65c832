@@ -17,7 +17,7 @@
 //
 // spi_clk comes from logic on clk: it is sampled, it is not used as a clock.
 //
-// Read port on pix_clk: color (RGB 5 6 5) comes 2 clocks after x and y. Outside of
+// Read port on pix_clk: color (RGB 5 6 5) comes 3 clocks after x and y. Outside of
 // 96 x 64 it is black. COLOR_BITS 16: 6 block RAMs. COLOR_BITS 8: the picture keeps
 // RRRGGGBB, 3 block RAMs.
 module lcd_ssd1331
@@ -160,10 +160,10 @@ end
 localparam BITS = 11;
 localparam PARTS = 3;
 
-wire [12:0] read_address = { y, 6'd0 } + { y, 5'd0 } + x;
+reg [12:0]      read_address = 0;
 wire [COLOR_BITS-1:0] part_out [0:PARTS-1];
 reg [12-BITS:0] read_part = 0;
-reg             visible = 0;
+reg             visible_1 = 0, visible = 0;
 
 genvar i, j;
 generate
@@ -186,8 +186,10 @@ wire [COLOR_BITS-1:0] stored = part_out[read_part];
 wire [15:0] shown = COLOR_BITS == 16 ? stored : wide(stored[7:0]);
 
 always @(posedge pix_clk) begin
+  read_address <= { y, 6'd0 } + { y, 5'd0 } + x;
+  visible_1 <= x < 96;
   read_part <= read_address[12:BITS];
-  visible <= x < 96;
+  visible <= visible_1;
   color <= visible ? shown : 16'd0;
 end
 

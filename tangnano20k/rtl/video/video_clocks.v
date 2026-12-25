@@ -1,18 +1,17 @@
-// video_clocks.v - 27 MHz -> 126 MHz serial clock (rPLL) and 25.2 MHz pixel
-// clock (CLKDIV /5) for 640x480 at 60 Hz on the GW2AR-18C (Tang Nano 20K).
+// video_clocks.v - 27 MHz -> 445.5 MHz serial clock (rPLL) and 89.1 MHz pixel
+// clock (CLKDIV /5) for 1440x900 at 60 Hz on the GW2AR-18C (Tang Nano 20K).
 // From the TangNano9K project (MIT, Copyright (c) 2026 Steve Sexton, see LICENSE),
 // with the PLL values of this chip.
 //
-// rPLL: CLKOUT = 27 * (FBDIV_SEL+1) / (IDIV_SEL+1) = 27 * 14 / 3 = 126 MHz
-//       VCO    = CLKOUT * ODIV_SEL = 126 * 8 = 1008 MHz (GW2A C8/I7: 500..1250)
-//       ODIV_SEL = 4 gives 504 MHz, which is also legal but near the limit.
+// rPLL: CLKOUT = 27 * (FBDIV_SEL+1) / (IDIV_SEL+1) = 27 * 33 / 2 = 445.5 MHz
+//       VCO    = CLKOUT * ODIV_SEL = 445.5 * 2 = 891 MHz (GW2A C8/I7: 500..1250)
 `timescale 1ns / 1ps
 `default_nettype none
 
 module video_clocks (
     input  wire clk_27,
-    output wire clk_ser,     // 126 MHz
-    output wire clk_pix,     // 25.2 MHz
+    output wire clk_ser,     // 445.5 MHz
+    output wire clk_pix,     // 89.1 MHz
     output wire locked
 );
     wire gnd = 1'b0;
@@ -20,11 +19,11 @@ module video_clocks (
     rPLL #(
         .FCLKIN          ("27"),
         .DYN_IDIV_SEL    ("false"),
-        .IDIV_SEL        (2),
+        .IDIV_SEL        (1),
         .DYN_FBDIV_SEL   ("false"),
-        .FBDIV_SEL       (13),
+        .FBDIV_SEL       (32),
         .DYN_ODIV_SEL    ("false"),
-        .ODIV_SEL        (8),
+        .ODIV_SEL        (2),
         .PSDA_SEL        ("0000"),
         .DYN_DA_EN       ("true"),
         .DUTYDA_SEL      ("1000"),

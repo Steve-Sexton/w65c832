@@ -25,16 +25,21 @@ defparam dut.monitor.LINK_TIMEOUT = 1000;
 serial #(.BIT_CLKS (4)) pc(.clk(clk), .rx(uart_tx), .rx_data(got), .rx_valid(got_valid), .tx(uart_rx),
   .tx_data("C"), .tx_start(send), .tx_idle());
 wire in_frame, done;
-reg clk_on = 0;                             // the screen looks only at the last frame
+reg clk_on;                                 // the screen looks only at one frame
+// The serializers stand still outside of this frame: their models need most of the time.
 hdmi_screen screen(.clk_p(clk_p && clk_on), .clk_n(clk_n || !clk_on), .d_p(d_p), .d_n(d_n),
   .in_frame(in_frame), .done(done));
 
 integer errors = 0, more, out = 0, link = 0, bytes = 0, stop = 10, arrived = 0;
 monitor_log log(clk, out);
-wire [9:0] line = dut.video_core_0.u_timing.vcount;
-reg bad_time = 0, page2 = 0;
+wire [10:0] line = dut.text_core_0.u_timing.vcount;
+reg bad_time = 0, page2 = 0, whole_blank = 0;
+integer blank_clocks = 0, blank_length = 0, last_write = 0;
 genvar g;
 generate
+  for (g = 0; g < 4; g = g + 1) begin : stopped
+    always @* dut.hdmi_phy_0.lane[g].serializer.stop = !clk_on;
+  end
   for (g = 0; g < 6; g = g + 1) begin : picture
     initial #1 if ($test$plusargs("page2"))   // after the zeros of lcd_ssd1331.v
       $readmemh({ "lcd_", 8'd48 + g[7:0] / 8'd2, "_", 8'd48 + g[7:0] % 8'd2, ".hex" },
@@ -43,16 +48,31 @@ generate
 endgenerate
 always @(posedge clk) begin
   if (dut.monitor.copy) arrived <= arrived + dut.monitor.step;
-  // Rows 0 to 29 may change only while the picture reads rows 30 and 31.
-  if (dut.text_write && (line < 480 || line > 511)) bad_time = 1;
+  // The text may change only in the vertical blank. Then the picture reads only place 4095.
+  if (dut.text_write && (line < 900 || dut.text_core_0.place1 != 4095)) bad_time = 1;
+  // Clocks from the start of the vertical blank to the last write, and to the picture.
+  blank_clocks <= line >= 900 ? blank_clocks + 1 : 0;
+  if (line < 900 && blank_clocks != 0 && whole_blank) blank_length = blank_clocks;
+  if (dut.text_write && blank_clocks > last_write) last_write = blank_clocks;
 end
 
+// Go to another line of the raster, not one with the vertical sync, to save time.
+task jump(input [10:0] to);
+  begin
+    @(negedge dut.clk_pix);
+    dut.text_core_0.u_timing.vcount = to;
+    dut.text_core_0.u_timing.vblank = to >= 900;
+    dut.text_core_0.u_timing.vsync = 1;
+  end
+endtask
+
 initial begin
+  clk_on = 0;
   out = $fopen("screens.txt", "w");
   more = $value$plusargs("stop=%d", stop);
   @(negedge dut.monitor.reset);
   wait (!dut.reset_pix);
-  dut.video_core_0.u_timing.vcount = 100;   // no vertical blank before the stop
+  jump(100);                                // no vertical blank before the stop
   @(negedge clk) dut.monitor.cpu.delay_loop = 3;
   @(negedge clk) dut.monitor.cpu.delay_loop = 3;
   repeat (4) @(negedge clk);
@@ -64,23 +84,28 @@ initial begin
   repeat (page2 ? 5000 : 0) @(negedge clk);           // the last text of the program
   // Page 2 comes to the screen at the next vertical blank after the painter.
   repeat (page2 ? 2 : 1) begin
-    dut.video_core_0.u_timing.vcount = 478;
+    jump(898);
     @(posedge dut.monitor.painting);
     @(negedge clk) while (dut.monitor.painting) @(negedge clk);
   end
-  @(negedge clk_p) clk_on = 1;
+  jump(900);                                // the vertical sync comes 3 lines later
+  clk_on = 1;
   if (page2) begin
     wait (in_frame);
-    wait (line == 240);
+    wait (line == 450);
     force dut.monitor.page = 0;
-    #1 wait (line == 400);
+    #1 wait (line == 750);
     force dut.monitor.page = 1;
   end
   wait (done);
+  clk_on = 0;
   $fclose(out);
   out = 0;
   link = $fopen("link.hex", "w");
+  @(negedge clk) while (dut.monitor.painting) @(negedge clk);   // painting can have glitches
+  jump(898);
   @(posedge dut.monitor.painting);
+  whole_blank = 1;
   @(negedge clk) send = 1;
   @(negedge clk) send = 0;
   while (bytes < 4801) @(posedge clk) if (got_valid) begin
@@ -89,6 +114,7 @@ initial begin
   end
   $fclose(link);
   screen.finish(errors);
+  $display("painter: last write %0d clocks after the start of the blank, picture after %0d", last_write, blank_length);
   if (bad_time) $display("FAIL: time of the painter");
   if (errors == 0 && !bad_time) $display("tb_monitor_pins: ALL TESTS PASSED");
   else $display("tb_monitor_pins: FAILED");

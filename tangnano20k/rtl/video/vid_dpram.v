@@ -12,8 +12,8 @@
 //   - no output register in the block
 //   - always enabled, so nothing needs an output that keeps its value
 // A write on port A and a read of the same byte on port B at the same time gives an
-// unknown value on port B. For the text: from line 480 to line 511 the pixel port reads
-// rows 30 and 31, so write rows 0 to 29 in this time.
+// unknown value on port B. text_core.v reads only place 4095 in the vertical blank, so write
+// the other places in this time.
 //
 // Contents at start: <INIT>_0.hex, <INIT>_1.hex and so on, one file for each part.
 `timescale 1ns / 1ps

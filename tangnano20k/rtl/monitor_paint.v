@@ -1,4 +1,4 @@
-// The painter: writes the live fields of a page to the text memory of video_core. After it,
+// The painter: writes the live fields of a page to the text memory of text_core. After it,
 // monitor_lines.v writes the lines NEXT and HISTORY, and monitor_copy.v the text of the
 // program and of the text LCD.
 // It works through a table in block RAM, one field character after the other. The labels

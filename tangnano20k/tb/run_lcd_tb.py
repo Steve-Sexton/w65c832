@@ -9,8 +9,8 @@
   text       the text of the program (monitor_text.v) against its Python model
   page       tb_monitor.v with tb_page2.asm, page 2 and page 1 in turn. Each character of
              each screen must be the one of the model in run_monitor_tb.py
-  pins       the whole monitor, read from the HDMI pins: all characters of page 2, and each
-             pixel of the color LCD, with a random color in each place. The key P comes in
+  pins       the whole monitor, read from the HDMI pins: all dots of page 2 and of
+             the color LCD, with a random color in each place. The key P comes in
              the middle of the frame
   program    the programs of ../test on the whole design (without the HDMI signal) in
              Verilator. The real PC tool loads them. The bench reads the picture for the
@@ -389,15 +389,32 @@ def pins(number, change=None):
         failed.append("the program is not at its end: %s %s" % (v.output, v.lcd))
     wrong = window_errors(run_monitor_tb.read_frame(work), picture)
     if wrong:
-        failed.append("%d of 98304 LCD pixels wrong, first at %d, %d" % (len(wrong), *wrong[0]))
-    return failed, "2400 characters and 384 x 256 LCD pixels" + (" right" if not failed else "")
+        failed.append("%d of %d dots of the LCD window wrong, first at %d, %d" % (len(wrong), WINDOW_W * WINDOW_H, *wrong[0]))
+    return failed, "2400 characters and %d x %d dots of the LCD window%s, %s" % (
+        WINDOW_W, WINDOW_H, "" if failed else " right", v.painter)
+
+
+CELL_W, CELL_H, SCALE = run_monitor_tb.CELL_W, run_monitor_tb.CELL_H, layout.LCD_SCALE
+WINDOW_W, WINDOW_H = 48 * CELL_W, 16 * CELL_H       # the place of the LCD on page 2
 
 
 def window_errors(frame, picture):
-    """(x, y) of each pixel of the LCD window that is not the one of the picture (RGB 5 6 5)."""
+    """(x, y) of each wrong dot in the place of the LCD: the picture (RGB 5 6 5) in the middle, and
+    black around it."""
     colors = [rgb(c) for c in picture]
-    return [(x, y) for y in range(256) for x in range(384)
-            if frame[(layout.LCD_ROW * 16 + y) * 640 + layout.LCD_COLUMN * 8 + x] != colors[y // 4 * 96 + x // 4]]
+    side, above = (WINDOW_W - 96 * SCALE) // 2, (WINDOW_H - 64 * SCALE) // 2
+    black = [0] * WINDOW_W
+    wrong = []
+    for y in range(WINDOW_H):
+        line = (y - above) // SCALE
+        want = black
+        if 0 <= line < 64:
+            want = [0] * side + [c for c in colors[line * 96:line * 96 + 96] for _ in range(SCALE)] + [0] * side
+        start = (layout.LCD_ROW * CELL_H + y) * run_monitor_tb.WIDTH + layout.LCD_COLUMN * CELL_W
+        got = frame[start:start + WINDOW_W]
+        if got != want:
+            wrong += [(x, y) for x in range(WINDOW_W) if got[x] != want[x]]
+    return wrong
 
 
 # ---- The programs of test/ ----
@@ -441,17 +458,15 @@ def program(number, name, change=None):
 
 def lcd_lines(frame):
     """The 4 lines of the text LCD, read from the picture with the font."""
-    font = {}
-    glyphs = [int(line, 16) for part in run_monitor_tb.FONT for line in run_cpu_tests.read(os.path.join(HERE, part)).split()]
-    for code in reversed(range(256)):
-        font[tuple(glyphs[code * 16:code * 16 + 16])] = chr(code)
-    font[(0,) * 16] = " "
+    font = {tuple(run_monitor_tb.glyph(code)): chr(code) for code in reversed(range(256))}
+    font[tuple(run_monitor_tb.glyph(32))] = " "
     color = run_monitor_tb.PALETTE[layout.LCD_TEXT & 15]
     lines = []
     for row in range(14, 18):
         line = ""
         for column in range(2, 22):
-            dots = tuple(sum((frame[(row * 16 + y) * 640 + column * 8 + x] == color) << 7 - x for x in range(8)) for y in range(16))
+            starts = [(row * CELL_H + y) * run_monitor_tb.WIDTH + column * CELL_W for y in range(CELL_H)]
+            dots = tuple(tuple(int(c == color) for c in frame[at:at + CELL_W]) for at in starts)
             line += font.get(dots, "?")
         lines.append(line.rstrip())
     return lines
@@ -491,13 +506,13 @@ def color_lcd_program(port, link):
         if not window_errors(frame, [CLEARED] * 6144):
             return ["S2 does not start the picture"], ""
     else:
-        failed.append("%d of 98304 LCD pixels wrong" % len(wrong))
+        failed.append("%d dots of the LCD window wrong" % len(wrong))
     return failed, "all 6144 pixels%s after less than %.0f s at 27 MHz, %d colors" % (
         "" if failed else " right", (port.clocks() - start) / 27e6, len(set(picture)))
 
 
 SSD, LCD, TEXT = "lcd_ssd1331.v", "lcd_text.v", "monitor_text.v"
-SYSTEM, WINDOW = "rtl/monitor_system.v", "rtl/monitor_window.v"
+SYSTEM, WINDOW, SSD_FILE = "rtl/monitor_system.v", "rtl/monitor_window.v", "rtl/lcd_ssd1331.v"
 # (what is wrong, job, change). page: (run in PAGES, change). program: (program, change)
 DEFECTS = [
     ("SSD1331 bit order swapped", lcd, (SSD, "shift <= data[6:0];", "shift <= { spi_mosi, shift[6:1] };")),
@@ -514,8 +529,7 @@ DEFECTS = [
     ("text LCD: CS not used", lcd, (LCD, "rise && !spi_cs && count", "rise && count",
                                         "if (reset || spi_cs) count <= 0;", "if (reset) count <= 0;")),
     ("text LCD: CS high keeps the bits", lcd, (LCD, "if (reset || spi_cs) count <= 0;", "if (reset) count <= 0;")),
-    ("read latency 1", lcd, (SSD, "visible <= x < 96;\n  color <= visible ? shown : 16'd0;",
-                                 "color <= x < 96 ? shown : 16'd0;")),
+    ("black outside of the picture comes one clock early", lcd, (SSD, "visible <= visible_1;", "visible <= x < 96;")),
     ("text LCD: '| -' does not clear", lcd, (LCD, "data == 8'h2d", "data == 8'h2c")),
     ("text LCD: 0xFE byte not skipped", lcd, (LCD, "state <= SKIP;", "state <= TEXT;")),
     ("text LCD: line of 16", lcd, (LCD, "{ row, 4'd0 } + { row, 2'd0 } + col;", "{ row, 4'd0 } + col;")),
@@ -527,20 +541,22 @@ DEFECTS = [
     ("the lines of the program in the wrong order", page, 0, ("rtl/monitor_copy.v", "page ? 3 + line", "page ? 11 - line")),
     ("the text LCD one column too far right", page, 0, ("rtl/monitor_copy.v", "lcd ? 2 : page", "lcd ? 3 : page")),
     ("the last line of page 2 comes from the place of another line", pins,
-     ("rtl/screen_place.v", "12'd3440 + column", "12'd3360 + column")),
+     ("rtl/screen_place.v", "start = 12'd3440;", "start = 12'd3360;")),
     ("page 2 has only a part of its title", page, 0, ("rtl/monitor_paint.v", "page_now ? entry[24:15] : item + 1",
                                       "page_now ? entry[24:15] + 8 : item + 1")),
     ("the page shows before it is painted", page, 0, (SYSTEM, "if (copy_last && !copy_painting) page_shown <= text_page;",
                                                       "page_shown <= page;")),
     ("a byte that comes during the copy is lost", page, 1, (SYSTEM, "waits <= 1;", "waits <= 0;")),
-    ("LCD window too far right", pins, (WINDOW, "LEFT = 31 * 8", "LEFT = 32 * 8")),
-    ("LCD window too low", pins, (WINDOW, "TOP = 13 * 16", "TOP = 13 * 16 + 1")),
-    ("LCD window 2 times larger, not 4", pins, (WINDOW, "dx[8:2]", "dx[7:1]")),
-    ("LCD picture one clock late", pins, (WINDOW, "color = 0;", "color = 0, late = 0;", "color  <= lcd_color;",
-                                          "late <= lcd_color; color <= late;")),
+    ("gaps in the lines around the text LCD", pins, ("rtl/video/text_core.v", "in4   <= in3 || line_char;", "in4   <= in3;")),
+    ("LCD window too far right", pins, (WINDOW, "LEFT = 31 * 18", "LEFT = 32 * 18")),
+    ("LCD window too low", pins, (WINDOW, "TOP = 13 * 30", "TOP = 13 * 30 + 1")),
+    ("LCD window 6 times larger, not 7", pins, (WINDOW, "SCALE = 7", "SCALE = 6")),
+    ("LCD picture one clock late", pins, (SSD_FILE, "color <= visible ? shown : 16'd0;",
+                                          "late <= visible ? shown : 16'd0; color <= late;",
+                                          "reg             visible_1 = 0,", "reg [15:0] late = 0; reg visible_1 = 0,")),
     ("the page changes in the middle of a frame", pins, (
         (SYSTEM, "if (copy_last && !copy_painting) page_shown <= text_page;", "page_shown <= page;"),
-        ("rtl/video/video_core.v", "if (vb0 && !vb0_d) page_shown <= page_meta;", "page_shown <= page_meta;"))),
+        ("rtl/video/text_core.v", "if (vb0 && !vblank) page_shown <= page_meta;", "page_shown <= page_meta;"))),
     ("serlcd_tang_nano.asm without its repair", program, "serlcd_tang_nano.asm",
      ("  sep #0x20\n  sta SPI_TX_1", "  sep #0x30\n  sta SPI_TX_1")),
     ("lcd.asm without its repair", program, "lcd.asm", ("  sep #0x20\n  lda.b #LCD_DC", "  sep #0x30\n  lda.b #LCD_DC")),

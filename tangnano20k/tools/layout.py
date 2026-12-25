@@ -9,8 +9,8 @@
     monitor_table_lo.hex, monitor_table_hi.hex
                       the table of the painter, see ../rtl/monitor_paint.v
 
-In the files page<n>, the address of a character is row * 128 + column. In the files of the
-monitor design it is memory_place(). A part has 2048 bytes. Text is code page 437. A color byte is 16 * background + foreground.
+The address of a character is memory_place(). A part has 2048 bytes. Text is code page 437.
+A color byte is 16 * background + foreground.
 """
 import os
 import types
@@ -28,7 +28,8 @@ CHAR_COLORS = [LABEL, VALUE, TITLE, GOES, WAITS, BREAK, None, CHANGED]
 FLAG_COLOR = 6                  # VALUE for a fact that is true, UNUSED for false
 FLAGS = "CZIDXMVN"
 KEY_BAR = "S1 IRQ S2 NMI both 1 s: reset  SPACE run/stop  S step  +- speed  P page  ? keys"
-LCD_ROW, LCD_COLUMN = 13, 31    # the color LCD on page 2, 16 x 48 characters
+LCD_ROW, LCD_COLUMN = 13, 31    # the place of the color LCD on page 2, 16 x 48 characters
+LCD_SCALE = 7                   # dots for each of its pixels, see ../rtl/monitor_window.v
 SIZES = [("a", 8), ("x", 8), ("y", 8), ("s", 4), ("d", 4), ("pc", 4), ("pbr", 2), ("dbr", 2), ("p", 2),
          *((flag, 1) for flag in FLAGS), ("e8", 1), ("e16", 1), ("instructions", 10), ("clocks", 10),
          ("irq", 5), ("nmi", 5), ("brk", 5), ("hits", 5), ("data_address", 6), ("data", 8), ("count", 1),
@@ -315,7 +316,7 @@ def page2(v=None):
         p.put(14 + i, 22, chr(179))
     p.put(18, 1, chr(192) + chr(196) * 20 + chr(217))
     p.head(12, 31, "COLOR LCD")
-    p.put(12, 42, "SPI port 0, 96 x 64, shown 4 x larger")
+    p.put(12, 42, "SPI port 0, 96 x 64, shown %d x larger" % LCD_SCALE)
     if drawing:
         for row in range(LCD_ROW, LCD_ROW + 16):
             p.attr[row][LCD_COLUMN:LCD_COLUMN + 48] = [LCD_WINDOW] * 48
@@ -356,14 +357,14 @@ def hex_file(path, data, digits=2):
         fp.write("".join("%0*x\n" % (digits, n) for n in data))
 
 
-def write_pages(folder, name, pages, place):
-    """pages: {number: page}. place(number, row, column) is the address of a character."""
+def write_pages(folder, name, pages):
+    """pages: {number: page}."""
     text, attr = [0x20] * 4096, [LABEL] * 4096
     for number, page in pages.items():
         for row in range(ROWS):
             for col in range(COLUMNS):
-                text[place(number, row, col)] = ord(page.text[row][col])
-                attr[place(number, row, col)] = page.attr[row][col]
+                text[memory_place(number, row, col)] = ord(page.text[row][col])
+                attr[memory_place(number, row, col)] = page.attr[row][col]
     for kind, data in (("text", text), ("attr", attr)):
         for part in range(2):
             hex_file(os.path.join(folder, "%s_%s_%d.hex" % (name, kind, part)), data[part * 2048:part * 2048 + 2048])
@@ -371,7 +372,7 @@ def write_pages(folder, name, pages, place):
 
 def write(folder):
     for n, page in ((1, page1()), (2, page2())):
-        write_pages(folder, "page%d" % n, {n: page}, lambda number, row, col: row * 128 + col)
+        write_pages(folder, "page%d" % n, {n: page})
         with open(os.path.join(folder, "page%d.txt" % n), "w", encoding="utf-8") as fp:
             for row in page.text:
                 fp.write(bytes(map(ord, row)).decode("cp437").rstrip() + "\n")
@@ -381,7 +382,7 @@ def write(folder):
             page.text[row][col], page.attr[row][col] = " ", color
         for row, col in page.lines:
             page.text[row][col] = " "
-    write_pages(folder, "monitor", {1: first, 2: second}, memory_place)
+    write_pages(folder, "monitor", {1: first, 2: second})
     # The painter starts at entry 0. On page 1 it does this page, then the title. On page 2 it
     # does the title, then this page. An entry 0 is the end.
     assert first.title == second.title
