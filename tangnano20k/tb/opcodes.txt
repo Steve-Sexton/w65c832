@@ -1,0 +1,260 @@
+# One line of naken_asm source for each opcode. Found by a search: all 65816 names with all
+# operand forms were assembled, and the bytes say which opcode a line is. Not made from
+# formal/optable.txt, so the two can be compared.
+# B = 1 byte, W = 2 bytes, L = 3 bytes, T = target address, .? #I = immediate of A or X, Y
+00 brk
+01 ora (B,x)
+02 cop #B
+03 ora B,s
+04 tsb B
+05 ora B
+06 asl B
+07 ora [B]
+08 php
+09 ora.? #I
+0a asl
+0b phd
+0c tsb W
+0d ora W
+0e asl W
+0f ora L
+10 bpl T
+11 ora (B),y
+12 ora (B)
+13 ora (B,s),y
+14 trb B
+15 ora B,x
+16 asl B,x
+17 ora [B],y
+18 clc
+19 ora W,y
+1a inc
+1b tcs
+1c trb W
+1d ora W,x
+1e asl W,x
+1f ora L,x
+20 jsr W
+21 and (B,x)
+22 jsl L
+23 and B,s
+24 bit B
+25 and B
+26 rol B
+27 and [B]
+28 plp
+29 and.? #I
+2a rol
+2b pld
+2c bit W
+2d and W
+2e rol W
+2f and L
+30 bmi T
+31 and (B),y
+32 and (B)
+33 and (B,s),y
+34 bit B,x
+35 and B,x
+36 rol B,x
+37 and [B],y
+38 sec
+39 and W,y
+3a dec
+3b tsc
+3c bit W,x
+3d and W,x
+3e rol W,x
+3f and L,x
+40 rti
+41 eor (B,x)
+42 wdm
+43 eor B,s
+44 mvp B, B
+45 eor B
+46 lsr B
+47 eor [B]
+48 pha
+49 eor.? #I
+4a lsr
+4b phk
+4c jmp W
+4d eor W
+4e lsr W
+4f eor L
+50 bvc T
+51 eor (B),y
+52 eor (B)
+53 eor (B,s),y
+54 mvn B, B
+55 eor B,x
+56 lsr B,x
+57 eor [B],y
+58 cli
+59 eor W,y
+5a phy
+5b tcd
+5c jml L
+5d eor W,x
+5e lsr W,x
+5f eor L,x
+60 rts
+61 adc (B,x)
+62 per T
+63 adc B,s
+64 stz B
+65 adc B
+66 ror B
+67 adc [B]
+68 pla
+69 adc.? #I
+6a ror
+6b rtl
+6c jmp (W)
+6d adc W
+6e ror W
+6f adc L
+70 bvs T
+71 adc (B),y
+72 adc (B)
+73 adc (B,s),y
+74 stz B,x
+75 adc B,x
+76 ror B,x
+77 adc [B],y
+78 sei
+79 adc W,y
+7a ply
+7b tdc
+7c jmp (W,x)
+7d adc W,x
+7e ror W,x
+7f adc L,x
+80 bra T
+81 sta (B,x)
+82 brl T
+83 sta B,s
+84 sty B
+85 sta B
+86 stx B
+87 sta [B]
+88 dey
+89 bit.? #I
+8a txa
+8b phb
+8c sty W
+8d sta W
+8e stx W
+8f sta L
+90 bcc T
+91 sta (B),y
+92 sta (B)
+93 sta (B,s),y
+94 sty B,x
+95 sta B,x
+96 stx B,y
+97 sta [B],y
+98 tya
+99 sta W,y
+9a txs
+9b txy
+9c stz W
+9d sta W,x
+9e stz W,x
+9f sta L,x
+a0 ldy.? #I
+a1 lda (B,x)
+a2 ldx.? #I
+a3 lda B,s
+a4 ldy B
+a5 lda B
+a6 ldx B
+a7 lda [B]
+a8 tay
+a9 lda.? #I
+aa tax
+ab plb
+ac ldy W
+ad lda W
+ae ldx W
+af lda L
+b0 bcs T
+b1 lda (B),y
+b2 lda (B)
+b3 lda (B,s),y
+b4 ldy B,x
+b5 lda B,x
+b6 ldx B,y
+b7 lda [B],y
+b8 clv
+b9 lda W,y
+ba tsx
+bb tyx
+bc ldy W,x
+bd lda W,x
+be ldx W,y
+bf lda L,x
+c0 cpy.? #I
+c1 cmp (B,x)
+c2 rep #B
+c3 cmp B,s
+c4 cpy B
+c5 cmp B
+c6 dec B
+c7 cmp [B]
+c8 iny
+c9 cmp.? #I
+ca dex
+cb wai
+cc cpy W
+cd cmp W
+ce dec W
+cf cmp L
+d0 bne T
+d1 cmp (B),y
+d2 cmp (B)
+d3 cmp (B,s),y
+d4 pei (B)
+d5 cmp B,x
+d6 dec B,x
+d7 cmp [B],y
+d8 cld
+d9 cmp W,y
+da phx
+db stp
+dc jml [W]
+dd cmp W,x
+de dec W,x
+df cmp L,x
+e0 cpx.? #I
+e1 sbc (B,x)
+e2 sep #B
+e3 sbc B,s
+e4 cpx B
+e5 sbc B
+e6 inc B
+e7 sbc [B]
+e8 inx
+e9 sbc.? #I
+ea nop
+eb xba
+ec cpx W
+ed sbc W
+ee inc W
+ef sbc L
+f0 beq T
+f1 sbc (B),y
+f2 sbc (B)
+f3 sbc (B,s),y
+f4 pea W
+f5 sbc B,x
+f6 inc B,x
+f7 sbc [B],y
+f8 sed
+f9 sbc W,y
+fa plx
+fb xce
+fc jsr (W,x)
+fd sbc W,x
+fe inc W,x
+ff sbc L,x
