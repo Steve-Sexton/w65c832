@@ -16,7 +16,7 @@ board: [board results](#board-results-sizes-and-bit-rates).
 
 | Stage | State | What it adds |
 |---|---|---|
-| 1. Test picture | Done. Seen on a real screen on 2026-12-24. The new size: only in simulation. The monitor uses the same video parts | Design `hdmitest`: page 1 as a fixed picture with a white frame and 3 test fields, and color bars |
+| 1. Test picture | Done. Seen on a real screen on 2026-12-24, the new size on 2026-12-25 | Design `hdmitest`: page 1 as a fixed picture with a white frame and 3 test fields, and color bars |
 | 2. Live registers | Done. An early build was seen on a real screen on 2026-12-24 | Design `monitor`: the CPU runs a demo slowly. Registers, flags, mode, counters, stack and memory are live |
 | 3. Run control | Done. Tested on the board on 2026-12-25 | Run, stop, step, speed, breakpoints, next instruction, history, load a program. PC tool `tools/monitor.py` |
 | 4. Buttons | Done. S1, S2 and the reset with both buttons tested on the board on 2026-12-25 | S1 = IRQ, S2 = NMI, both for 1 s = reset |
@@ -66,6 +66,7 @@ The screen is an Acer AL2216W with 1680 x 1050 dots. All sizes were right in the
 |---|---|---|---|
 | 640 x 480 | 25.2 MHz | 252 Mbit/s | Picture. The font was a little fuzzy, because the screen must stretch it much |
 | 1280 x 720 | 74.25 MHz | 743 Mbit/s | Picture, sharper |
+| **1280 x 720, final `hdmitest`** | **64.8 MHz** | **648 Mbit/s** | **Good: white lines, no moving dots, 8 color bars** |
 | 1440 x 900, short blank | 89.1 MHz | 891 Mbit/s | Picture, steady, white line on all four sides. Later, `hdmitest` in this size: no moving dots |
 | 1440 x 900, normal blank | 106.2 MHz | 1,062 Mbit/s | No picture |
 | 1680 x 1050 | 118.8 MHz | 1,188 Mbit/s | No picture |
