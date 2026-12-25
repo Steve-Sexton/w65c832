@@ -1,0 +1,11 @@
+font.hex holds 256 characters (code page 437) of the font unscii-16, 8 x 16 pixels.
+
+Source:  http://viznut.fi/unscii/unscii-16.hex
+Author:  Viznut
+License: Public Domain
+
+From the home page of the font (http://viznut.fi/unscii/):
+  "unscii-16-full" falls under GPL because of how Unifont is licensed;
+  the other variants are in the Public Domain.
+
+This project uses only unscii-16, not unscii-16-full.
