@@ -4,6 +4,7 @@
   python build.py [system] [cputest] [sst] [iotest]   (default: these 4, in parallel)
   python build.py hdmitest monitor      the HDMI designs, only by name
   python build.py cardtest              the test with a real SD card, only by name
+  python build.py prime                 a demo in the system design, only by name
   python build.py cputest:2     another placement (seed 2), build/cputest_2.fs
   python build.py clean         delete everything that builds and tests made
 
@@ -14,13 +15,14 @@
            counter inside the FPGA
   cardtest the system design with asm/cardtest.asm in ROM: it reads a real SD card
            (tools/card_board.py). Only by name
+  prime    the system design with ../demos/prime/prime.asm in ROM. Only by name
   hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, with
            a white frame and 3 test fields, or color bars while S2 is down. No CPU
   monitor  the CPU runs asm/monitor_demo.asm slowly. The HDMI screen shows its registers,
            flags, counters, stack and memory
 
 Needs yosys, nextpnr-himbaechel and gowin_pack (OSS CAD Suite) and naken_asm
-(system, iotest, cardtest and monitor; or set NAKEN_ASM). Output: build/<name>.fs and the report of
+(system, iotest, cardtest, prime and monitor; or set NAKEN_ASM). Output: build/<name>.fs and the report of
 nextpnr, build/<name>.nlog. The large files in between are deleted.
 """
 import concurrent.futures
@@ -46,6 +48,7 @@ BOARD = ["rtl/tang20k_system.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]
 BUILDS = {
     "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v"] + BOARD + SYSTEM),
     "cardtest": ("tang20k_top", "tang20k.cst", ["build/cardtest_top.v"] + BOARD + SYSTEM),
+    "prime": ("tang20k_top", "tang20k.cst", ["build/prime_top.v"] + BOARD + SYSTEM),
     "cputest": ("cputest_top", "cputest.cst",
                 ["rtl/cputest_top.v", "rtl/cputest_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "sst": ("cputest_top", "cputest.cst",
@@ -61,6 +64,8 @@ BUILDS = {
                 + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
                 + VIDEO),
 }
+# The system design with another program in ROM. build() writes its top module with the name of the ROM file.
+OTHER_ROM = {"cardtest": "asm/cardtest.asm", "prime": "../demos/prime/prime.asm"}
 DEFAULT = ["system", "cputest", "sst", "iotest"]
 NO_CPU = ["hdmitest"]
 SCREEN = ["hdmitest", "monitor"]
@@ -72,10 +77,10 @@ CPU_CLOCK = 67500000
 # UART_BUFFER: the bytes that can wait for the serial port, also one block RAM.
 # MULTIPLIER: 32 x 32 bits, made of LUTs.
 FAST = " -DRAW_CLK_HZ=%d -DSD_SECTORS=4 -DUART_BUFFER=2048 -DMULTIPLIER" % CPU_CLOCK
-MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "cardtest": FAST, "iotest": FAST}
+MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "cardtest": FAST, "prime": FAST, "iotest": FAST}
 # The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
 # Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.
-CHECKED = {"system": [CPU_CLOCK / 1e6], "cardtest": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6],
+CHECKED = {"system": [CPU_CLOCK / 1e6], "cardtest": [CPU_CLOCK / 1e6], "prime": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6],
            "hdmitest": [27, 64.8], "monitor": [27, 64.8]}
 
 
@@ -153,10 +158,10 @@ def build(name):
     note = ""
     if name == "system":
         note = ", ROM %d bytes" % assemble("asm/selftest.asm", "build/rom")
-    if name == "cardtest":
-        note = ", ROM %d bytes" % assemble("asm/cardtest.asm", "build/cardtest")
+    if name in OTHER_ROM:
+        note = ", ROM %d bytes" % assemble(OTHER_ROM[name], "build/" + name)
         with open(os.path.join(HERE, "rtl", "tang20k_top.v")) as fp:
-            text = fp.read().replace("build/rom.txt", "build/cardtest.txt")
+            text = fp.read().replace("build/rom.txt", "build/%s.txt" % name)
         with open(os.path.join(HERE, sources[0]), "w") as fp:
             fp.write(text)
     if name == "iotest":
