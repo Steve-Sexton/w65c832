@@ -121,8 +121,8 @@ W65C816S for this case.
 ## Results
 
 The proofs and simulations were measured on 2026-12-25, with one CPU step for each
-clock, and with `system` and `iotest` at 67.5 MHz. **No board has run this faster CPU yet:**
-the board tests are from the version before (see below). The times are from an earlier
+clock, and with `system` and `iotest` at 67.5 MHz. The board tests passed with this
+version on the same day (see below). The times are from an earlier
 run (commit `533c2ed`) on a 12 thread Windows PC, with the suites side by side. So they
 are approximate.
 
@@ -369,14 +369,13 @@ SD card at 0x00C000. It does not check them. Without a card, press S1 after it.
 If the script does not find the serial port, give it with `--port`. For
 `board.py`, put it before the command: `board.py --port COM9 irq`.
 
-These results are from 2026-12-25, with the bitstreams of commit `6a2378f`. They are the same
-as on 2026-12-24 with `33fb1b9`. Only the test with `--buttons` was not repeated: its result is
-from `33fb1b9`. There a person pressed S1 and looked at the color LED: off, blue, then green.
+These results are from 2026-12-25, with the bitstreams of commit `ce60d77`: one CPU step for each
+clock, `system` and `iotest` at 67.5 MHz, `cputest` and `sst` at 27 MHz. They are the same as with
+the slower CPU of `6a2378f` and `33fb1b9`. Only the test with `--buttons` was not repeated: its
+result is from `33fb1b9`. There a person pressed S1 and looked at the color LED: off, blue, then
+green.
 
-**All of these tests must run again.** They ran with a CPU that makes one step for each 2 clocks,
-at 27 MHz. With that CPU, `selftest_board.py` and `iotest_board.py` passed at 67.5 MHz too.
-
-| Test | Checks | Result at `6a2378f` |
+| Test | Checks | Result at `ce60d77` |
 |---|---|---|
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
 | `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass, at `33fb1b9` |
@@ -411,7 +410,7 @@ python tools/monitor_board.py
 It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
 On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
-`6a2378f` and with the final 1280 x 720 picture. In simulation it passes the same 14 tests.
+`6a2378f`, with the final 1280 x 720 picture, and with the faster CPU of `ce60d77`. In simulation it passes the same 14 tests.
 
 ## Known limits
 

@@ -86,8 +86,8 @@ The screen is an Acer AL2216W with 1680 x 1050 dots. All sizes were right in the
 A person looked at each size for about 1 minute or less. The final build was seen on 2026-12-25. Its `monitor.fs` has the sha256 `bca1773c1ea7...`. The
 busy CPU was `asm/monitor_busy.asm` at full speed.
 
-**Look at the screen again:** after that, the CPU changed (one step for each clock). The picture part is
-the same, but its placement is new. No person has seen this build yet.
+After that, the CPU changed (one step for each clock), and the build got a new placement. This build
+(`2e2ca0956f71...`) was seen on 2026-12-25 too, with the busy CPU: clean, also page 2.
 
 So 1280 x 720 has a reserve: the same clock parts were also clean with a 33% higher bit rate.
 The two sizes without a picture had the old start and a phase detector of 9 MHz and 27 MHz. So
