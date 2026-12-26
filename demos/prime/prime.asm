@@ -58,6 +58,9 @@ LF        equ 10
 ;; One byte on the serial port: 10 bits of 586 clocks, and 1 clock. SECOND is 2^32 * 5861 / 67500000.
 SECOND    equ 372933
 
+;; How long an answer and its color stay: passes of DEX and BNE. With 9 clocks for each, 1 second.
+HOLD      equ 7500000
+
 ;; The word of NUM with bit P, and that bit in TOP_BIT.
 TOP       equ NUM+(P1/WIDTH)*(WIDTH/8)
 TOP_WORD  equ TOP_BIT+((P1/WIDTH)*(WIDTH/8))%4
@@ -777,11 +780,18 @@ wait_end:
   rep #0x20
   jmp again
 
-;; The text at X, the time, and the color LED: green if PRIME is 0, or else yellow.
+;; The text at X and the time. When the PC has all of it, the color LED: green if PRIME is 0, or else
+;; yellow. Then nothing more for 1 second, so that a person sees the color together with its text.
 answer:
   jsr puts
   jsr seconds
+  ldx.l #t_seconds
+  jsr puts
   sep #0x20
+answer_sent:
+  lda UART_CTL
+  and.b #5                        ; 0: all bytes have left the serial port
+  bne answer_sent
   lda.b #LED_DIM
   sta LED_GREEN
   ldy PRIME
@@ -790,8 +800,11 @@ answer:
 answer_led:
   stz LED_BLUE
   rep #0x20
-  ldx.l #t_seconds
-  jmp puts
+  ldx.l #HOLD
+answer_hold:
+  dex
+  bne answer_hold
+  rts
 
 t_title:
   .db CR, LF, "W65C832: a 6502 with 32 bit registers. It was never made as a chip.", CR, LF

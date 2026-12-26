@@ -6,7 +6,7 @@
 
   small      the program with 2^127 - 1 and 2^113 - 1: all numbers after each step, and the text
   cases      one step from special numbers: 0, 1, only ones, single bits, the ends of the carries
-  program    the program as it is: all 1040 numbers, the text, the time, the color LED
+  program    the program as it is: all 1040 numbers, the text, the time, the color LED together with its text
   width      the same with 16 bit registers. Its time must be the one in the text of the program
   reset      S1 at many different clocks. After it, the program must start again and be right
   buttons    S2 and bytes from the PC at the right and at the wrong time, with an IRQ that never ends
@@ -48,7 +48,8 @@ BLUE, GREEN, YELLOW = 0x000010, 0x001000, 0x101000
 NAMES = {521: "2^521 - 1", 523: "2^523 - 1"}    # what the text says, also in the small program
 SMALL = [("P1        equ 521", "P1        equ 127"), ("P2        equ 523", "P2        equ 113"),
          ("WORDS     equ 17 ", "WORDS     equ 4 "), ("SQ_WORDS  equ 34 ", "SQ_WORDS  equ 8 "),
-         ("ODD       equ 1 ", "ODD       equ 0 ")]
+         ("ODD       equ 1 ", "ODD       equ 0 "),
+         ("HOLD      equ 7500000", "HOLD      equ 75000")]     # 0.01 s, to save time
 WIDTH_16 = [("WIDTH     equ 32", "WIDTH     equ 16")]
 
 
@@ -217,10 +218,34 @@ def printed_time_16():
     return re.search(r"16 bit registers needs (\d\.\d{3}) s", text)[1]
 
 
-def whole(folder, primes, changes=(), width_time=False):
+def check_led(program, hold):
+    """The colors of the LED. The color of an answer must come when its line is complete on the serial
+    port, and both must stay for hold clocks. -> the clocks that each answer stays"""
+    # A color between two stores stays for less than 100 clocks.
+    after = [clock for clock, _ in program.colors[1:]] + [10**12]
+    colors = [(clock, color, end) for (clock, color), end in zip(program.colors, after) if end - clock >= 100]
+    if [color for _, color, _ in colors] != [BLUE, GREEN, BLUE, YELLOW]:
+        raise Wrong("the colors of the LED are %s" % ["%06x" % color for _, color, _ in colors])
+    stays = []
+    for start, color, end in colors[1::2]:
+        before = [(clock, value) for clock, value in program.sent if clock < start]
+        lines = bytes(value for _, value in before).decode("latin-1").replace("\r\n", "\n").replace("\r", "")
+        answer = re.search(r"\n2\^\d+ - 1 is (PRIME|NOT prime)\. \d+ steps in \d\.\d{3} s\.\n\Z", lines)
+        if not answer or color != {"PRIME": GREEN, "NOT prime": YELLOW}[answer[1]]:
+            raise Wrong("the LED gets the color %06x when the text is ...%r" % (color, lines[-60:]))
+        wait = start - before[-1][0] - 10 * BIT         # after the stop bit of the last byte
+        if not -5 < wait < BIT:
+            raise Wrong("the LED gets the color %06x %d clocks after the text" % (color, wait))
+        stays.append(min([end] + [clock for clock, _ in program.sent if clock > start]) - start)
+        if not hold <= stays[-1] < 1.05 * hold:
+            raise Wrong("the color %06x and its text stay for %d clocks, not %d" % (color, stays[-1], hold))
+    return stays
+
+
+def whole(folder, primes, changes=(), width_time=False, hold=CLOCK):
     """One run of the program from the reset to its end, and all comparisons."""
     program = Program(folder, changes)
-    program.run("wait_up", 1, 200000000, ["square_end"], ["squarings", "square", "check_zero"])
+    program.run("wait_up", 1, 400000000, ["square_end"], ["squarings", "square", "check_zero"])
     mask = (1 << 32 * (primes[0] // 32 + 1)) - 1
     want = [numbers(p) for p in primes]
     compare([n & mask for n in program.dumps["square_end"]], want[0] + want[1], "steps")
@@ -239,20 +264,18 @@ def whole(folder, primes, changes=(), width_time=False):
             raise Wrong("%d clocks are %.4f s, but the text says %s s" % (clocks[-1], clocks[-1] / CLOCK, shown))
     if width_time and found[1] != printed_time_16():
         raise Wrong("%s s, but the text of the program says %s s" % (found[1], printed_time_16()))
-    # A color between two stores stays for less than 100 clocks.
-    after = [clock for clock, _ in program.colors[1:]] + [10**12]
-    colors = [color for (clock, color), end in zip(program.colors, after) if end - clock >= 100]
-    if colors != [BLUE, GREEN, BLUE, YELLOW]:
-        raise Wrong("the colors of the LED are %s" % ["%06x" % c for c in colors])
+    stays = check_led(program, hold)
     squares = [e - s for s, e in zip(program.seen["square"], program.seen["square_end"])][:count]
     return "%d numbers. ROM %d bytes. 2^%d - 1: %d clocks (%.4f s, the text says %s), %.0f for a step without the clock on " \
-           "the serial port. 2^%d - 1: %d clocks (%.4f s, %s). All text is out after %.2f s" % (
+           "the serial port. 2^%d - 1: %d clocks (%.4f s, %s). The answers with their colors " \
+           "stay for %.3f s and %.3f s. All text is out after %.2f s" % (
                len(program.dumps["square_end"]), program.size, primes[0], clocks[0], clocks[0] / CLOCK, found[1],
-               sum(squares) / len(squares), primes[1], clocks[1], clocks[1] / CLOCK, found[2], program.end / CLOCK)
+               sum(squares) / len(squares), primes[1], clocks[1], clocks[1] / CLOCK, found[2],
+               *(n / CLOCK for n in stays), program.end / CLOCK)
 
 
 def small(folder, changes=()):
-    return whole(folder, (127, 113), [*SMALL, *changes])
+    return whole(folder, (127, 113), [*SMALL, *changes], hold=CLOCK // 100)
 
 
 CASES = """
@@ -303,7 +326,7 @@ def reset(folder, seed):
     for _ in range(12):
         now += rnd.randrange(3900000)
         pins += ["pin %d s1 1" % now, "pin %d s1 0" % (now + rnd.randrange(3, 3000))]
-    program.run("wait_down", 0, now + 24000000, ["square_end"], ["again"], pins)
+    program.run("wait_down", 0, now + 45000000, ["square_end"], ["again"], pins)
     if len(program.seen["again"]) != 13:
         raise Wrong("%d starts of the program, not 13" % len(program.seen["again"]))
     want = numbers(127) + numbers(113)
@@ -319,11 +342,11 @@ def buttons(folder):
     program = Program(folder, SMALL)
     million = 1000000
     pins = ["pin 0 irq 1", "pin %d s2 1" % million, "pin %d s2 0" % (million + 200000), "key %d 65" % (2 * million),
-            "pin %d s2 1" % (3 * million), "pin %d s2 0" % (20 * million),
-            "pin %d s2 1" % (22 * million), "pin %d s2 0" % (22 * million + 300000), "key %d 13" % (50 * million)]
-    program.run("wait_down", 0, 78 * million, (), ["again"], pins)
+            "pin %d s2 1" % (3 * million), "pin %d s2 0" % (40 * million),
+            "pin %d s2 1" % (42 * million), "pin %d s2 0" % (42 * million + 300000), "key %d 13" % (80 * million)]
+    program.run("wait_down", 0, 118 * million, (), ["again"], pins)
     starts = program.seen["again"]
-    if [n // 100000 for n in starts[1:]] != [220, 500]:
+    if [n // 100000 for n in starts[1:]] != [420, 800]:
         raise Wrong("the program starts at the clocks %s" % starts)
     if not re.fullmatch(text_of((127, 113), printed_time_16()) * 3, program.text):
         raise Wrong("the text is not three complete runs: %r" % program.text)
@@ -338,6 +361,7 @@ DEFECTS = [
     ("TIME is not set after a reset", small, (), [("  stz TIME ", "; stz TIME ")]),
     ("the clock misses bytes", small, (), [("square_end:\n  jsr fill\n", "square_end:\n")]),
     ("only 7 of 8 decimal digits", small, (), [("  adc SQ,x\n  sta SQ,x\n  inx", "  adc SQ,x\n  and.l #0xfffffff\n  sta SQ,x\n  inx")]),
+    ("the LED does not wait for the text", small, (), [("  and.b #5 ", "  and.b #1 ")]),
 ]
 
 

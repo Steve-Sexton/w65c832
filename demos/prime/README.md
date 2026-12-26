@@ -10,6 +10,9 @@ shows that this number is not prime.
 The demo is a design of its own: the design `system` (67.5 MHz) with this program in ROM. It does not use the
 HDMI monitor. So the keys **+**, **P** and **U** of the monitor tool are not necessary. The text goes to the PC.
 
+You need OSS CAD Suite (with openFPGALoader), naken_asm, Python 3 and pyserial. The links and the settings are in
+[What you need](../../tangnano20k/README.md#what-you-need).
+
 Run this in the folder `tangnano20k`. Write your port in place of `COM9`:
 
     python build.py prime
@@ -20,8 +23,8 @@ Then press **S1**. The text starts again from the top. To stop the terminal, pre
 
 | Where | What you see |
 |---|---|
-| Terminal on the PC | The number, the last remainder, PRIME or NOT prime, and the time. All text is there after 0.8 s |
-| Color LED | Blue: it calculates. Green: the number is prime. Yellow: it is not prime. So yellow at the end is right |
+| Terminal on the PC | The number, the last remainder, PRIME or NOT prime, and the time. The first answer comes after 0.4 s, the second after 1.9 s. All text is there after 2.9 s |
+| Color LED | Blue: the answer is not there yet. Green for 1 second: the number is prime. Then blue again. Yellow: the second number is not prime. So yellow at the end is right |
 
 | Button | What it does |
 |---|---|
@@ -29,6 +32,9 @@ Then press **S1**. The text starts again from the top. To stop the terminal, pre
 | S2, or a key on the PC | Starts again after the last line. Before that, it does nothing |
 
 The old text stays in the terminal. New text comes below it.
+
+After each answer, the program waits until the serial port has sent all text. Then it sets the color and waits for
+1 second. So the color and its text come together. This wait is not in the measured time.
 
 ## What the text says
 
@@ -74,7 +80,7 @@ All numbers come from the simulation of the complete `system` design, with 2^521
 | Clocks for the complete test | 15,793,884 | 23,307,047 | 1.48 |
 | Time at 67.5 MHz | 0.2340 s | 0.3453 s | 1.48 |
 | Clocks for one step of 519 | 30,019 | 44,362 | 1.48 |
-| Program in ROM | 2,547 bytes | 3,714 bytes | |
+| Program in ROM | 2,563 bytes | 3,730 bytes | |
 
 - **The comparison is fair.** Both programs come from the same file and do the same steps in the same order. Both
   use all 32 x 32 bits of the multiplier. The 16 bit program runs in 65816 mode with 16 bit A, X and Y.
@@ -85,7 +91,7 @@ All numbers come from the simulation of the complete `system` design, with 2^521
 
 ## Test
 
-Run this in this folder. It needs no board. It took about 1 minute with 2 simulations side by side.
+Run this in this folder. It needs no board. It took about 2 minutes with 2 simulations side by side.
 
     python -B check.py
 
@@ -99,11 +105,11 @@ the program does not set.
 |---|---|
 | small (2 jobs) | 2^127 - 1 (prime) and 2^113 - 1 (not prime), 32 and 16 bits |
 | cases (4 jobs) | One step from 52 special and random numbers, for both numbers, 32 and 16 bits |
-| program | The program as it is: 1040 numbers, all text, the time, the colors of the LED |
+| program | The program as it is: 1040 numbers, all text, the time, the colors of the LED. Each color must come with its text and stay for 1 second |
 | width | The same with 16 bit registers. Its time must be the one in the text |
 | reset (2 jobs) | S1 at 24 random clocks, also while it calculates. Then a complete run |
 | buttons | S2 and bytes from the PC at the right and the wrong time, with IRQ on all the time |
-| defect (7 jobs) | A lost carry, a wrong bit 521 or 523, a short borrow, a missing step, a variable that is not set, a clock that misses bytes, lost digits. Each one must be found |
+| defect (8 jobs) | A lost carry, a wrong bit 521 or 523, a short borrow, a missing step, a variable that is not set, a clock that misses bytes, lost digits, an LED that is ahead of its text. Each one must be found |
 
 **Not tested:** the real board, a real terminal, the PLL and NMI. The program does not use interrupts. IRQ stays
 off. The vector of NMI is on the SD card, so do not use pin 28 with this demo.
