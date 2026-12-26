@@ -85,7 +85,7 @@ All numbers are from the simulation.
     python -B check.py
 
 It needs no board. It needs Verilator, g++ and naken_asm, as the runners in `tangnano20k/tb`. It takes about
-5 minutes. It must say `22 of 22 jobs passed`.
+6 minutes. It must say `22 of 22 jobs passed`.
 
 | Part | What it checks |
 |---|---|
