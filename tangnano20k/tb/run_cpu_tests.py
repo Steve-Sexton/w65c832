@@ -19,6 +19,7 @@ Outside tools (override with environment variables):
 import argparse
 import contextlib
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -52,7 +53,7 @@ os.environ["PATH"] = os.pathsep.join(
 
 CPU = ["w65c832.v", "addressing_mode.v", "reg_mode.v"]
 BOARD = CPU + ["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v",
-               "uart_buffer.v"]
+               "uart_buffer.v", "multiplier.v"]
 
 # name: (image, start, success, done, errvar, test_case)
 KLAUS = {
@@ -378,6 +379,16 @@ def pattern(path, n, fn):
     write(path, "".join("%02x\n" % (fn(i) & 0xFF) for i in range(n)))
 
 
+def multiplier_vectors(path, count):
+    """Lines of two operands and their product: edge values with each other, then random ones."""
+    edges = [0, 1, 2, 0xFF, 0x100, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xAAAAAAAA, 0x55555555,
+             0xFFFFFFFE, 0xFFFFFFFF]
+    pairs, rnd = [(a, b) for a in edges for b in edges], random.Random(1)
+    while len(pairs) < count:       # random lengths: also small numbers
+        pairs.append(tuple(rnd.getrandbits(32) >> rnd.choice((0, 0, 0, 8, 16, 24)) for _ in range(2)))
+    write(path, "".join("%08x%08x%016x\n" % (a, b, a * b) for a, b in pairs))
+
+
 # name: (module sources, extra bench files, variants of -P parameters). "-DNAME" is a define.
 MODULES = {
     "uart": (["uart.v"], [], [{"CPB": 1250}, {"CPB": 586}, {"CPB": 234}, {"CPB": 235}, {"CPB": 2812}, {"CPB": 256}]),
@@ -386,6 +397,8 @@ MODULES = {
     "uart_buffer": (["peripherals.v", "spi.v", "uart.v", "uart_buffer.v"], [],
                     [{"-DUART_BUFFER": size, "CPB": cpb, "ACCESS": access}
                      for size, cpb in ((4, 16), (16, 32), (2048, 16)) for access in (1, 2)]),
+    "multiplier": (["peripherals.v", "spi.v", "uart.v", "multiplier.v"], [],
+                   [{"-DMULTIPLIER": 1, "ACCESS": access, "COUNT": 4000} for access in (1, 2)]),
     "rom_ram": (["rom.v", "ram.v"], [], [{}]),
     "memory_bus": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v"],
                    ["sd_card_model.v"], [{}]),
@@ -407,6 +420,8 @@ def module_bench(name, srcdir, work, variants, log, known=None):
     if name == "rom_ram":
         pattern(os.path.join(work, "pat.txt"), 4096, lambda i: i * 37 + (i >> 8))
         pattern(os.path.join(work, "rom.txt"), 4096, lambda i: i * 11 + (i >> 8) + 3)
+    if name == "multiplier":
+        multiplier_vectors(os.path.join(work, "multiplier.txt"), variants[0]["COUNT"])
     if name in ("reset_bus", "sd_miss"):    # the bench writes its own program into the ROM
         pattern(os.path.join(work, "rom.txt"), 4096, lambda i: 0xEA)
     if name in ("memory_bus", "sd_cache"):
@@ -485,6 +500,19 @@ MODULE_MUTANTS = {
     "buffer_all_sent_too_early": ("uart_buffer", "peripherals.v", "tx_busy || !tx_empty", "!tx_empty"),
     "buffer_all_sent_not_waiting": ("uart_buffer", "peripherals.v", "tx_busy || !tx_empty", "tx_busy"),
     "buffer_full_is_busy": ("uart_buffer", "peripherals.v", "rx_ready, tx_full }", "rx_ready, tx_busy }"),
+    "multiplier_late": ("multiplier", "multiplier.v", "always @(posedge clk) begin\n  part_0 <= times_8(a, b[7:0]);",
+                        "reg [39:0] late = 0;\nalways @(posedge clk) begin\n  late <= times_8(a, b[7:0]); part_0 <= late;"),
+    "multiplier_lost_carry": ("multiplier", "multiplier.v", "times_2 = { 2'd0, b[0] ? a : 32'd0 }",
+                              "times_2 = 33'h1ffffffff & { 2'd0, b[0] ? a : 32'd0 }"),
+    "multiplier_part_place": ("multiplier", "multiplier.v", "{ 8'd0, part_2, 16'd0 }", "{ 7'd0, part_2, 17'd0 }"),
+    "multiplier_top_bit": ("multiplier", "multiplier.v", "{ part_3, 24'd0 }", "{ 1'd0, part_3[38:0], 24'd0 }"),
+    "multiplier_operand_order": ("multiplier", "multiplier.v", "2: a[23:16] <= data_in;", "2: a[31:24] <= data_in;"),
+    "multiplier_low_byte_clears": ("multiplier", "multiplier.v", "0: a[7:0]   <= data_in;", "0: a <= data_in;"),
+    "multiplier_product_order": ("multiplier", "multiplier.v", "(address[2] ? product[63:32]", "(!address[2] ? product[63:32]"),
+    "multiplier_all_addresses": ("multiplier", "peripherals.v", "multiplier_select = address[5:4] == 2'd2;",
+                                 "multiplier_select = address[5];"),
+    "multiplier_no_reset": ("multiplier", "peripherals.v", "(\n  .clk      (raw_clk),\n  .reset    (reset),",
+                            "(\n  .clk      (raw_clk),\n  .reset    (1'b0),"),
     "rom_1kb_only": ("rom_ram", "rom.v", "data_out <= memory[address];", "data_out <= memory[address[9:0]];"),
     "ram_wrong_address": ("rom_ram", "ram.v", "memory[address] <= data_in;",
                           "memory[address ^ 12'h800] <= data_in;"),

@@ -44,7 +44,26 @@ def sector(n):
     return 0xc000 if n == 0 else 0xfe00 if n == 1 else 0x800000 >> n - 2 ^ 0x01c000
 
 
-def judge(text, first_note=60, sectors=17, fill=2300, show=print):
+def multiplier_result(rounds):
+    """The product after the rounds of asm/iotest.asm."""
+    mask, a, b = 0xffffffff, 0x12345678, 0x9abcdef1
+    for _ in range(rounds):
+        p = a * b
+        a = p + 0x9e3779b9 & mask
+        p = a * b
+        b = (p ^ p >> 32) & mask
+        a = (a * b >> 16 & mask) + 1 & mask
+        p = a * b
+        b = b << 1 & mask
+        b = (p ^ a * b >> 32) & mask
+        byte = a * b >> 56
+        b = b & 0xffff00ff | byte << 8
+        a = a & 0xffffff | ((byte ^ a * b >> 24) & 0xff) << 24
+        b = b & 0xffffff00 | a * b & 0xff
+    return a * b
+
+
+def judge(text, first_note=60, sectors=17, fill=2300, rounds=20000, show=print):
     """Shows a line for each group, returns the numbers of the failed groups."""
     lines = text.split("\r\n")
     failed, groups = [], []
@@ -105,6 +124,9 @@ def judge(text, first_note=60, sectors=17, fill=2300, show=print):
           dots == 1 and 0 < one * 6 < eight < one * 10 and state == 4 and filled and len(waits) == 1 and int(waits[0], 16) > 0,
           ", 8 bytes take %.2f times as long as 1, %s bytes had to wait" % (
               eight / max(one, 1), int(waits[0], 16) if waits else "?") + ("" if filled else ", bytes are wrong or missing"))
+    want = [["%016X" % multiplier_result(rounds)]]
+    check("multiplier: %d rounds with 32 bit, 8 bit and read-modify-write accesses" % rounds, values("mul") == want,
+          "" if values("mul") == want else " %s, not %s" % (values("mul"), want))
     return failed
 
 

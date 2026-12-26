@@ -70,6 +70,16 @@ DEFECTS = [
     ('uart_buffer', 'uart_buffer.v', 'if (write && !full) count_in', 'if (write) count_in', ['P_buffer_full']),
     ('uart_buffer', 'uart_buffer.v', 'count_in == count_out;', 'count_in[BITS-1:0] == count_out[BITS-1:0];', ['P_buffer_empty']),
     ('uart_buffer', 'uart_buffer.v', 'assign strobe = count_ready != count_out;', 'assign strobe = count_ready[BITS-1:0] != count_out[BITS-1:0];', ['P_buffer_goes_on']),
+    # ---- multiplier ----
+    ('multiplier', 'multiplier.v', "2: a[23:16] <= data_in;", "2: a[23:16] <= { data_in[7:1], 1'b0 };", ['P_mul_operands_read_back']),
+    ('multiplier', 'multiplier.v', "address[2] ? b : a", "address[2] ? a : a", ['P_mul_operands_read_back']),
+    ('multiplier', 'multiplier.v', "  if (reset) begin", "  if (reset && !write) begin", ['P_mul_operands_read_back']),
+    ('times_8', 'multiplier.v', "{ 2'd0, times_2(a, b[1:0]) }", "{ 3'd0, 33'h1ffffffff & times_2(a, b[1:0]) }", ['P_times_8']),
+    ('times_8', 'multiplier.v', "{ times_4(a, b[7:4]), 4'd0 }", "{ times_4(a, b[7:4]), 4'd0 } - (&b && &a)", ['P_times_8']),
+    ('multiplier', 'multiplier.v', "{ 16'd0, part_1, 8'd0 }", "{ 15'd0, part_1, 9'd0 }", ['P_mul_product']),
+    ('multiplier', 'multiplier.v', "{ part_3, 24'd0 }", "{ 1'b0, part_3[38:0], 24'd0 }", ['P_mul_product']),
+    ('multiplier', 'multiplier.v', "always @(posedge clk) begin\n  part_0 <= times_8(a, b[7:0]);", "reg [39:0] late = 0;\nalways @(posedge clk) begin\n  late <= times_8(a, b[7:0]); part_0 <= late;", ['P_mul_product']),
+    ('multiplier', 'multiplier.v', "(address[2] ? product[63:32] :", "(address[2] ? product[31:0] :", ['P_mul_product']),
     # ---- sd_card ----
     ('sd_card', 'sd_card.v', 'data_out <= memory[address[8:0]]', "data_out <= memory[{ 1'b0, address[7:0] }]", ['P_sd_byte']),
     ('sd_card', 'sd_card.v', 'memory[mem_count] <= rx_buffer', "memory[mem_count] <= rx_buffer | (mem_count == 9'h1c3)", ['P_sd_byte']),
@@ -168,6 +178,11 @@ DEFECTS = [
     ('peripherals_parts', 'peripherals.v', 'tx_busy || !tx_empty', '!tx_empty', ['P_read_800d_uart_ctrl']),
     ('peripherals_parts', 'peripherals.v', 'rx_ready, tx_full }', 'rx_ready, tx_busy }', ['P_read_800d_uart_ctrl']),
     ('peripherals_parts', 'peripherals.v', '.out    (tx_data)', '.out    ({ tx_data[0], tx_data[7:1] })', ['P_uart_frame_is_oldest_byte']),
+    # ---- peripherals with MULTIPLIER ----
+    ('peripherals_parts', 'peripherals.v', "multiplier_select = address[5:4] == 2'd2", "multiplier_select = address[5]", ['P_mul_registers']),
+    ('peripherals_parts', 'peripherals.v', "if (multiplier_select) data_out", "if (multiplier_select && !address[0]) data_out", ['P_read_8020_multiplier']),
+    ('peripherals_parts', 'multiplier.v', "assign data_out = address[1]", "reg [3:0] slow = 0; always @(posedge clk) slow <= address;\nassign data_out = slow[1]", ['P_read_8020_multiplier']),
+    ('peripherals_parts', 'peripherals.v', "multiplier multiplier_0\n(\n  .clk      (raw_clk),\n  .reset    (reset),\n  .write    (write_enable && multiplier_select),", "reg [2:0] slow = 0; always @(posedge raw_clk) slow <= { slow[1:0], write_enable && multiplier_select };\nmultiplier multiplier_0\n(\n  .clk      (raw_clk),\n  .reset    (reset),\n  .write    (slow[2]),", ['P_mul_ready_at_first_read']),
     # ---- peripherals with RGB_LED: the color LED registers ----
     ('peripherals_rgb', 'peripherals.v', "6'h14: rgb_value[23:16] <= data_in;", "6'h14: rgb_value[23:16] <= { data_in[6:0], 1'b0 };", ['P_read_8014_led_red', 'P_pin_rgb']),
     ('peripherals_rgb', 'peripherals.v', "6'h15: rgb_value[15:8]  <= data_in;", "6'h15: rgb_value[23:16] <= data_in;", ['P_read_8015_led_green', 'P_pin_rgb']),

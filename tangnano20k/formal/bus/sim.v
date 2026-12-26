@@ -71,6 +71,24 @@ end
 uart_buffer #(.SIZE(`CPB)) dut (.clk(clk), .write(wr), .data(d), .full(), .empty(), .busy(busy), .strobe(strobe), .out());
 `endif
 
+`ifdef SIM_times_8
+multiplier dut (.clk(clk), .reset(1'b0), .write(1'b0), .address(4'd0), .data_in(8'd0), .data_out());
+always @(posedge clk) #1 begin              // values with many equal bits come often
+  if (r[2:0] == 0) dut.f_x = {32{r[3]}}; else if (r[2:0] == 1) dut.f_x = 32'd1 << r[31:27];
+  if (r[6:4] == 0) dut.f_y = {8{r[7]}};
+end
+`endif
+
+`ifdef SIM_multiplier
+// Phases: a write in each clock, and now and then a write. Values with many equal bits come often.
+reg wr = 0, rst = 0; reg [3:0] a = 0; reg [7:0] d = 0;
+always @(posedge clk) begin
+  wr <= n[8] ? r[1:0] != 0 : r[3:0] == 0; a <= r[23:20]; rst <= r[19:8] == 1;
+  d <= n[10:9] == 0 ? {8{r[24]}} : n[10:9] == 1 ? 8'h01 << r[26:24] : r[31:24];
+end
+multiplier dut (.clk(clk), .reset(rst), .write(wr), .address(a), .data_in(d), .data_out());
+`endif
+
 // ---- everything below is on the CPU bus ----
 `ifdef SIM_BUS
 reg reset = 1, enable = 0, we = 0, waited = 0;
@@ -136,6 +154,7 @@ always @* begin
   if (r2[8] && r2[15:9] < 60) next = r2[9] ? 24'h03 : r2[10] ? 24'h10 : r2[11] ? 24'h0c : 24'h0d;
   next_we = r2[16];
 `ifdef UART_BUFFER
+  if (n[13:12] == 2) next = 24'h20 + r2[3:0];                                                    // the multiplier
   if (n[13:12] == 1 && r2[17]) begin next = r2[18] ? 24'h0b : 24'h0d; next_we = r2[18]; end      // fill the buffer
 `endif
 end

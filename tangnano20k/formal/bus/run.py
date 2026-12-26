@@ -38,6 +38,8 @@ D = {
     'spi': Design({'spi': 'fv_spi'}, clocks=600000),
     'uart': Design({'uart': 'fv_uart'}, cpb=[1250, 234, 586, 256, 15], sim_cpb=15, clocks=400000),
     'uart_buffer': Design({'uart_buffer': 'fv_uart_buffer'}, cpb=[2048, 16, 2], sim_cpb=8),
+    'multiplier': Design({'multiplier': 'fv_multiplier'}),
+    'times_8': Design({'multiplier': 'fv_times_8'}, clocks=50000),          # a function of multiplier.v
     'memory_bus': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], clocks=20000),
     # with the card reader sd_cache.v
     'memory_bus_cache': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], ['SIM_memory_bus', 'SD_SECTORS=4'], clocks=20000),
@@ -53,14 +55,15 @@ D = {
     'peripherals_rgb': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'],
                               ['SIM_BUS', 'SIM_peripherals', 'RGB_LED'], cpb=[234], sim_cpb=15, clocks=800000),
     # peripherals with all parts that a define switches on
-    'peripherals_parts': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart', 'uart_buffer': 'fv_uart_buffer'},
-                                ['bus_rules.v', 'spi_port.v'], ['SIM_BUS', 'SIM_peripherals', 'RGB_LED', 'UART_BUFFER=4'],
+    'peripherals_parts': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart', 'uart_buffer': 'fv_uart_buffer',
+                                 'multiplier': 'fv_multiplier'},
+                                ['bus_rules.v', 'spi_port.v'], ['SIM_BUS', 'SIM_peripherals', 'RGB_LED', 'UART_BUFFER=4', 'MULTIPLIER'],
                                 cpb=[234], sim_cpb=15, clocks=800000),
     'w65c832': Design({'w65c832': 'fv_w65c832', 'addressing_mode': None, 'reg_mode': None},
                       ['bus_rules.v', '../fv_memory_bus.v'], ['FV_CPU', 'FV_STALL', 'TANG_NANO'], clocks=400000),
 }
 MODULE = {'bus_ram': 'memory_bus', 'memory_bus_cache': 'memory_bus', 'peripherals_rgb': 'peripherals',
-          'peripherals_parts': 'peripherals'}                  # top module, if it is not the name
+          'peripherals_parts': 'peripherals', 'times_8': 'multiplier'}                  # top module, if it is not the name
 
 
 def tool(name, args, cwd, ok=(0,)):
@@ -151,8 +154,11 @@ def prove(name, files, work, cpb):
         f'opt_clean\ncheck -assert\nwrite_smt2 -wires {smt2}\n')
     tool('yosys', ['-q', '-s', f'{name}_{cpb}.ys'], work)
     names = re.findall(r'^; yosys-smt2-assert \d+ (\S+)', (work / smt2).read_text(), re.M)
+    # For the sums of the multiplier: one query with all steps written out. Then yices sees that the
+    # two sides are the same sum, and needs 1 s. It needs minutes with one step after the other.
+    more = ['--unroll', '--noincr'] if 'multiplier' in D[name].src else []
     for part in (['-t', '2'], ['-t', '1', '-i']):
-        out = tool('yosys-smtbmc', ['-s', 'yices', '--noinfo'] + part + [smt2], work, (0, 1))
+        out = tool('yosys-smtbmc', ['-s', 'yices', '--noinfo'] + more + part + [smt2], work, (0, 1))
         st = re.findall(r'Status: (\w+)', out)
         if st != ['PASSED']:
             return 'FAIL', names, ('from power-up: ' if len(part) == 2 else 'induction: ') + ', '.join(re.findall(r'Assert failed in \S+ (.*)', out))
@@ -209,7 +215,7 @@ def simulate(name, files, work, want=()):
 
 def covers(name, files, work):
     text = ''.join((work / f).read_text() for f in files[1:])
-    for part in ('RGB_LED', 'UART_BUFFER'):     # without its define, the covers of a part do not exist
+    for part in ('RGB_LED', 'UART_BUFFER', 'MULTIPLIER'):     # without its define, the covers of a part do not exist
         if not any(x.split('=')[0] == part for x in D[name].defines):
             text = re.sub(r'^`ifdef %s\n.*?^`(else|endif)\n' % part, '', text, flags=re.M | re.S)
     return set(re.findall(r'`COVER\((\w+)', text)) | \

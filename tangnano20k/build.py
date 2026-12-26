@@ -38,7 +38,8 @@ if os.path.isdir(SUITE):
 DEVICE = "GW2AR-LV18QN88C8/I7"
 CPU = ["../src/" + f for f in ("w65c832.v", "addressing_mode.v", "reg_mode.v")]
 SYSTEM = ["../src/" + f for f in ("memory_bus.v", "peripherals.v", "ram.v", "rom.v",
-                                  "sd_card.v", "sd_cache.v", "spi.v", "uart.v", "uart_buffer.v")]
+                                  "sd_card.v", "sd_cache.v", "spi.v", "uart.v", "uart_buffer.v",
+                                  "multiplier.v")]
 VIDEO = ["rtl/video/" + f for f in ("hdmi_phy.v", "tmds_encoder.v", "vid_dpram.v", "video_clocks.v",
                                     "text_core.v", "video_timing.v")]
 BOARD = ["rtl/tang20k_system.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]
@@ -69,7 +70,8 @@ DEFINES = "-DTANG_NANO -DRGB_LED"
 CPU_CLOCK = 67500000
 # SD_SECTORS: src/sd_cache.v keeps 4 sectors of the SD card. They fit in one block RAM.
 # UART_BUFFER: the bytes that can wait for the serial port, also one block RAM.
-FAST = " -DRAW_CLK_HZ=%d -DSD_SECTORS=4 -DUART_BUFFER=2048" % CPU_CLOCK
+# MULTIPLIER: 32 x 32 bits, made of LUTs.
+FAST = " -DRAW_CLK_HZ=%d -DSD_SECTORS=4 -DUART_BUFFER=2048 -DMULTIPLIER" % CPU_CLOCK
 MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "cardtest": FAST, "iotest": FAST}
 # The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
 # Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.
@@ -112,10 +114,10 @@ def memory_blocks(base):
             fp.write("".join("%02x\n" % b for b in memory[block * 2048:block * 2048 + 2048]))
 
 
-def iotest_source(first_note=60, note_wait=90000, sectors=17, fill=2300):
+def iotest_source(first_note=60, note_wait=90000, sectors=17, fill=2300, rounds=20000):
     with open(os.path.join(HERE, "asm", "iotest.asm")) as fp:
         text = fp.read()
-    for name, value in (("FIRST_NOTE", first_note), ("NOTE_WAIT", note_wait), ("SECTORS", sectors), ("FILL", fill)):
+    for name, value in (("FIRST_NOTE", first_note), ("NOTE_WAIT", note_wait), ("SECTORS", sectors), ("FILL", fill), ("ROUNDS", rounds)):
         text = text.replace("#" + name, "#%d" % value)
     return text
 

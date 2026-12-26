@@ -121,6 +121,22 @@ reg  rx_read_last = 0;
 wire rx_ready_clear = rx_read && !rx_read_last;
 always @(posedge raw_clk) rx_read_last <= rx_read;
 
+`ifdef MULTIPLIER
+// Registers 0x8020 to 0x802f.
+wire multiplier_select = address[5:4] == 2'd2;
+wire [7:0] multiplier_data_out;
+
+multiplier multiplier_0
+(
+  .clk      (raw_clk),
+  .reset    (reset),
+  .write    (write_enable && multiplier_select),
+  .address  (address[3:0]),
+  .data_in  (data_in),
+  .data_out (multiplier_data_out)
+);
+`endif
+
 always @(button_0) begin
   buttons = { 7'b0, ~button_0 };
 end
@@ -255,6 +271,9 @@ always @(posedge raw_clk) begin
         6'h16: data_out <= rgb_value[7:0];
 `endif
       endcase
+`ifdef MULTIPLIER
+      if (multiplier_select) data_out <= multiplier_data_out;
+`endif
     end
   end
 end

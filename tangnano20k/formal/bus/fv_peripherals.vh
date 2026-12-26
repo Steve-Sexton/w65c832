@@ -8,6 +8,7 @@
 //SEE 1 spi_0.miso 1 spi_0.mosi 1 spi_0.sclk 1 spi_1.miso 1 spi_1.mosi 1 spi_1.sclk 1 uart_0.tx_pin 1 uart_0.rx_pin
 //SEE 8 uart_0.tx_data 1 uart_0.f_taccept 1 uart_0.s_tx_on 3 uart_0.s_tx_age 1 uart_0.f_deliver 1 uart_0.s_rflag 1 uart_0.s_rhas 8 uart_0.f_rlast
 //SEE UART_BUFFER: 1 uart_buffer_0.write 8 uart_buffer_0.data 1 uart_buffer_0.s_full 1 uart_buffer_0.s_waits 1 uart_buffer_0.s_take 8 uart_buffer_0.out
+//SEE MULTIPLIER: 64 multiplier_0.s_product 64 multiplier_0.s_operands 64 multiplier_0.s_operands_1 64 multiplier_0.s_operands_0 1 multiplier_0.write 4 multiplier_0.address 8 multiplier_0.data_in 1 multiplier_0.reset
 wire f_step, f_first, f_init;
 `ANYRARE(12, f_restart, raw_clk)
 bus_rules #(.HALTS(0)) f_rules (.clk(raw_clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(write_enable), .halt(1'b0),
@@ -70,6 +71,30 @@ always @(posedge raw_clk) begin
 `endif
 end
 
+`ifdef MULTIPLIER
+// ==== multiplier ====
+// fv_multiplier.vh proves that the product is that of the operands two clocks before. Here: a
+// read of the product never begins earlier, so it is the product of the operands now.
+reg [63:0] r_operands = 0;                              // B, A
+reg [1:0] f_after_reset = 2;                            // clocks since a reset
+reg [1:0] r_age = 2;                                    // clocks since the operands changed
+wire f_operand_write = write_enable && address[5:3] == 3'b100;
+reg [63:0] r_next;
+always @* begin
+  r_next = r_operands;
+  if (f_operand_write) r_next[{ address[2:0], 3'd0 } +: 8] = data_in;
+  if (reset) r_next = 0;
+end
+wire f_product_read = f_read && address[5:3] == 3'b101 && f_after_reset == 2;
+always @(posedge raw_clk) begin
+  f_after_reset <= reset ? 2'd0 : f_after_reset == 2 ? 2'd2 : f_after_reset + 2'd1;
+  r_operands <= r_next;
+  r_age <= r_next != r_operands ? 2'd0 : r_age == 2 ? 2'd2 : r_age + 2'd1;
+end
+reg [63:0] r_operands_1 = 0, r_operands_2 = 0;          // one and two clocks before
+always @(posedge raw_clk) { r_operands_1, r_operands_2 } <= { r_operands, r_operands_1 };
+`endif
+
 // ==== a read: data_out one clock later ====
 reg f_was_read = 0, f_ok;
 reg [5:0] f_ra; reg [7:0] f_want;
@@ -99,6 +124,10 @@ always @(posedge raw_clk) begin
     6'h14: f_want <= r_rgb[23:16];
     6'h15: f_want <= r_rgb[15:8];
     6'h16: f_want <= r_rgb[7:0];
+`endif
+`ifdef MULTIPLIER
+    6'h20, 6'h21, 6'h22, 6'h23, 6'h24, 6'h25, 6'h26, 6'h27: f_want <= r_operands[{ address[2:0], 3'd0 } +: 8];
+    6'h28, 6'h29, 6'h2a, 6'h2b, 6'h2c, 6'h2d, 6'h2e, 6'h2f: f_want <= multiplier_0_s_product[{ address[2:0], 3'd0 } +: 8];
 `endif
     default: f_ok <= 0;                                        // no register to read
   endcase
@@ -161,6 +190,13 @@ wire [17:0] f_two = 2 * f_run;          // two half periods, at a change
   `COVER(io_rgb_set, rgb != 0 && f_was_read && f_ra == 6'h14)
   `COVER(io_rgb_reset, reset && r_rgb != 0)
 `endif
+`ifdef MULTIPLIER
+  if (f_was_read && f_ra[5:4] == 2'd2) `PROVE(P_read_8020_multiplier, f_good)
+  if (f_product_read) `PROVE(P_mul_ready_at_first_read, multiplier_0_s_operands == r_operands)
+  `PROVE(P_mul_registers, multiplier_0_write == (write_enable && address[5:4] == 2'd2) && multiplier_0_address == address[3:0] &&
+         multiplier_0_data_in == data_in && multiplier_0_reset == reset)
+  `COVER(io_product_read, f_product_read && f_first && multiplier_0_s_product[63:32] != 0 && r_operands != 0)
+`endif
   // ---- pins ----
   `PROVE(P_pin_port0, ioport_0 == r_port0[0])
   `PROVE(P_pin_port1, { ioport_4, ioport_3, ioport_2, ioport_1 } == r_port1[3:0])
@@ -191,6 +227,16 @@ wire [17:0] f_two = 2 * f_run;          // two half periods, at a change
   `PROVE(P_spi_divisor_0_to_7, (f_wrote0 > 7 || spi_0_divisor == f_wrote0) && (f_wrote1 > 7 || spi_1_divisor == f_wrote1))
 
   // ---- relations for the induction ----
+`ifdef MULTIPLIER
+  `LINK(L_mul_same, multiplier_0_s_operands_0 == r_operands && multiplier_0_s_operands_1 == r_operands_1 && multiplier_0_s_operands == r_operands_2)
+  `LINK(L_mul_counts, r_age != 3 && f_after_reset != 3)
+  if (r_age != 0) `LINK(L_mul_age_1, r_operands_1 == r_operands)
+  if (r_age == 2) `LINK(L_mul_age_2, r_operands_2 == r_operands)
+  if (f_operand_write && !f_first) `LINK(L_mul_second_clock, r_next == r_operands)
+  if (f_after_reset != 0 && !enable) `LINK(L_mul_pause, r_age != 0)
+  if (f_after_reset != 0 && f_first) `LINK(L_mul_first, r_age == 2 || (r_age == 1 && f_after_reset == 1))
+  if (f_after_reset == 2 && f_read) `LINK(L_mul_read, r_age == 2)
+`endif
   `LINK(L_io_ports, ioport_a == r_port0 && ioport_b == r_port1)
   `LINK(L_io_clear, rx_ready_clear == (f_read_rx && f_first))
   `LINK(L_io_ready, rx_ready == y_new)

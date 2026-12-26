@@ -19,8 +19,8 @@
                and the times of UART, SPI, SD card, speaker and color LED on the pins; also
                with 9 defects. The clock must be the one in tang20k.sdc
   build.py     it must stop when nextpnr did not check the clock of the design
-  tb_iotest    whole design with SD card model, SPI, speaker, color LED, send buffer; also
-               with 23 defects, each of which must fail its own groups and no other
+  tb_iotest    whole design with SD card model, SPI, speaker, color LED, send buffer, multiplier;
+               also with 25 defects, each of which must fail its own groups and no other
   tb_irqtest is also run with a defect that only an IRQ next to 42 FB can find.
 
 Works in a temporary folder and deletes it.
@@ -62,6 +62,7 @@ SYSTEM_DEFINES = build.MORE_DEFINES["system"].split()
 # iotest with a smaller send buffer: its test takes less time.
 IO_DEFINES = ["-DUART_BUFFER=64" if x.startswith("-DUART_BUFFER") else x for x in SYSTEM_DEFINES]
 FILL = 400                  # bytes to fill it, in place of 2300
+ROUNDS = 500                # of the multiplier, in place of 20000
 SYSTEM = ["tang20k_system.v", "cpu_clock.v", "ws2812.v"]
 RTL = ["cputest_top.v", "serial.v", "ws2812.v"]
 
@@ -419,6 +420,9 @@ IO_DEFECTS = [
     ([12], "uart_buffer.v", "assign full   = count_in == {", "assign full   = 0 && count_in == {"),
     ([12], "peripherals.v", "tx_busy || !tx_empty", "!tx_empty"),
     ([12], "peripherals.v", "rx_ready, tx_full }", "rx_ready, tx_busy }"),
+    # multiplier: one carry is lost, and a read-modify-write (high byte first) clears the high bytes
+    ([13], "multiplier.v", "{ part_3, 24'd0 }", "{ 1'd0, part_3[38:0], 24'd0 }"),
+    ([13], "multiplier.v", "0: a[7:0]   <= data_in;", "0: a <= data_in;"),
 ]
 # Defects with a pin that nothing drives. Only Icarus Verilog knows the value z.
 OPEN_PINS = [n for n, defect in enumerate(IO_DEFECTS, 1) if defect[3] in (".sclk     ()", ".I(led_d), .O(led_p), .OEN(6'h20)")]
@@ -459,10 +463,10 @@ def iotest(folder, number):
     with open(os.path.join(work, "iotest_out.txt"), encoding="latin-1", newline="") as fp:
         text = fp.read()
     lines = []
-    failed = iotest_board.judge(text, 95, 3, FILL, lines.append)
+    failed = iotest_board.judge(text, 95, 3, FILL, ROUNDS, lines.append)
     if number:
         return failed == expected, "defect %d: groups %s fail" % (number, failed)
-    return not failed, "12 of 12 groups right" if not failed else " | ".join(lines)
+    return not failed, "13 of 13 groups right" if not failed else " | ".join(lines)
 
 
 def clock_report():
@@ -549,7 +553,7 @@ def main():
         with open(os.path.join(HERE, "asm", "irqtest.asm")) as fp:
             hex_file(os.path.join(folder, "build", "irqtest.txt"), board.assemble(fp.read(), 65536))
         with open(os.path.join(folder, "build", "iotest.asm"), "w") as fp:
-            fp.write(build.iotest_source(95, 10000, 3, FILL))
+            fp.write(build.iotest_source(95, 10000, 3, FILL, ROUNDS))
         build.assemble(os.path.join(folder, "build", "iotest.asm"), os.path.join(folder, "build", "iotest"))
         plain = {b: compile_bench(folder, b, "cputest_memory_bus.v")
                  for b in ("tb_cputest", "tb_ramtest", "tb_irqtest")}

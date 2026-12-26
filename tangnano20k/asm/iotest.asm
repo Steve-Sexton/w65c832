@@ -1,6 +1,6 @@
 ;; Test of the parts around the CPU, for the iotest build (rtl/iotest_top.v).
 ;; Prints values; tools/iotest_board.py knows what they must be.
-;; FIRST_NOTE, NOTE_WAIT, SECTORS and FILL are filled in by the tool.
+;; FIRST_NOTE, NOTE_WAIT, SECTORS, FILL and ROUNDS are filled in by the tool.
 
 .65832
 
@@ -23,6 +23,10 @@ LED_RED   equ 0x8014
 LED_GREEN equ 0x8015
 LED_BLUE  equ 0x8016
 LED_DIM   equ 0x10
+;; The multiplier, with D = 0x8000.
+MUL_A     equ 0x20
+MUL_B     equ 0x24
+MUL_P     equ 0x28
 
 SUM    equ 0x10
 VALUE  equ 0x14
@@ -362,6 +366,57 @@ fill_same:
   jsr newline
   ldx.l #s_waits - strings
   jsr puts
+  ldx VALUE
+  jsr hexline
+
+  ;; Multiplier. Each round makes the next operands from the product, so one wrong bit
+  ;; changes the result. D points to the registers: then a read of the product comes as soon as
+  ;; possible after the write. The operands are written with 32 bits, with 8 bits, and by INC
+  ;; and ASL (high byte first). tools/iotest_board.py has the same rounds in Python.
+  rep #0x20
+  lda.l #0x8000
+  tcd
+  lda.l #0x12345678
+  sta MUL_A
+  lda.l #0x9abcdef1
+  sta MUL_B
+  ldy.l #ROUNDS
+mul_round:
+  lda MUL_P
+  clc
+  adc.l #0x9e3779b9
+  sta MUL_A              ; A = low half + a constant
+  lda MUL_P
+  eor MUL_P + 4
+  sta MUL_B              ; B = low half ^ high half
+  lda MUL_P + 2          ; the 32 bits in the middle
+  sta MUL_A
+  inc MUL_A
+  lda MUL_P
+  asl MUL_B
+  eor MUL_P + 4
+  sta MUL_B
+  sep #0x20
+  lda MUL_P + 7
+  sta MUL_B + 1          ; one byte
+  eor MUL_P + 3
+  sta MUL_A + 3
+  lda MUL_P
+  sta MUL_B
+  rep #0x20
+  dey
+  bne mul_round
+  ldx MUL_P
+  ldy MUL_P + 4
+  lda.l #0
+  tcd
+  stx VALUE
+  sty PAGE
+  sep #0x20
+  ldx.l #s_mul - strings
+  jsr puts
+  ldx PAGE
+  jsr hex32
   ldx VALUE
   jsr hexline
 
@@ -717,6 +772,7 @@ s_lit:     .asciiz "lit "
 s_sent:    .asciiz "sent "
 s_fill:    .asciiz "fill "
 s_waits:   .asciiz "waits "
+s_mul:     .asciiz "mul "
 
 ;; One entry for each vector. The return address tells which one it was.
 .org 0x4e00
