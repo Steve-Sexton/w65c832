@@ -322,14 +322,14 @@ MUTANTS = {
                      "begin_interrupt(1, 16'hfffe, 16'hffe6, 16'hffde)"),
     "irq_ignores_I": ("w65c832.v", "(irq && !irq_masked);", "irq;"),
     "irq_no_delay_after_CLI": ("w65c832.v", "(irq && !irq_masked);", "(irq && !flag_i);"),
-    "irq_delayed_after_RTI": ("w65c832.v", "irq_masked <= mem_read[FLAG_I];", ""),
+    "irq_delayed_after_RTI": ("w65c832.v", "irq_masked_next = mem_read[FLAG_I];", ""),
     "nmi_edge_lost": ("w65c832.v", "else if (nmi && !nmi_last)",
                       "else if (nmi && !nmi_last && cpu_enable)"),
     "b_flag_wrong": ("w65c832.v", "(flags[7:0] & 8'hef) | 8'h20", "flags[7:0] | 8'h30"),
     "xfe_split_by_irq": ("w65c832.v", "if (mem_read == 8'hfb) exchange(1);",
-                         "if (interrupt_request) pc <= pc - 1; else if (mem_read == 8'hfb) exchange(1);"),
-    "reset_I_clear": ("w65c832.v", "flags[FLAG_I]   <= 1; // reset masks IRQ",
-                      "flags[FLAG_I]   <= 0; // reset masks IRQ"),
+                         "if (interrupt_request) pc_next = pc - 1; else if (mem_read == 8'hfb) exchange(1);"),
+    "reset_I_clear": ("w65c832.v", "flags_next[FLAG_I]   = 1; // reset masks IRQ",
+                      "flags_next[FLAG_I]   = 0; // reset masks IRQ"),
 }
 
 
@@ -534,7 +534,7 @@ MODULE_MUTANTS = {
     "wait_not_reset": ("reset_bus", "w65c832.v", "if (!button_reset) waited <= 1;", "if (0) waited <= 1;"),
     "sd_miss_no_wait": ("sd_miss", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
                         "assign cpu_enable = 1;"),
-    "sd_miss_no_gap": ("sd_miss", "w65c832.v", "STATE_FETCH_OP_1:\n        begin\n          mem_bus_enable <= 0;",
+    "sd_miss_no_gap": ("sd_miss", "w65c832.v", "STATE_FETCH_OP_1:\n        begin\n          mem_bus_enable_next = 0;",
                        "STATE_FETCH_OP_1:\n        begin"),
     "no_wait_in_access": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
                           "assign cpu_enable = 1;"),

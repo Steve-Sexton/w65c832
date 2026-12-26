@@ -41,21 +41,21 @@ COMPAT = [
 
 # Self test: (name, old text, new text, files that must catch it)
 MUTATIONS = [
-    ('ADC ignores carry in', 'result <= temp + source + flag_c;', 'result <= temp + source;', ['69.n', '65.e']),
-    ('CMP carry inverted', "if (wb == 1) reg_a[7:0] <= result[7:0];\n                if (affects_c) flags[FLAG_C] <= result[8] ^ is_sub;", "if (wb == 1) reg_a[7:0] <= result[7:0];\n                if (affects_c) flags[FLAG_C] <= result[8];", ['c9.e', 'c5.n']),
-    ('direct page does not wrap in bank 0', 'ea_wrap <= extra_bytes == 1;', 'ea_wrap <= 0;', ['64.n', 'c4.n']),  # one vector in each file
-    ('PEI ignores D', "ea <= { 8'h00, dr + { 8'h00, mem_read } };", "ea <= { 16'h0000, mem_read };", ['d4.n']),
-    ('MVN steps X only', "reg_y[15:0] <= reg_y[15:0] + 1;", "reg_y[15:0] <= reg_y[15:0];", ['54.n']),
+    ('ADC ignores carry in', 'result_next = temp + source + flag_c;', 'result_next = temp + source;', ['69.n', '65.e']),
+    ('CMP carry inverted', "if (wb == 1) reg_a_next[7:0] = result[7:0];\n                if (affects_c) flags_next[FLAG_C] = result[8] ^ is_sub;", "if (wb == 1) reg_a_next[7:0] = result[7:0];\n                if (affects_c) flags_next[FLAG_C] = result[8];", ['c9.e', 'c5.n']),
+    ('direct page does not wrap in bank 0', 'ea_wrap_next = extra_bytes == 1;', 'ea_wrap_next = 0;', ['64.n', 'c4.n']),  # one vector in each file
+    ('PEI ignores D', "ea_next = { 8'h00, dr + { 8'h00, mem_read } };", "ea_next = { 16'h0000, mem_read };", ['d4.n']),
+    ('MVN steps X only', "reg_y_next[15:0] = reg_y[15:0] + 1;", "reg_y_next[15:0] = reg_y[15:0];", ['54.n']),
     ('the 65816 stack instructions stay in page 1', "wire stack_16 = instruction == 8'h22 ||", "wire stack_16 = 0;\nwire broken = instruction == 8'h22 ||",
      ['0b.e', '22.e', '2b.e', '62.e', '6b.e', 'ab.e', 'd4.e', 'f4.e', 'fc.e']),
     ('(dp,X) pointer crosses the page with DL not 0', "(addressing_mode == MODE_INDIRECT_X || dr[7:0] == 0)", "(dr[7:0] == 0)",
      ['01.e', '21.e', '41.e', '61.e', '81.e', 'a1.e', 'c1.e', 'e1.e']),
     ('INC writes the low byte first', 'is_store ? wb_count : size_imm - wb_count - 3\'d1', 'wb_count', ['ee.n', '0c.n', '06.n']),
-    ('STP is a NOP', 'state <= STATE_HALTED; // was', 'state <= STATE_FETCH_OP_0; // was', ['db.n']),
-    ('XBA keeps the N flag', 'flags[FLAG_N] <= reg_a[15];\n                          state', 'flags[FLAG_N] <= flags[FLAG_N];\n                          state', ['eb.e']),
+    ('STP is a NOP', 'state_next = STATE_HALTED; // was', 'state_next = STATE_FETCH_OP_0; // was', ['db.n']),
+    ('XBA keeps the N flag', 'flags_next[FLAG_N] = reg_a[15];\n                          state', 'flags_next[FLAG_N] = flags[FLAG_N];\n                          state', ['eb.e']),
     ('FB also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', ['fb.n', 'fb.e']),
     ('42 with any byte is XFE', "if (mem_read == 8'hfb) exchange(1);", 'exchange(1);', ['42.n', '42.e']),
-    ('STA abs writes one byte too many', "if (wb_count == size_imm)\n            state <= STATE_FETCH_OP_0;", "if (wb_count == size_imm + 1)\n            state <= STATE_FETCH_OP_0;", ['8d.n']),
+    ('STA abs writes one byte too many', "if (wb_count == size_imm)\n            state_next = STATE_FETCH_OP_0;", "if (wb_count == size_imm + 1)\n            state_next = STATE_FETCH_OP_0;", ['8d.n']),
 ]
 
 

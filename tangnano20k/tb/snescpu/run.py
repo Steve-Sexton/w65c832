@@ -34,29 +34,29 @@ SLOTS = threading.Semaphore(6)       # tool processes at the same time, if this 
 _SST = {m[0]: m[1:3] for m in sst.MUTATIONS}
 MUTATIONS = [
     ('ADC ignores carry in', *_SST['ADC ignores carry in'], 'adc'),
-    ('dp,X does not wrap in emulation mode', "ea <= { 8'h00, dr[15:8], ea[7:0] + offset[7:0] };",
-     "ea <= { 8'h00, dr + { 8'h00, ea[7:0] } + { 8'h00, offset[7:0] } };", ',x'),
+    ('dp,X does not wrap in emulation mode', "ea_next = { 8'h00, dr[15:8], ea[7:0] + offset[7:0] };",
+     "ea_next = { 8'h00, dr + { 8'h00, ea[7:0] } + { 8'h00, offset[7:0] } };", ',x'),
     ('stack leaves page 1 on push', "wire [15:0] sp_dec = is_emulation_8 && !stack_16 ? { 8'h01, sp[7:0] - 8'd1 } : sp - 16'd1;",
      "wire [15:0] sp_dec = sp - 16'd1;", 'jsr'),
     ('JSL stays in page 1', "wire stack_16 = instruction == 8'h22 ||", "wire stack_16 = 0 && instruction == 8'h22 ||", 'jsl'),
     ('PLD stays in page 1', "instruction == 8'h2b ||", "0 && instruction == 8'h2b ||", 'pld'),
-    ('BVC/BVS never branch', "2'b01: do_branch <= flag_v == aaa[0];", "2'b01: do_branch <= 0;", 'bv'),
+    ('BVC/BVS never branch', "2'b01: do_branch_next = flag_v == aaa[0];", "2'b01: do_branch_next = 0;", 'bv'),
     ('(dp,X) pointer crosses the page with DL not 0', *_SST['(dp,X) pointer crosses the page with DL not 0'], ',x)'),
     ('MVN steps X only', *_SST['MVN steps X only'], 'mvn'),
     ('decimal ADC adjusts a digit by 5', "(dec_adj ? dec_t[3:0] + 4'd6 : dec_t[3:0]);", "(dec_adj ? dec_t[3:0] + 4'd5 : dec_t[3:0]);", 'adc'),
     ('XCE also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', 'xce'),
-    ('XCE does not set C', 'flags[FLAG_C]  <= flag_e8;', 'flags[FLAG_C]  <= flag_c;', 'xce'),
+    ('XCE does not set C', 'flags_next[FLAG_C]  = flag_e8;', 'flags_next[FLAG_C]  = flag_c;', 'xce'),
 ]
 # Faults at the edge of page 1: (name, old text, new text, test, its status
 # with the real core). The broken copy must give "fail" for that test.
 RULE_MUTATIONS = [
-    ('BIT sets V in emulation mode', 'begin flags[FLAG_N] <= source[7];  flags[FLAG_V] <= source[6];  end',
-     'begin flags[FLAG_N] <= source[7];  flags[FLAG_V] <= is_emulation_8 | source[6];  end', 0x00dc, 'pass'),
-    ('PHD pushes a wrong byte', 'OP_PHD: begin state <= STATE_PUSH_0; result <= dr; end',
-     "OP_PHD: begin state <= STATE_PUSH_0; result <= dr ^ 16'h0001; end", 0x03ed, 'pass'),
-    ('PLB sets a wrong DBR', 'OP_PLB: dbr <= source;', "OP_PLB: dbr <= source ^ 8'h01;", 0x03d9, 'pass'),
-    ('LDA (dp,X) reads a wrong low byte', "mem_address <= { 8'h00, ea_indirect };",
-     "mem_address <= { 8'h00, ea_indirect ^ { 15'd0, is_emulation_8 && instruction == 8'ha1 && indirect_count == 0 } };",
+    ('BIT sets V in emulation mode', 'begin flags_next[FLAG_N] = source[7];  flags_next[FLAG_V] = source[6];  end',
+     'begin flags_next[FLAG_N] = source[7];  flags_next[FLAG_V] = is_emulation_8 | source[6];  end', 0x00dc, 'pass'),
+    ('PHD pushes a wrong byte', 'OP_PHD: begin state_next = STATE_PUSH_0; result_next = dr; end',
+     "OP_PHD: begin state_next = STATE_PUSH_0; result_next = dr ^ 16'h0001; end", 0x03ed, 'pass'),
+    ('PLB sets a wrong DBR', 'OP_PLB: dbr_next = source;', "OP_PLB: dbr_next = source ^ 8'h01;", 0x03d9, 'pass'),
+    ('LDA (dp,X) reads a wrong low byte', "mem_address_next = { 8'h00, ea_indirect };",
+     "mem_address_next = { 8'h00, ea_indirect ^ { 15'd0, is_emulation_8 && instruction == 8'ha1 && indirect_count == 0 } };",
      0x02cc, 'pass'),
     ('CMP carry inverted', *_SST['CMP carry inverted'], 0x015f, 'pass'),
 ]

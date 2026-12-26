@@ -277,11 +277,11 @@ def python_model(folder):
 
 # Short: 4 clocks for a serial bit, and a short wait after reset.
 FAST = [("cputest_top.v", ".UART_CLKS_PER_BIT (27)", ".UART_CLKS_PER_BIT (4)"),
-        ("w65c832.v", "delay_loop <= 12000", "delay_loop <= 100")]
+        ("w65c832.v", "delay_loop_next = 12000", "delay_loop_next = 100")]
 RMW = "is_store ? wb_count : size_imm - wb_count - 3'd1"
 SIZE_X = "    size_x <= x == 0 ? SIZE_32 : SIZE_8;"
-STP = "if (aaa == OP_STP)\n                      state <= STATE_HALTED;"
-AGAIN = "begin pc <= pc - 1; state <= STATE_FETCH_OP_0; end"
+STP = "if (aaa == OP_STP)\n                      state_next = STATE_HALTED;"
+AGAIN = "begin pc_next = pc - 1; state_next = STATE_FETCH_OP_0; end"
 STACK_16 = "wire stack_16 = instruction == 8'h22"
 MODES_832 = ["order 65832 E8=0", "order 65832 E8=1"]
 STACK = ["edge %02X" % op for op in singlestep_board.STACK]
@@ -297,19 +297,19 @@ CPU_DEFECTS = [
      "w65c832.v", RMW, "size_imm - wb_count - 3'd1"),
     ("cputest", "STP is a jump to itself, not in 6502 mode",
      ["stop 65816", "stop 65832 E8=1", "stop 65832 E8=0"], "w65c832.v", STP,
-     "if (aaa == OP_STP && is_emulation_8) state <= STATE_HALTED;\nelse if (aaa == OP_STP) " + AGAIN),
+     "if (aaa == OP_STP && is_emulation_8) state_next = STATE_HALTED;\nelse if (aaa == OP_STP) " + AGAIN),
     ("cputest", "an interrupt ends STP in the 65832 modes", ["stop 65832 E8=1", "stop 65832 E8=0"], "w65c832.v",
-     "          if (!button_halt) begin\n            state <= STATE_FETCH_OP_0;",
-     "          if (!button_halt || (!flag_e16 && interrupt_request)) begin\n            state <= STATE_FETCH_OP_0;"),
+     "          if (!button_halt) begin\n            state_next = STATE_FETCH_OP_0;",
+     "          if (!button_halt || (!flag_e16 && interrupt_request)) begin\n            state_next = STATE_FETCH_OP_0;"),
     ("sst", "32 bit decimal stops after 4 digits", ["decimal cfg0", "decimal cfg1"], "w65c832.v",
      "== { size_m, 1'b0 } - 4'd1;", "== (size_m == SIZE_8 ? 4'd1 : 4'd3);"),
     ("sst", "16 bit decimal stops after 2 digits in the 65832 modes", ["decimal cfg3", "decimal cfg5"],
      "w65c832.v", "== { size_m, 1'b0 } - 4'd1;",
      "== (size_m == SIZE_16 && !flag_e16 ? 4'd1 : { size_m, 1'b0 } - 4'd1);"),
     ("sst", "MVN with 16 bit X/Y steps Y by 2", ["move cfg8", "move cfg10"], "w65c832.v",
-     "reg_y[15:0] <= reg_y[15:0] + 1;", "reg_y[15:0] <= reg_y[15:0] + 2;"),
+     "reg_y_next[15:0] = reg_y[15:0] + 1;", "reg_y_next[15:0] = reg_y[15:0] + 2;"),
     ("sst", "MVP with 8 bit X/Y steps X by 2", ["move cfg9", "move cfg11", "move cfg12"], "w65c832.v",
-     "reg_x[7:0] <= reg_x[7:0] - 8'd1;", "reg_x[7:0] <= reg_x[7:0] - 8'd2;"),
+     "reg_x_next[7:0] = reg_x[7:0] - 8'd1;", "reg_x_next[7:0] = reg_x[7:0] - 8'd2;"),
     ("sst", "E8 = 1, M = X = 1: X/Y have 32 bits", ["mode cfg4"], "reg_mode.v", SIZE_X,
      SIZE_X.replace("x == 0", "(x == 0 || (e8 && m))")),
     ("sst", "E8 = 0, M = 0, X = 1: X/Y have 32 bits", ["mode cfg5"], "reg_mode.v", SIZE_X,
@@ -327,7 +327,7 @@ CPU_DEFECTS = [
 
 # An IRQ (not an NMI) that comes during 42 FB splits it.
 IRQ_DEFECT = ("w65c832.v", "if (mem_read == 8'hfb) exchange(1);",
-              "if (irq && !irq_masked) pc <= pc - 1; else if (mem_read == 8'hfb) exchange(1);")
+              "if (irq && !irq_masked) pc_next = pc - 1; else if (mem_read == 8'hfb) exchange(1);")
 XFE_DELAY = [780, 920, 120, 120]        # for each mode: 20 delays from here are next to a 42 FB
 
 
@@ -404,7 +404,7 @@ IO_DEFECTS = [
     ([4], "memory_bus.v", "(flash_rom_enable && !write_enable)", "(flash_rom_enable)"),
     ([5], "iotest_top.v", "(a[7:0] & a[15:8])", "(a[7:0] & a[15:8]) + (a == 24'h123700)"),
     ([6], "w65c832.v", "16'hfffa, 16'hffea, 16'hffda", "16'hfffa, 16'hffe8, 16'hffda"),
-    ([6], "w65c832.v", "flags[FLAG_E8] <= flag_c;", "flags[FLAG_E8] <= flag_c || (!flag_v && !is_emulation_8);"),
+    ([6], "w65c832.v", "flags_next[FLAG_E8] = flag_c;", "flags_next[FLAG_E8] = flag_c || (!flag_v && !is_emulation_8);"),
     # The card never answers, so the program stops at group 3 and does not begin the later ones.
     ([3, 4, 5, 6, 7, 9, 11, 12, 13], "sd_cache.v", "48'h400000000095", "48'h400000000000"),
     ([8], "peripherals.v", ".sclk     (spi_clk_0)", ".sclk     ()"),

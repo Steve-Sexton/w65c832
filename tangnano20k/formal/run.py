@@ -186,7 +186,8 @@ NOT_MAIN = {'leds_value', 'column_value', 'count', 'waited', 'nmi_last', 'nmi_pe
 def write_regs(rtl, out):
     """regs.vh: every register of the main state machine, found in the source."""
     regs = [(m[2], int(m[1] or 0) + 1) for m in re.finditer(r'^reg +(?:\[(\d+):0\])? *(\w+)', rtl, re.M)]
-    regs = [r for r in regs if r[0] not in NOT_MAIN]
+    # X_next is the input of the register X, not a register.
+    regs = [r for r in regs if r[0] not in NOT_MAIN and not r[0].endswith('_next')]
     lines = [f'(* hierconn *) wire [{w - 1}:0] \\dut.{n} ;' for n, w in regs]
     lines.append(f'localparam MAIN_BITS = {sum(w for _, w in regs)};')
     lines.append('wire [MAIN_BITS-1:0] main = { ' + ', '.join(f'\\dut.{n} ' for n, _ in regs) + '};')

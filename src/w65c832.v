@@ -526,13 +526,69 @@ always @(posedge raw_clk) begin
 end
 `endif
 
+// The registers of the CPU have two parts. The block "next values" below the
+// tasks calculates X_next for each register X. The small block after it stores
+// all of them in one CPU step. X is the value before the step, X_next the one
+// after it. (next_state is a register of its own: the state after an operand
+// fetch. It is not the next value of state. That is state_next.)
+reg [23:0]  mem_address_next;
+reg [7:0]   mem_write_next;
+reg         mem_write_enable_next;
+reg         mem_bus_enable_next;
+reg         mem_bus_reset_next;
+reg [5:0]   state_next;
+reg [5:0]   next_state_next;
+reg [5:0]   wb_state_next;
+reg [14:0]  delay_loop_next;
+reg [31:0]  reg_a_next;
+reg [31:0]  reg_x_next;
+reg [31:0]  reg_y_next;
+reg [15:0]  sp_next;
+reg [15:0]  dr_next;
+reg [7:0]   pbr_next;
+reg [7:0]   dbr_next;
+reg [2:0]   size_imm_next;
+reg [7:0]   instruction_next;
+reg [7:0]   bank_next;
+reg [15:0]  pc_next;
+reg [23:0]  ea_next;
+reg [15:0]  ea_indirect_next;
+reg         ea_wrap_next;
+reg [31:0]  offset_next;
+reg [31:0]  source_next;
+reg [31:0]  temp_next;
+reg [32:0]  result_next;
+reg         wb_next;
+reg         is_sub_next;
+reg         affects_c_next;
+reg         affects_v_next;
+reg         affects_n_next;
+reg [7:0]   block_source_next;
+reg [1:0]   indirect_count_next;
+reg [1:0]   indirect_total_next;
+reg [2:0]   absolute_count_next;
+reg [2:0]   immediate_count_next;
+reg [2:0]   push_count_next;
+reg [2:0]   pop_count_next;
+reg [2:0]   wb_count_next;
+reg         do_branch_next;
+reg         long_branch_next;
+reg [7:0]   branch_offset_next;
+reg [10:0]  flags_next;
+reg         irq_masked_next;
+reg         dec_op_next;
+reg         dec_c_next;
+reg         dec_v_next;
+reg         dec_cy_next;
+reg [2:0]   dec_i_next;
+
 // N and Z from a value of the given size (used by the pull instructions).
 task set_nz(input [31:0] v, input [2:0] size);
   begin
     case (size)
-      SIZE_8:  begin flags[FLAG_Z] <= v[7:0]  == 0; flags[FLAG_N] <= v[7];  end
-      SIZE_16: begin flags[FLAG_Z] <= v[15:0] == 0; flags[FLAG_N] <= v[15]; end
-      default: begin flags[FLAG_Z] <= v[31:0] == 0; flags[FLAG_N] <= v[31]; end
+      SIZE_8:  begin flags_next[FLAG_Z] = v[7:0]  == 0; flags_next[FLAG_N] = v[7];  end
+      SIZE_16: begin flags_next[FLAG_Z] = v[15:0] == 0; flags_next[FLAG_N] = v[15]; end
+      default: begin flags_next[FLAG_Z] = v[31:0] == 0; flags_next[FLAG_N] = v[31]; end
     endcase
   end
 endtask
@@ -548,24 +604,24 @@ endtask
 // 42 FB is the only way into that mode with more bits.
 task exchange(input xfe);
   begin
-    flags[FLAG_C]  <= flag_e8;
-    flags[FLAG_E8] <= flag_c;
+    flags_next[FLAG_C]  = flag_e8;
+    flags_next[FLAG_E8] = flag_c;
 
     if (xfe) begin
-      flags[FLAG_V]   <= flag_e16;
-      flags[FLAG_E16] <= flag_v;
+      flags_next[FLAG_V]   = flag_e16;
+      flags_next[FLAG_E16] = flag_v;
     end
 
     if (xfe ? flag_v : flag_e16) begin
-      reg_x[31:16] <= 0;
-      reg_y[31:16] <= 0;
+      reg_x_next[31:16] = 0;
+      reg_y_next[31:16] = 0;
 
       if (flag_c) begin
-        flags[FLAG_M] <= 1;
-        flags[FLAG_X] <= 1;
-        sp[15:8] <= 8'h01;
-        reg_x[15:8] <= 0;
-        reg_y[15:8] <= 0;
+        flags_next[FLAG_M] = 1;
+        flags_next[FLAG_X] = 1;
+        sp_next[15:8] = 8'h01;
+        reg_x_next[15:8] = 0;
+        reg_y_next[15:8] = 0;
       end
     end
   end
@@ -583,21 +639,21 @@ endtask
 task begin_interrupt(input hw, input [15:0] vec_emu, input [15:0] vec_816, input [15:0] vec_832);
   begin
     if (is_emulation_8) begin
-      result <= hw ? { 8'h00, pc, (flags[7:0] & 8'hef) | 8'h20 }
+      result_next = hw ? { 8'h00, pc, (flags[7:0] & 8'hef) | 8'h20 }
                    : { 8'h00, pc + 16'd1, flags[7:0] | 8'h30 };
-      size_imm <= 3;
-      ea <= { 8'h00, vec_emu };
+      size_imm_next = 3;
+      ea_next = { 8'h00, vec_emu };
     end else begin
-      result <= { pbr, hw ? pc : pc + 16'd1, flags[7:0] };
-      size_imm <= 4;
-      ea <= { 8'h00, flag_e16 ? vec_816 : vec_832 };
+      result_next = { pbr, hw ? pc : pc + 16'd1, flags[7:0] };
+      size_imm_next = 4;
+      ea_next = { 8'h00, flag_e16 ? vec_816 : vec_832 };
     end
-    if (!hw) pc <= pc + 1;
-    flags[FLAG_I] <= 1;
-    irq_masked <= 1;
-    flags[FLAG_D] <= 0;
-    pbr <= 0;
-    state <= STATE_PUSH_0;
+    if (!hw) pc_next = pc + 1;
+    flags_next[FLAG_I] = 1;
+    irq_masked_next = 1;
+    flags_next[FLAG_D] = 0;
+    pbr_next = 0;
+    state_next = STATE_PUSH_0;
   end
 endtask
 
@@ -696,80 +752,136 @@ wire is_store = (aaa == 3'b100 && instruction != 8'h89) ||
 // highest byte: W65C832 datasheet Table 6-5, rows 2b, 4b, 10b and 12b.
 wire [2:0] wb_byte = is_store ? wb_count : size_imm - wb_count - 3'd1;
 
-// This block is the main CPU instruction execute state machine.
-always @(posedge raw_clk) if (cpu_enable) begin
+// This block is the main CPU instruction execute state machine. It calculates the
+// next values and stores nothing.
+always @* begin
+  // A register keeps its value if nothing below gives it a new one.
+  mem_address_next = mem_address;
+  mem_write_next = mem_write;
+  mem_write_enable_next = mem_write_enable;
+  mem_bus_enable_next = mem_bus_enable;
+  mem_bus_reset_next = mem_bus_reset;
+  state_next = state;
+  next_state_next = next_state;
+  wb_state_next = wb_state;
+  delay_loop_next = delay_loop;
+  reg_a_next = reg_a;
+  reg_x_next = reg_x;
+  reg_y_next = reg_y;
+  sp_next = sp;
+  dr_next = dr;
+  pbr_next = pbr;
+  dbr_next = dbr;
+  size_imm_next = size_imm;
+  instruction_next = instruction;
+  bank_next = bank;
+  pc_next = pc;
+  ea_next = ea;
+  ea_indirect_next = ea_indirect;
+  ea_wrap_next = ea_wrap;
+  offset_next = offset;
+  source_next = source;
+  temp_next = temp;
+  result_next = result;
+  wb_next = wb;
+  is_sub_next = is_sub;
+  affects_c_next = affects_c;
+  affects_v_next = affects_v;
+  affects_n_next = affects_n;
+  block_source_next = block_source;
+  indirect_count_next = indirect_count;
+  indirect_total_next = indirect_total;
+  absolute_count_next = absolute_count;
+  immediate_count_next = immediate_count;
+  push_count_next = push_count;
+  pop_count_next = pop_count;
+  wb_count_next = wb_count;
+  do_branch_next = do_branch;
+  long_branch_next = long_branch;
+  branch_offset_next = branch_offset;
+  irq_masked_next = irq_masked;
+  dec_op_next = dec_op;
+  dec_c_next = dec_c;
+  dec_v_next = dec_v;
+  dec_cy_next = dec_cy;
+  dec_i_next = dec_i;
+  // always @* does not look into the tasks. So all that they read must also be
+  // read in this block. Here: each flag wire.
+  flags_next = { flag_pending_interrupt, flag_e16, flag_e8, flag_n, flag_v, flag_m,
+                 flag_x, flag_d, flag_i, flag_z, flag_c };
+
   if (!button_reset || !button_halt) begin
     // End a bus cycle in progress. A write that stayed on while the button was
     // held made the UART send its byte again and again.
-    mem_bus_enable <= 0;
-    mem_write_enable <= 0;
-    state <= !button_reset ? STATE_RESET : STATE_HALTED;
+    mem_bus_enable_next = 0;
+    mem_write_enable_next = 0;
+    state_next = !button_reset ? STATE_RESET : STATE_HALTED;
   end else if (mem_bus_halted == 0)
     case (state)
       STATE_RESET:
         begin
-          flags[FLAG_PENDING_INTERRUPT] <= 0;
-          flags[FLAG_E16] <= 1;
-          flags[FLAG_E8]  <= 1;
-          flags[FLAG_N]   <= 0; // was never set (X until the first N write)
-          flags[FLAG_V]   <= 0;
-          flags[FLAG_M]   <= 1;
-          flags[FLAG_X]   <= 1;
-          flags[FLAG_D]   <= 0;
-          flags[FLAG_I]   <= 1; // reset masks IRQ, as on the 65816
-          irq_masked <= 1;
-          flags[FLAG_C]   <= 0;
-          flags[FLAG_Z]   <= 0;
-          mem_address <= 0;
-          mem_write_enable <= 0;
-          mem_bus_enable <= 0;
-          mem_bus_reset <= 1;
-          delay_loop <= 12000;
-          reg_a <= 0;
-          reg_x <= 0;
-          reg_y <= 0;
-          dr <= 0;
-          dbr <= 0;
-          pbr <= 0;
-          sp <= 16'h1ff;
-          bank <= 0;
-          state <= STATE_DELAY_LOOP;
+          flags_next[FLAG_PENDING_INTERRUPT] = 0;
+          flags_next[FLAG_E16] = 1;
+          flags_next[FLAG_E8]  = 1;
+          flags_next[FLAG_N]   = 0; // was never set (X until the first N write)
+          flags_next[FLAG_V]   = 0;
+          flags_next[FLAG_M]   = 1;
+          flags_next[FLAG_X]   = 1;
+          flags_next[FLAG_D]   = 0;
+          flags_next[FLAG_I]   = 1; // reset masks IRQ, as on the 65816
+          irq_masked_next = 1;
+          flags_next[FLAG_C]   = 0;
+          flags_next[FLAG_Z]   = 0;
+          mem_address_next = 0;
+          mem_write_enable_next = 0;
+          mem_bus_enable_next = 0;
+          mem_bus_reset_next = 1;
+          delay_loop_next = 12000;
+          reg_a_next = 0;
+          reg_x_next = 0;
+          reg_y_next = 0;
+          dr_next = 0;
+          dbr_next = 0;
+          pbr_next = 0;
+          sp_next = 16'h1ff;
+          bank_next = 0;
+          state_next = STATE_DELAY_LOOP;
         end
       STATE_DELAY_LOOP:
         begin
           // This is probably not needed. The chip starts up fine without it.
           if (delay_loop == 0) begin
-            mem_bus_reset <= 0;
+            mem_bus_reset_next = 0;
 
             // If button is not pushed, start rom.v code otherwise use Winbond
             // flash.
             if (button_program_select) begin
-              pc <= 16'h4000;
+              pc_next = 16'h4000;
             end else begin
-              pc <= 16'hc000;
+              pc_next = 16'hc000;
             end
 
-            state <= STATE_FETCH_OP_0;
+            state_next = STATE_FETCH_OP_0;
           end
 
-          delay_loop <= delay_loop - 1;
+          delay_loop_next = delay_loop - 1;
         end
       STATE_FETCH_OP_0:
         begin
-          source <= 0;
-          indirect_count <= 0;
-          indirect_total <= 1;
-          absolute_count <= 0;
-          immediate_count <= 0;
-          push_count <= 0;
-          pop_count <= 0;
-          wb_count <= 0;
-          ea <= 0;
-          ea_indirect <= 0;
-          ea_wrap <= 1; // PBR:PC operands, D, S, PEI; cleared for data-bank modes
-          size_imm <= size_m;
-          is_sub <= 0;
-          dec_op <= 0;
+          source_next = 0;
+          indirect_count_next = 0;
+          indirect_total_next = 1;
+          absolute_count_next = 0;
+          immediate_count_next = 0;
+          push_count_next = 0;
+          pop_count_next = 0;
+          wb_count_next = 0;
+          ea_next = 0;
+          ea_indirect_next = 0;
+          ea_wrap_next = 1; // PBR:PC operands, D, S, PEI; cleared for data-bank modes
+          size_imm_next = size_m;
+          is_sub_next = 0;
+          dec_op_next = 0;
           // While X = 1 (8-bit index registers) the X and Y high
           // bytes are 0, as on the 65816, whichever instruction set X: SEP,
           // PLP, RTI (and XCE, XFE). This core has 32-bit index registers,
@@ -777,205 +889,205 @@ always @(posedge raw_clk) if (cpu_enable) begin
           // at the start of the next instruction, so every path is covered;
           // nothing reads X or Y between the flag write and this state.
           if (size_x == SIZE_8) begin
-            reg_x[31:8] <= 0;
-            reg_y[31:8] <= 0;
+            reg_x_next[31:8] = 0;
+            reg_y_next[31:8] = 0;
           end
-          affects_v <= 0;
-          affects_c <= 0;
-          affects_n <= 1;
-          wb <= 1;
-          wb_state <= STATE_WRITEBACK_A;
-          long_branch <= 0;
-          branch_offset <= 0;
+          affects_v_next = 0;
+          affects_c_next = 0;
+          affects_n_next = 1;
+          wb_next = 1;
+          wb_state_next = STATE_WRITEBACK_A;
+          long_branch_next = 0;
+          branch_offset_next = 0;
           if (interrupt_request) begin
             // In place of the opcode. BRK (0x00) sends STATE_PUSH_2 to the vector.
-            instruction <= 8'h00;
+            instruction_next = 8'h00;
             if (nmi_pending)
               begin_interrupt(1, 16'hfffa, 16'hffea, 16'hffda);
             else
               begin_interrupt(1, 16'hfffe, 16'hffee, 16'hffde);
           end else begin
-            mem_address <= { pbr, pc };
-            mem_bus_enable <= 1;
-            state <= STATE_FETCH_OP_1;
+            mem_address_next = { pbr, pc };
+            mem_bus_enable_next = 1;
+            state_next = STATE_FETCH_OP_1;
           end
         end
       STATE_FETCH_OP_1:
         begin
-          mem_bus_enable <= 0;
-          instruction <= mem_read;
-          irq_masked <= flag_i;
-          state <= STATE_DECODE;
-          pc <= pc + 1;
+          mem_bus_enable_next = 0;
+          instruction_next = mem_read;
+          irq_masked_next = flag_i;
+          state_next = STATE_DECODE;
+          pc_next = pc + 1;
         end
       STATE_DECODE:
         begin
           case (instruction[1:0])
             2'b00:
               if (aaa == OP_TSB && bbb[0] == 1) begin
-                next_state <= STATE_TEST_BITS;
-                state <= STATE_FETCH_ABSOLUTE_0;
+                next_state_next = STATE_TEST_BITS;
+                state_next = STATE_FETCH_ABSOLUTE_0;
               end else if (bbb == 3'b000 && aaa != OP_LDY && aaa != OP_CPY && aaa != OP_CPX) begin
                 case (aaa)
                   // BRK is a software interrupt (was STATE_HALTED forever).
                   OP_BRK: begin_interrupt(0, 16'hfffe, 16'hffe6, 16'hffd6);
                   OP_JSR:
                     begin
-                      ea <= { pbr, pc };
-                      pc <= pc + 2;
-                      size_imm <= 2;
-                      state <= STATE_FETCH_IMMEDIATE_0;
-                      next_state <= STATE_EXECUTE_00_0;
+                      ea_next = { pbr, pc };
+                      pc_next = pc + 2;
+                      size_imm_next = 2;
+                      state_next = STATE_FETCH_IMMEDIATE_0;
+                      next_state_next = STATE_EXECUTE_00_0;
                     end
                   OP_RTI:
                     begin
-                      size_imm <= is_emulation_8 ? 3 : 4;
-                      state <= STATE_RTI_0;
+                      size_imm_next = is_emulation_8 ? 3 : 4;
+                      state_next = STATE_RTI_0;
                     end
-                  OP_RTS: begin size_imm <= 2; state <= STATE_POP_0; end
-                  OP_BRA: state <= STATE_BRANCH_0;
+                  OP_RTS: begin size_imm_next = 2; state_next = STATE_POP_0; end
+                  OP_BRA: state_next = STATE_BRANCH_0;
                 endcase
               end else if (bbb == 3'b010) begin
                 if (aaa[2] == 0) begin
                   // PHP, PLP, PHA, PLA.
                   // PHP in emulation mode pushes bits 5 and 4 (B) as 1.
-                  result   <= aaa[1] == 1 ? reg_a  : (is_emulation_8 ? flags[7:0] | 8'h30 : flags[7:0]);
-                  size_imm <= aaa[1] == 1 ? size_m : SIZE_8;
-                  state    <= aaa[0] == 0 ? STATE_PUSH_0 : STATE_POP_0;
+                  result_next   = aaa[1] == 1 ? reg_a  : (is_emulation_8 ? flags[7:0] | 8'h30 : flags[7:0]);
+                  size_imm_next = aaa[1] == 1 ? size_m : SIZE_8;
+                  state_next    = aaa[0] == 0 ? STATE_PUSH_0 : STATE_POP_0;
                 end else begin
                   case (aaa[1:0])
                     // DEY, TAY, INY, INX.
-                    2'b00: result <= reg_y - 1;
-                    2'b01: result <= reg_a;
-                    2'b10: result <= reg_y + 1;
-                    2'b11: result <= reg_x + 1;
+                    2'b00: result_next = reg_y - 1;
+                    2'b01: result_next = reg_a;
+                    2'b10: result_next = reg_y + 1;
+                    2'b11: result_next = reg_x + 1;
                   endcase
-                  state <= aaa[1:0] == 2'b11 ?
+                  state_next = aaa[1:0] == 2'b11 ?
                     STATE_WRITEBACK_X : STATE_WRITEBACK_Y;
                 end
               end else if (bbb == 3'b100) begin
-                state <= STATE_BRANCH_0;
+                state_next = STATE_BRANCH_0;
               end else if (bbb == 3'b001 && aaa == OP_STZ) begin
                 // stz ZP
-                size_imm <= size_m;
-                next_state <= STATE_STZ;
-                state <= STATE_FETCH_ABSOLUTE_0;
+                size_imm_next = size_m;
+                next_state_next = STATE_STZ;
+                state_next = STATE_FETCH_ABSOLUTE_0;
               end else if (bbb == 3'b001 && aaa == OP_MVP) begin
-                state <= STATE_MOVE_BLOCK_0;
+                state_next = STATE_MOVE_BLOCK_0;
               end else if (bbb == 3'b011 && aaa == OP_JMP_ABS) begin
-                state <= STATE_JMP_ABS_0;
+                state_next = STATE_JMP_ABS_0;
               end else if (bbb == 3'b101) begin
                 case (aaa)
-                  OP_MVN: state <= STATE_MOVE_BLOCK_0;
+                  OP_MVN: state_next = STATE_MOVE_BLOCK_0;
                   OP_STZ:
                     begin
                       // stz ZP, x
-                      size_imm <= size_m;
-                      next_state <= STATE_STZ;
-                      state <= STATE_FETCH_ABSOLUTE_0;
+                      size_imm_next = size_m;
+                      next_state_next = STATE_STZ;
+                      state_next = STATE_FETCH_ABSOLUTE_0;
                     end
                   OP_PEI:
                     begin
-                      size_imm <= 2;
-                      next_state <= STATE_CALC_PER;
-                      state <= STATE_CALC_PEI_0;
+                      size_imm_next = 2;
+                      next_state_next = STATE_CALC_PER;
+                      state_next = STATE_CALC_PEI_0;
                     end
                   OP_PEA:
                     begin
-                      ea <= { pbr, pc };
-                      pc <= pc + 2;
-                      size_imm <= 2;
-                      next_state <= STATE_CALC_PER;
-                      state <= STATE_FETCH_IMMEDIATE_0;
+                      ea_next = { pbr, pc };
+                      pc_next = pc + 2;
+                      size_imm_next = 2;
+                      next_state_next = STATE_CALC_PER;
+                      state_next = STATE_FETCH_IMMEDIATE_0;
                     end
                   OP_LDY:
                     begin
                       // ldy addr, x (101)
-                      next_state <= STATE_EXECUTE_00_0;
-                      state <= STATE_FETCH_ABSOLUTE_0;
+                      next_state_next = STATE_EXECUTE_00_0;
+                      state_next = STATE_FETCH_ABSOLUTE_0;
                     end
                   // BIT dp,X (0x34) and STY dp,X (0x94) had no next
                   // state (CPU hung in STATE_DECODE).
                   OP_BIT, OP_STY:
                     begin
-                      next_state <= STATE_EXECUTE_00_0;
-                      state <= STATE_FETCH_ABSOLUTE_0;
+                      next_state_next = STATE_EXECUTE_00_0;
+                      state_next = STATE_FETCH_ABSOLUTE_0;
                     end
                 endcase
               end else if (bbb == 3'b110) begin
                 // CLC, SEC, CLI, SEI, TYA, CLV, CLD, SED.
                 case (aaa[2:1])
-                  2'b00: flags[FLAG_C] <= aaa[0];
-                  2'b01: flags[FLAG_I] <= aaa[0];
+                  2'b00: flags_next[FLAG_C] = aaa[0];
+                  2'b01: flags_next[FLAG_I] = aaa[0];
                   2'b10:
                     if (aaa[0] == 0)
-                      result <= reg_y;
+                      result_next = reg_y;
                     else
-                      flags[FLAG_V] <= 0;
-                  2'b11: flags[FLAG_D] <= aaa[0];
+                      flags_next[FLAG_V] = 0;
+                  2'b11: flags_next[FLAG_D] = aaa[0];
                 endcase
 
-                state <= aaa == OP_TYA ? STATE_WRITEBACK_A : STATE_FETCH_OP_0;
+                state_next = aaa == OP_TYA ? STATE_WRITEBACK_A : STATE_FETCH_OP_0;
               end else if (bbb == 3'b111) begin
                 if (aaa == OP_JMPL) begin
-                  ea <= { pbr, pc };
-                  pc <= pc + 3;
-                  size_imm <= 3;
-                  next_state <= STATE_JUMP_LONG;
-                  state <= STATE_FETCH_IMMEDIATE_0;
+                  ea_next = { pbr, pc };
+                  pc_next = pc + 3;
+                  size_imm_next = 3;
+                  next_state_next = STATE_JUMP_LONG;
+                  state_next = STATE_FETCH_IMMEDIATE_0;
                 end else if (aaa == OP_JMP_ABS_X) begin
-                  state <= STATE_JMP_ABS_0;
+                  state_next = STATE_JMP_ABS_0;
                 end else if (aaa == OP_JSR_ABS_X) begin
-                  state <= STATE_JMP_ABS_0;
+                  state_next = STATE_JMP_ABS_0;
                 end else if (aaa == OP_STZ_2) begin
                   // stz absolute;
-                  size_imm <= size_m;
-                  next_state <= STATE_STZ;
-                  state <= STATE_FETCH_ABSOLUTE_0;
+                  size_imm_next = size_m;
+                  next_state_next = STATE_STZ;
+                  state_next = STATE_FETCH_ABSOLUTE_0;
                 end else if (aaa == OP_BIT || aaa == OP_LDY) begin
                   // BIT abs,X (0x3C) and LDY abs,X (0xBC) had no next
                   // state (CPU hung in STATE_DECODE).
-                  next_state <= STATE_EXECUTE_00_0;
-                  state <= STATE_FETCH_ABSOLUTE_0;
+                  next_state_next = STATE_EXECUTE_00_0;
+                  state_next = STATE_FETCH_ABSOLUTE_0;
                 end else if (aaa == 3'b110) begin
                   // JML [abs] (0xDC) had no next state (hung).
-                  state <= STATE_JMP_ABS_0;
+                  state_next = STATE_JMP_ABS_0;
                 end
               end else begin
                 if (aaa == OP_JMP && bbb == 3'b011) begin
-                  ea <= { pbr, pc };
-                  pc <= pc + 2;
-                  size_imm <= 2;
-                  next_state <= STATE_EXECUTE_00_0;
-                  state <= STATE_FETCH_IMMEDIATE_0;
+                  ea_next = { pbr, pc };
+                  pc_next = pc + 2;
+                  size_imm_next = 2;
+                  next_state_next = STATE_EXECUTE_00_0;
+                  state_next = STATE_FETCH_IMMEDIATE_0;
                 end else if (aaa == OP_JMP_IND && bbb == 3'b011) begin
-                  size_imm <= 2;
-                  next_state <= STATE_EXECUTE_00_0;
-                  state <= STATE_FETCH_ABSOLUTE_0;
+                  size_imm_next = 2;
+                  next_state_next = STATE_EXECUTE_00_0;
+                  state_next = STATE_FETCH_ABSOLUTE_0;
                 end else begin
                   case (addressing_mode)
                     MODE_IMMEDIATE:
                       begin
-                        ea <= { pbr, pc };
+                        ea_next = { pbr, pc };
 
                         if (aaa == OP_BIT) begin
-                          pc <= pc + size_m;
+                          pc_next = pc + size_m;
                         end else begin
-                          pc <= pc + size_x;
-                          size_imm <= size_x;
+                          pc_next = pc + size_x;
+                          size_imm_next = size_x;
                         end
 
-                        state <= STATE_FETCH_IMMEDIATE_0;
+                        state_next = STATE_FETCH_IMMEDIATE_0;
                       end
-                    MODE_ABSOLUTE:   state <= STATE_FETCH_ABSOLUTE_0;
-                    MODE_INDIRECT_X: state <= STATE_FETCH_INDIRECT_0;
-                    MODE_INDIRECT_Y: state <= STATE_FETCH_INDIRECT_0;
-                    MODE_ABSOLUTE_X: state <= STATE_FETCH_ABSOLUTE_0;
-                    MODE_ABSOLUTE_Y: state <= STATE_FETCH_ABSOLUTE_0;
-                    default:         state <= STATE_HALTED;
+                    MODE_ABSOLUTE:   state_next = STATE_FETCH_ABSOLUTE_0;
+                    MODE_INDIRECT_X: state_next = STATE_FETCH_INDIRECT_0;
+                    MODE_INDIRECT_Y: state_next = STATE_FETCH_INDIRECT_0;
+                    MODE_ABSOLUTE_X: state_next = STATE_FETCH_ABSOLUTE_0;
+                    MODE_ABSOLUTE_Y: state_next = STATE_FETCH_ABSOLUTE_0;
+                    default:         state_next = STATE_HALTED;
                   endcase
 
-                  next_state <= STATE_EXECUTE_00_0;
+                  next_state_next = STATE_EXECUTE_00_0;
                 end
               end
             2'b01:
@@ -983,19 +1095,19 @@ always @(posedge raw_clk) if (cpu_enable) begin
                 case (addressing_mode)
                   MODE_IMMEDIATE:
                     begin
-                      ea <= { pbr, pc };
-                      pc <= pc + size_m;
-                      state <= STATE_FETCH_IMMEDIATE_0;
+                      ea_next = { pbr, pc };
+                      pc_next = pc + size_m;
+                      state_next = STATE_FETCH_IMMEDIATE_0;
                     end
-                  MODE_ABSOLUTE:   state <= STATE_FETCH_ABSOLUTE_0;
-                  MODE_INDIRECT_X: state <= STATE_FETCH_INDIRECT_0;
-                  MODE_INDIRECT_Y: state <= STATE_FETCH_INDIRECT_0;
-                  MODE_ABSOLUTE_X: state <= STATE_FETCH_ABSOLUTE_0;
-                  MODE_ABSOLUTE_Y: state <= STATE_FETCH_ABSOLUTE_0;
-                  default:         state <= STATE_ERROR;
+                  MODE_ABSOLUTE:   state_next = STATE_FETCH_ABSOLUTE_0;
+                  MODE_INDIRECT_X: state_next = STATE_FETCH_INDIRECT_0;
+                  MODE_INDIRECT_Y: state_next = STATE_FETCH_INDIRECT_0;
+                  MODE_ABSOLUTE_X: state_next = STATE_FETCH_ABSOLUTE_0;
+                  MODE_ABSOLUTE_Y: state_next = STATE_FETCH_ABSOLUTE_0;
+                  default:         state_next = STATE_ERROR;
                 endcase
 
-                next_state <= STATE_EXECUTE_01_0;
+                next_state_next = STATE_EXECUTE_01_0;
               end
             2'b10:
               begin
@@ -1011,51 +1123,51 @@ always @(posedge raw_clk) if (cpu_enable) begin
                     OP_COP: begin_interrupt(0, 16'hfff4, 16'hffe4, 16'hffd4);
                     OP_JSL:
                       begin
-                        ea <= { pbr, pc };
-                        pc <= pc + 3;
-                        size_imm <= 3;
-                        next_state <= STATE_JUMP_LONG;
-                        state <= STATE_FETCH_IMMEDIATE_0;
+                        ea_next = { pbr, pc };
+                        pc_next = pc + 3;
+                        size_imm_next = 3;
+                        next_state_next = STATE_JUMP_LONG;
+                        state_next = STATE_FETCH_IMMEDIATE_0;
                       end
                     // WDM: the second byte selects XFE (FB) or a 2-byte NOP.
                     OP_WDM:
                       begin
-                        mem_address <= { pbr, pc };
-                        mem_bus_enable <= 1;
-                        pc <= pc + 1;
-                        state <= STATE_WDM;
+                        mem_address_next = { pbr, pc };
+                        mem_bus_enable_next = 1;
+                        pc_next = pc + 1;
+                        state_next = STATE_WDM;
                       end
                     OP_PER:
                       begin
-                        ea <= { pbr, pc };
-                        pc <= pc + 2;
-                        size_imm <= 2;
-                        next_state <= STATE_CALC_PER;
-                        state <= STATE_FETCH_IMMEDIATE_0;
+                        ea_next = { pbr, pc };
+                        pc_next = pc + 2;
+                        size_imm_next = 2;
+                        next_state_next = STATE_CALC_PER;
+                        state_next = STATE_FETCH_IMMEDIATE_0;
                       end
-                    OP_BRL: begin state <= STATE_BRANCH_0; long_branch = 1; end
-                    OP_REP: state <= STATE_SET_FLAGS_0;
-                    OP_SEP: state <= STATE_SET_FLAGS_0;
+                    OP_BRL: begin state_next = STATE_BRANCH_0; long_branch_next = 1; end
+                    OP_REP: state_next = STATE_SET_FLAGS_0;
+                    OP_SEP: state_next = STATE_SET_FLAGS_0;
                   endcase
                 end else if (bbb == 3'b010 && aaa[2] == 1) begin
                   // bbb == accumulator and aaa == (stx, ldx, dec, inc).
                   case (aaa)
-                    OP_TXA: begin result <= reg_x; state <= STATE_WRITEBACK_A; end
-                    OP_TAX: begin result <= reg_a; state <= STATE_WRITEBACK_X; end
-                    OP_DEX: begin result <= reg_x - 1; state <= STATE_WRITEBACK_X; end
-                    OP_NOP: state <= STATE_FETCH_OP_0;
+                    OP_TXA: begin result_next = reg_x; state_next = STATE_WRITEBACK_A; end
+                    OP_TAX: begin result_next = reg_a; state_next = STATE_WRITEBACK_X; end
+                    OP_DEX: begin result_next = reg_x - 1; state_next = STATE_WRITEBACK_X; end
+                    OP_NOP: state_next = STATE_FETCH_OP_0;
                   endcase
                 end else if (bbb == 3'b110) begin
                   case (aaa)
                     OP_INC_A:
                       begin
-                        result <= reg_a + 1;
-                        state  <= STATE_WRITEBACK_A;
+                        result_next = reg_a + 1;
+                        state_next  = STATE_WRITEBACK_A;
                       end
                     OP_DEC_A:
                       begin
-                        result <= reg_a - 1;
-                        state  <= STATE_WRITEBACK_A;
+                        result_next = reg_a - 1;
+                        state_next  = STATE_WRITEBACK_A;
                       end
                     OP_TXS:
                       begin
@@ -1064,72 +1176,72 @@ always @(posedge raw_clk) if (cpu_enable) begin
                         // byte used to be kept). 16/32-bit X: S = X[15:0]
                         // (S is 16 bits in this core).
                         if (is_emulation_8)
-                          sp <= { 8'h01, reg_x[7:0] };
+                          sp_next = { 8'h01, reg_x[7:0] };
                         else if (size_x == SIZE_8)
-                          sp <= { 8'h00, reg_x[7:0] };
+                          sp_next = { 8'h00, reg_x[7:0] };
                         else
-                          sp <= reg_x[15:0];
+                          sp_next = reg_x[15:0];
 
-                        state <= STATE_FETCH_OP_0;
+                        state_next = STATE_FETCH_OP_0;
                       end
-                    OP_TSX: begin result <= sp; state <= STATE_WRITEBACK_X; end
-                    OP_PHY: state <= STATE_PUSH_0;
-                    OP_PLY: state <= STATE_POP_0;
-                    OP_PHX: state <= STATE_PUSH_0;
-                    OP_PLX: state <= STATE_POP_0;
-                    default: state <= STATE_ERROR;
+                    OP_TSX: begin result_next = sp; state_next = STATE_WRITEBACK_X; end
+                    OP_PHY: state_next = STATE_PUSH_0;
+                    OP_PLY: state_next = STATE_POP_0;
+                    OP_PHX: state_next = STATE_PUSH_0;
+                    OP_PLX: state_next = STATE_POP_0;
+                    default: state_next = STATE_ERROR;
                   endcase
 
                   if (aaa[1:0] == 2'b10)
-                    result <= aaa[2] == 0 ? reg_y : reg_x;
+                    result_next = aaa[2] == 0 ? reg_y : reg_x;
 
-                  size_imm <= size_x;
+                  size_imm_next = size_x;
                 end else if (bbb == 3'b111) begin
                   // bbb == absolute, X.
                   if (aaa == OP_STZ_2) begin
                     // stz absolute, x
-                    size_imm <= size_m;
-                    next_state <= STATE_STZ;
-                    state <= STATE_FETCH_ABSOLUTE_0;
+                    size_imm_next = size_m;
+                    next_state_next = STATE_STZ;
+                    state_next = STATE_FETCH_ABSOLUTE_0;
                   end else begin
                     // ASL/ROL/LSR/ROR/DEC/INC abs,X and LDX abs,Y
                     // (0x1E/3E/5E/7E/DE/FE/BE; was STATE_ERROR).
-                    next_state <= STATE_EXECUTE_10_0;
-                    state <= STATE_FETCH_ABSOLUTE_0;
+                    next_state_next = STATE_EXECUTE_10_0;
+                    state_next = STATE_FETCH_ABSOLUTE_0;
                   end
                 end else if (bbb == 3'b100) begin
                   // bbb == Indirect addressing mode (dp).
-                  state <= STATE_FETCH_INDIRECT_0;
-                  next_state <= STATE_EXECUTE_01_0;
+                  state_next = STATE_FETCH_INDIRECT_0;
+                  next_state_next = STATE_EXECUTE_01_0;
                 end else begin
                   case (addressing_mode)
                     MODE_IMMEDIATE:
                       begin
-                        ea <= { pbr, pc };
+                        ea_next = { pbr, pc };
 
                         // Only LDX or STX should be able to end up in
                         // here.
                         //if (aaa == OP_LDX || aaa == OP_STX) begin
-                          pc <= pc + size_x;
-                          size_imm <= size_x;
+                          pc_next = pc + size_x;
+                          size_imm_next = size_x;
                         //end else begin
                         //  pc <= pc + size_m;
                         //end
 
-                        state <= STATE_FETCH_IMMEDIATE_0;
+                        state_next = STATE_FETCH_IMMEDIATE_0;
                       end
-                    MODE_ABSOLUTE:   state <= STATE_FETCH_ABSOLUTE_0;
-                    MODE_ABSOLUTE_X: state <= STATE_FETCH_ABSOLUTE_0;
-                    MODE_ABSOLUTE_Y: state <= STATE_FETCH_ABSOLUTE_0; // STX/LDX dp,Y
+                    MODE_ABSOLUTE:   state_next = STATE_FETCH_ABSOLUTE_0;
+                    MODE_ABSOLUTE_X: state_next = STATE_FETCH_ABSOLUTE_0;
+                    MODE_ABSOLUTE_Y: state_next = STATE_FETCH_ABSOLUTE_0; // STX/LDX dp,Y
                     MODE_A:
                       begin
-                        source <= reg_a;
-                        state <= STATE_EXECUTE_10_0;
+                        source_next = reg_a;
+                        state_next = STATE_EXECUTE_10_0;
                       end
-                    default:         state <= STATE_ERROR;
+                    default:         state_next = STATE_ERROR;
                   endcase
 
-                  next_state <= STATE_EXECUTE_10_0;
+                  next_state_next = STATE_EXECUTE_10_0;
                 end
               end
             2'b11:
@@ -1137,34 +1249,34 @@ always @(posedge raw_clk) if (cpu_enable) begin
                 3'b010:
                   begin
                     case (aaa)
-                      OP_PHD: begin state <= STATE_PUSH_0; result <= dr; end
-                      OP_PLD: state <= STATE_POP_0;
-                      OP_PHK: begin state <= STATE_PUSH_0; result <= pbr; end
-                      OP_RTL: state <= STATE_POP_0;
+                      OP_PHD: begin state_next = STATE_PUSH_0; result_next = dr; end
+                      OP_PLD: state_next = STATE_POP_0;
+                      OP_PHK: begin state_next = STATE_PUSH_0; result_next = pbr; end
+                      OP_RTL: state_next = STATE_POP_0;
                       OP_PHB:
-                        begin state <= STATE_PUSH_0; result <= dbr; end
-                      OP_PLB: state <= STATE_POP_0;
+                        begin state_next = STATE_PUSH_0; result_next = dbr; end
+                      OP_PLB: state_next = STATE_POP_0;
                       OP_WAI:
                         // An IRQ also ends WAI while I = 1; the program then
                         // goes on after WAI without the interrupt.
-                        if (irq || nmi_pending) state <= STATE_FETCH_OP_0;
+                        if (irq || nmi_pending) state_next = STATE_FETCH_OP_0;
                       OP_XBA:
                         begin
-                          reg_a[7:0]  <= reg_a[15:8];
-                          reg_a[15:8] <= reg_a[7:0];
+                          reg_a_next[7:0]  = reg_a[15:8];
+                          reg_a_next[15:8] = reg_a[7:0];
                           // N/Z from the new low byte (old B), not the old A.
-                          flags[FLAG_Z] <= reg_a[15:8] == 0;
-                          flags[FLAG_N] <= reg_a[15];
-                          state <= STATE_FETCH_OP_0;
+                          flags_next[FLAG_Z] = reg_a[15:8] == 0;
+                          flags_next[FLAG_N] = reg_a[15];
+                          state_next = STATE_FETCH_OP_0;
                         end
                     endcase
 
                     // PHD/PLD move 2 bytes, PHK/PHB/PLB 1 byte (these were
                     // swapped: PHD pushed 1 byte, PHK/PHB/PLB 2).
                     if (aaa == OP_RTL)
-                      size_imm <= 3;
+                      size_imm_next = 3;
                     else
-                      size_imm <= (aaa == OP_PHD || aaa == OP_PLD) ? 2 : 1;
+                      size_imm_next = (aaa == OP_PHD || aaa == OP_PLD) ? 2 : 1;
                   end
                 3'b110:
                   begin
@@ -1172,7 +1284,7 @@ always @(posedge raw_clk) if (cpu_enable) begin
                       // TCS/TCD always move 16 bits (65816), in emulation
                       // S stays in page 1. They used to move only 8 bits when M = 1.
                       OP_TCS:
-                        sp[15:0] <= is_emulation_8 ? { 8'h01, reg_a[7:0] } : reg_a[15:0];
+                        sp_next[15:0] = is_emulation_8 ? { 8'h01, reg_a[7:0] } : reg_a[15:0];
                       // TSC/TDC always move all 16 bits of S/D into
                       // the accumulator and set N/Z from that 16-bit value
                       // (65816). With an 8 or 16-bit A the 16-bit "C" =
@@ -1183,114 +1295,114 @@ always @(posedge raw_clk) if (cpu_enable) begin
                       OP_TSC:
                         begin
                           if (size_m == SIZE_32)
-                            reg_a <= { 16'h0000, sp };
+                            reg_a_next = { 16'h0000, sp };
                           else
-                            reg_a[15:0] <= sp;
+                            reg_a_next[15:0] = sp;
                           set_nz({ 16'h0000, sp }, SIZE_16);
                         end
                       OP_TCD:
                         begin
-                          dr[15:0] <= reg_a[15:0];
+                          dr_next[15:0] = reg_a[15:0];
                           set_nz(reg_a, SIZE_16); // TCD sets N/Z (16-bit)
                         end
                       OP_TDC:
                         begin
                           if (size_m == SIZE_32)
-                            reg_a <= { 16'h0000, dr };
+                            reg_a_next = { 16'h0000, dr };
                           else
-                            reg_a[15:0] <= dr;
+                            reg_a_next[15:0] = dr;
                           set_nz({ 16'h0000, dr }, SIZE_16);
                         end
                       OP_TXY:
-                        result <= reg_x;
+                        result_next = reg_x;
                       OP_TYX:
-                        result <= reg_y;
+                        result_next = reg_y;
                       OP_STP:
                         // FIXME: Stop clock?
-                        state <= STATE_HALTED;
+                        state_next = STATE_HALTED;
                       OP_XCE: exchange(0);
                     endcase
 
                     if (aaa == OP_STP)
-                      state <= STATE_HALTED; // was overridden by FETCH_OP_0 below (STP was a NOP)
+                      state_next = STATE_HALTED; // was overridden by FETCH_OP_0 below (STP was a NOP)
                     else if (aaa == OP_TYX)
-                      state <= STATE_WRITEBACK_X;
+                      state_next = STATE_WRITEBACK_X;
                     else if (aaa == OP_TXY)
-                      state <= STATE_WRITEBACK_Y;
+                      state_next = STATE_WRITEBACK_Y;
                     else
-                      state <= STATE_FETCH_OP_0;
+                      state_next = STATE_FETCH_OP_0;
                   end
                 default:
                   begin
                     case (addressing_mode)
-                      MODE_STACK_RELATIVE: state <= STATE_FETCH_ABSOLUTE_0;
-                      MODE_ABSOLUTE:       state <= STATE_FETCH_ABSOLUTE_0;
-                      MODE_INDIRECT_S_Y:   state <= STATE_FETCH_INDIRECT_0;
-                      MODE_ABSOLUTE_X:     state <= STATE_FETCH_ABSOLUTE_0;
+                      MODE_STACK_RELATIVE: state_next = STATE_FETCH_ABSOLUTE_0;
+                      MODE_ABSOLUTE:       state_next = STATE_FETCH_ABSOLUTE_0;
+                      MODE_INDIRECT_S_Y:   state_next = STATE_FETCH_INDIRECT_0;
+                      MODE_ABSOLUTE_X:     state_next = STATE_FETCH_ABSOLUTE_0;
                       MODE_INDIRECT_24:
                         begin
-                          state <= STATE_FETCH_INDIRECT_0;
-                          indirect_total <= 2;
+                          state_next = STATE_FETCH_INDIRECT_0;
+                          indirect_total_next = 2;
                         end
                       MODE_INDIRECT_24_Y:
                         begin
-                          state <= STATE_FETCH_INDIRECT_0;
-                          indirect_total <= 2;
+                          state_next = STATE_FETCH_INDIRECT_0;
+                          indirect_total_next = 2;
                         end
-                      default:             state <= STATE_ERROR;
+                      default:             state_next = STATE_ERROR;
                     endcase
 
                     //state <= STATE_ERROR;
-                    next_state <= STATE_EXECUTE_01_0;
+                    next_state_next = STATE_EXECUTE_01_0;
                   end
             endcase
           endcase
 
           // Memory operand of LDX/LDY/CPX/CPY at the X width.
-          if (index_mem_op) size_imm <= size_x;
+          if (index_mem_op) size_imm_next = size_x;
         end
       STATE_FETCH_INDIRECT_0:
         begin
-          ea_wrap <= 0; // the data of every indirect mode is a data-bank address
-          mem_address <= { pbr, pc };
-          mem_bus_enable <= 1;
-          pc <= pc + 1;
-          state <= STATE_FETCH_INDIRECT_1;
+          ea_wrap_next = 0; // the data of every indirect mode is a data-bank address
+          mem_address_next = { pbr, pc };
+          mem_bus_enable_next = 1;
+          pc_next = pc + 1;
+          state_next = STATE_FETCH_INDIRECT_1;
         end
       STATE_FETCH_INDIRECT_1:
         begin
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
 
           // (dp,X) adds X. The X term used to be overridden by
           // the "else" below, so (dp,X) behaved as (dp). In emulation mode
           // with DL = 0, dp + X wraps within the direct page (6502 zp wrap).
           if (addressing_mode == MODE_INDIRECT_X) begin
             if (is_emulation_8 && dr[7:0] == 0)
-              ea_indirect <= { dr[15:8], mem_read + reg_x[7:0] };
+              ea_indirect_next = { dr[15:8], mem_read + reg_x[7:0] };
             else
               case (size_x)
-                SIZE_8:  ea_indirect <= mem_read + dr + reg_x[7:0];
-                default: ea_indirect <= mem_read + dr + reg_x[15:0];
+                SIZE_8:  ea_indirect_next = mem_read + dr + reg_x[7:0];
+                default: ea_indirect_next = mem_read + dr + reg_x[15:0];
               endcase
           end else if (addressing_mode == MODE_INDIRECT_S_Y)
-            ea_indirect <= mem_read + sp;
+            ea_indirect_next = mem_read + sp;
           else
-            ea_indirect[15:0] <= mem_read + dr;
+            ea_indirect_next[15:0] = mem_read + dr;
 
-          state <= STATE_FETCH_INDIRECT_2;
+          state_next = STATE_FETCH_INDIRECT_2;
         end
       STATE_FETCH_INDIRECT_2:
         begin
           // The data bank is DBR in every mode, emulation included
           // (65816: PLB works there too); it used to be bank 0 in emulation.
-          ea[23:16] <= dbr;
+          ea_next[23:16] = dbr;
 
           // The pointer of (dp), (dp,X), (dp),Y, [dp], [dp],Y and
           // (sr,S),Y is a direct-page or stack address, so it is read from
           // bank 0 (65816, like the direct page); the data bank (DBR, or the
           // third pointer byte for [dp]) only applies to the data. The
           // pointer used to be read from {DBR, ea_indirect}.
-          mem_address <= { 8'h00, ea_indirect };
+          mem_address_next = { 8'h00, ea_indirect };
           // in emulation mode with DL = 0 the 16-bit pointer of (dp),
           // (dp,X) and (dp),Y wraps within the direct page (6502: ($FF),Y
           // takes its high byte from $00). (dp,X) does this for any DL: two
@@ -1299,42 +1411,42 @@ always @(posedge raw_clk) if (cpu_enable) begin
           if (is_emulation_8 && indirect_total == 1 &&
               (addressing_mode == MODE_INDIRECT_X || dr[7:0] == 0) &&
               addressing_mode != MODE_INDIRECT_S_Y)
-            ea_indirect <= { ea_indirect[15:8], ea_indirect[7:0] + 8'd1 };
+            ea_indirect_next = { ea_indirect[15:8], ea_indirect[7:0] + 8'd1 };
           else
-            ea_indirect <= ea_indirect + 1;
-          mem_bus_enable <= 1;
-          state <= STATE_FETCH_INDIRECT_3;
+            ea_indirect_next = ea_indirect + 1;
+          mem_bus_enable_next = 1;
+          state_next = STATE_FETCH_INDIRECT_3;
         end
       STATE_FETCH_INDIRECT_3:
         begin
-          mem_bus_enable <= 0;
-          indirect_count <= indirect_count + 1;
+          mem_bus_enable_next = 0;
+          indirect_count_next = indirect_count + 1;
 
           case (indirect_count)
-            0: ea[7:0]    <= mem_read;
-            1: ea[15:8]   <= mem_read;
-            2: ea[23:16] <= mem_read;
+            0: ea_next[7:0]    = mem_read;
+            1: ea_next[15:8]   = mem_read;
+            2: ea_next[23:16] = mem_read;
           endcase
 
           if (indirect_count == indirect_total) begin
             if (addressing_mode == MODE_INDIRECT_X ||
                 addressing_mode == MODE_INDIRECT)
-              state <= STATE_FETCH_IMMEDIATE_0;
+              state_next = STATE_FETCH_IMMEDIATE_0;
             else
-              state <= STATE_FETCH_INDIRECT_Y;
+              state_next = STATE_FETCH_INDIRECT_Y;
           end else begin
-            state <= STATE_FETCH_INDIRECT_2;
+            state_next = STATE_FETCH_INDIRECT_2;
           end
         end
       STATE_FETCH_INDIRECT_Y:
         begin
           case (size_x)
-            SIZE_8:  ea <= ea + reg_y[7:0];
-            SIZE_16: ea <= ea + reg_y[15:0];
-            SIZE_32: ea <= ea + reg_y[31:0];
+            SIZE_8:  ea_next = ea + reg_y[7:0];
+            SIZE_16: ea_next = ea + reg_y[15:0];
+            SIZE_32: ea_next = ea + reg_y[31:0];
           endcase
 
-          state <= STATE_FETCH_IMMEDIATE_0;
+          state_next = STATE_FETCH_IMMEDIATE_0;
         end
       STATE_FETCH_ABSOLUTE_0:
         begin
@@ -1349,56 +1461,56 @@ always @(posedge raw_clk) if (cpu_enable) begin
           if ((addressing_mode == MODE_ZP || addressing_mode == MODE_ABSOLUTE_X ||
                addressing_mode == MODE_ABSOLUTE_Y) &&
               absolute_count != 1) begin
-            ea[23:16] <= dbr;
+            ea_next[23:16] = dbr;
           end
 
-          mem_address <= { pbr, pc };
-          mem_bus_enable <= 1;
-          pc <= pc + 1;
-          absolute_count <= absolute_count + 1;
+          mem_address_next = { pbr, pc };
+          mem_bus_enable_next = 1;
+          pc_next = pc + 1;
+          absolute_count_next = absolute_count + 1;
 
-          state <= STATE_FETCH_ABSOLUTE_1;
+          state_next = STATE_FETCH_ABSOLUTE_1;
         end
       STATE_FETCH_ABSOLUTE_1:
         begin
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
           // One operand byte = dp, dp,X, dp,Y or sr,S (bank 0, wraps);
           // two or three = abs, abs,X, abs,Y, long, long,X (carry).
-          ea_wrap <= extra_bytes == 1;
+          ea_wrap_next = extra_bytes == 1;
 
           case (absolute_count)
-            1: ea[7:0]   <= mem_read;
-            2: ea[15:8]  <= mem_read;
-            3: ea[23:16] <= mem_read;
+            1: ea_next[7:0]   = mem_read;
+            2: ea_next[15:8]  = mem_read;
+            3: ea_next[23:16] = mem_read;
           endcase
 
           if (absolute_count == extra_bytes)
             if (addressing_mode == MODE_ZP && extra_bytes == 1) begin
-              state <= STATE_FETCH_DIRECT_PAGE;
+              state_next = STATE_FETCH_DIRECT_PAGE;
             end else if (addressing_mode == MODE_ABSOLUTE) begin
-              state <= STATE_FETCH_IMMEDIATE_0;
+              state_next = STATE_FETCH_IMMEDIATE_0;
             end else if (addressing_mode == MODE_STACK_RELATIVE) begin
-              state <= STATE_FETCH_STACK_INDEXED;
+              state_next = STATE_FETCH_STACK_INDEXED;
             end else begin
-              offset <= addressing_mode == MODE_ABSOLUTE_X ? reg_x : reg_y;
-              state <= STATE_FETCH_INDEXED;
+              offset_next = addressing_mode == MODE_ABSOLUTE_X ? reg_x : reg_y;
+              state_next = STATE_FETCH_INDEXED;
             end
           else
-            state <= STATE_FETCH_ABSOLUTE_0;
+            state_next = STATE_FETCH_ABSOLUTE_0;
         end
       STATE_FETCH_DIRECT_PAGE:
         begin
           // direct page is D + offset in bank 0, in every mode
           // (D used to be ignored in emulation mode, bank = DBR in native mode).
-          ea <= { 8'h00, dr + { 8'h00, ea[7:0] } };
-          state <= STATE_FETCH_IMMEDIATE_0;
+          ea_next = { 8'h00, dr + { 8'h00, ea[7:0] } };
+          state_next = STATE_FETCH_IMMEDIATE_0;
         end
       STATE_FETCH_STACK_INDEXED:
         begin
           // S + sr is a 16-bit sum in bank 0 (W65C832 datasheet 3.5.22);
           // the 24-bit ea + sp carried into bank 1.
-          ea <= { 8'h00, sp + { 8'h00, ea[7:0] } };
-          state <= STATE_FETCH_IMMEDIATE_0;
+          ea_next = { 8'h00, sp + { 8'h00, ea[7:0] } };
+          state_next = STATE_FETCH_IMMEDIATE_0;
         end
       STATE_FETCH_INDEXED:
         begin
@@ -1408,259 +1520,259 @@ always @(posedge raw_clk) if (cpu_enable) begin
             // zp,X/zp,Y wrap in zero page on the 6502. (D was not added and
             // the index did not wrap.)
             if (is_emulation_8 && dr[7:0] == 0)
-              ea <= { 8'h00, dr[15:8], ea[7:0] + offset[7:0] };
+              ea_next = { 8'h00, dr[15:8], ea[7:0] + offset[7:0] };
             else
               case (size_x)
-                SIZE_8:  ea <= { 8'h00, dr + { 8'h00, ea[7:0] } + { 8'h00, offset[7:0] } };
-                default: ea <= { 8'h00, dr + { 8'h00, ea[7:0] } + offset[15:0] };
+                SIZE_8:  ea_next = { 8'h00, dr + { 8'h00, ea[7:0] } + { 8'h00, offset[7:0] } };
+                default: ea_next = { 8'h00, dr + { 8'h00, ea[7:0] } + offset[15:0] };
               endcase
           end else
           case (size_x)
-            SIZE_8:  ea <= ea + offset[7:0];
-            SIZE_16: ea <= ea + offset[15:0];
-            SIZE_32: ea <= ea + offset[31:0];
+            SIZE_8:  ea_next = ea + offset[7:0];
+            SIZE_16: ea_next = ea + offset[15:0];
+            SIZE_32: ea_next = ea + offset[31:0];
           endcase
 
-          state <= STATE_FETCH_IMMEDIATE_0;
+          state_next = STATE_FETCH_IMMEDIATE_0;
         end
       STATE_FETCH_IMMEDIATE_0:
         begin
           if (is_store) begin
-            state <= next_state;
+            state_next = next_state;
           end else begin
-            mem_address <= ea_byte(ea, immediate_count, ea_wrap); // was ea + immediate_count
-            mem_bus_enable <= 1;
-            immediate_count <= immediate_count + 1;
-            state <= STATE_FETCH_IMMEDIATE_1;
+            mem_address_next = ea_byte(ea, immediate_count, ea_wrap); // was ea + immediate_count
+            mem_bus_enable_next = 1;
+            immediate_count_next = immediate_count + 1;
+            state_next = STATE_FETCH_IMMEDIATE_1;
           end
         end
       STATE_FETCH_IMMEDIATE_1:
         begin
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
 
           case (immediate_count[1:0])
-            1: source[7:0]   <= mem_read;
-            2: source[15:8]  <= mem_read;
-            3: source[23:16] <= mem_read;
-            0: source[31:24] <= mem_read;
+            1: source_next[7:0]   = mem_read;
+            2: source_next[15:8]  = mem_read;
+            3: source_next[23:16] = mem_read;
+            0: source_next[31:24] = mem_read;
           endcase
 
           if (immediate_count == size_imm)
-            state <= next_state;
+            state_next = next_state;
           else
-            state <= STATE_FETCH_IMMEDIATE_0;
+            state_next = STATE_FETCH_IMMEDIATE_0;
         end
       STATE_EXECUTE_00_0:
         begin
           if (aaa == OP_JMP || aaa == OP_JMP_IND || (aaa == OP_JSR && bbb == 3'b000)) begin
-            pc[15:0] <= source;
+            pc_next[15:0] = source;
           end else if (aaa == OP_BIT) begin
             case (size_m)
-              SIZE_8:  temp <= { 24'b0, reg_a[7:0]  };
-              SIZE_16: temp <= { 16'b0, reg_a[15:0] };
-              SIZE_32: temp <= {        reg_a[31:0] };
+              SIZE_8:  temp_next = { 24'b0, reg_a[7:0]  };
+              SIZE_16: temp_next = { 16'b0, reg_a[15:0] };
+              SIZE_32: temp_next = {        reg_a[31:0] };
             endcase
 
-            wb <= 0;
-            affects_n <= 0;
+            wb_next = 0;
+            affects_n_next = 0;
             // N, V = top two bits of the operand for 16/32-bit M.
             case (size_m)
-              SIZE_8:  begin flags[FLAG_N] <= source[7];  flags[FLAG_V] <= source[6];  end
-              SIZE_16: begin flags[FLAG_N] <= source[15]; flags[FLAG_V] <= source[14]; end
-              default: begin flags[FLAG_N] <= source[31]; flags[FLAG_V] <= source[30]; end
+              SIZE_8:  begin flags_next[FLAG_N] = source[7];  flags_next[FLAG_V] = source[6];  end
+              SIZE_16: begin flags_next[FLAG_N] = source[15]; flags_next[FLAG_V] = source[14]; end
+              default: begin flags_next[FLAG_N] = source[31]; flags_next[FLAG_V] = source[30]; end
             endcase
           end else if (aaa == OP_CPY || aaa == OP_LDY || aaa == OP_STY) begin
             case (size_x)
-              SIZE_8:  temp <= { 24'b0, reg_y[7:0]  };
-              SIZE_16: temp <= { 16'b0, reg_y[15:0] };
-              SIZE_32: temp <= {        reg_y[31:0] };
+              SIZE_8:  temp_next = { 24'b0, reg_y[7:0]  };
+              SIZE_16: temp_next = { 16'b0, reg_y[15:0] };
+              SIZE_32: temp_next = {        reg_y[31:0] };
             endcase
 
-            wb_state <= STATE_WRITEBACK_Y;
+            wb_state_next = STATE_WRITEBACK_Y;
           end else if (aaa == OP_CPX) begin
             case (size_x)
-              SIZE_8:  temp <= { 24'b0, reg_x[7:0]  };
-              SIZE_16: temp <= { 16'b0, reg_x[15:0] };
-              SIZE_32: temp <= {        reg_x[31:0] };
+              SIZE_8:  temp_next = { 24'b0, reg_x[7:0]  };
+              SIZE_16: temp_next = { 16'b0, reg_x[15:0] };
+              SIZE_32: temp_next = {        reg_x[31:0] };
             endcase
 
-            wb_state <= STATE_WRITEBACK_X;
+            wb_state_next = STATE_WRITEBACK_X;
           end
 
           if (aaa == OP_JMP || aaa == OP_JMP_IND) begin
-            state <= STATE_FETCH_OP_0;
+            state_next = STATE_FETCH_OP_0;
           end else if (aaa == OP_JSR && bbb == 3'b000) begin
-            result <= pc[15:0] - 16'd1; // JSR pushes the address of its last byte
-            state <= STATE_PUSH_0;
+            result_next = pc[15:0] - 16'd1; // JSR pushes the address of its last byte
+            state_next = STATE_PUSH_0;
           end else begin
-            state <= STATE_EXECUTE_00_1;
+            state_next = STATE_EXECUTE_00_1;
           end
         end
       STATE_EXECUTE_00_1:
         begin
           case (aaa)
-            OP_BIT: begin result <= temp & source; wb <= 0; end
+            OP_BIT: begin result_next = temp & source; wb_next = 0; end
             //OP_JMP: result <= temp & source;
             //OP_JMP_IND: result <= temp ^ source;
-            OP_STY: result <= temp;
-            OP_LDY: result <= source;
-            OP_CPY: begin result <= temp - source; wb <= 0; affects_c <= 1; is_sub <= 1; end // is_sub
-            OP_CPX: begin result <= temp - source; wb <= 0; affects_c <= 1; is_sub <= 1; end // is_sub
+            OP_STY: result_next = temp;
+            OP_LDY: result_next = source;
+            OP_CPY: begin result_next = temp - source; wb_next = 0; affects_c_next = 1; is_sub_next = 1; end // is_sub
+            OP_CPX: begin result_next = temp - source; wb_next = 0; affects_c_next = 1; is_sub_next = 1; end // is_sub
           endcase
 
           if (aaa == OP_STY) begin
-            size_imm <= size_x;
-            state <= STATE_WRITEBACK_MEM_0;
+            size_imm_next = size_x;
+            state_next = STATE_WRITEBACK_MEM_0;
           end else begin
-            state <= wb_state;
+            state_next = wb_state;
           end
         end
       STATE_EXECUTE_01_0:
         begin
           case (size_m)
-            SIZE_8:  temp <= { 24'b0, reg_a[7:0]  };
-            SIZE_16: temp <= { 16'b0, reg_a[15:0] };
-            SIZE_32: temp <= {        reg_a[31:0] };
+            SIZE_8:  temp_next = { 24'b0, reg_a[7:0]  };
+            SIZE_16: temp_next = { 16'b0, reg_a[15:0] };
+            SIZE_32: temp_next = {        reg_a[31:0] };
           endcase
 
-          state <= STATE_EXECUTE_01_1;
+          state_next = STATE_EXECUTE_01_1;
         end
       STATE_EXECUTE_01_1:
         begin
           case (aaa)
-            OP_ORA: result <= temp | source;
-            OP_AND: result <= temp & source;
-            OP_EOR: result <= temp ^ source;
+            OP_ORA: result_next = temp | source;
+            OP_AND: result_next = temp & source;
+            OP_EOR: result_next = temp ^ source;
             OP_ADC:
               begin
                 // Decimal mode (D was ignored): STATE_DECIMAL below.
-                result <= temp + source + flag_c;
-                dec_op <= flag_d;
-                dec_cy <= flag_c;
-                affects_c <= 1;
-                affects_v <= 1;
+                result_next = temp + source + flag_c;
+                dec_op_next = flag_d;
+                dec_cy_next = flag_c;
+                affects_c_next = 1;
+                affects_v_next = 1;
               end
             OP_STA:
               if (bbb == 3'b010) begin
                 // OP_BIT_IMM: bit #imm
                 // BIT #imm changes only Z (65C02/65816); it used to also
                 // copy bits 7/6 into N/V.
-                affects_n <= 0;
-                wb <= 0;
-                result <= temp & source;
+                affects_n_next = 0;
+                wb_next = 0;
+                result_next = temp & source;
               end else begin
-                result <= temp;
+                result_next = temp;
               end
-            OP_LDA: result <= source;
+            OP_LDA: result_next = source;
             OP_CMP:
               begin
-                result <= temp - source;
-                wb <= 0;
-                is_sub <= 1;
-                affects_c <= 1;
+                result_next = temp - source;
+                wb_next = 0;
+                is_sub_next = 1;
+                affects_c_next = 1;
               end
             OP_SBC:
               begin
                 // Decimal mode (D was ignored): STATE_DECIMAL below.
-                result <= temp - source - 1 + flag_c;
-                dec_op <= flag_d;
-                dec_cy <= ~flag_c;
-                is_sub <= 1;
-                affects_c <= 1;
-                affects_v <= 1;
+                result_next = temp - source - 1 + flag_c;
+                dec_op_next = flag_d;
+                dec_cy_next = ~flag_c;
+                is_sub_next = 1;
+                affects_c_next = 1;
+                affects_v_next = 1;
               end
           endcase
 
           // wb_state should always be STATE_WRITEBACK_A.
-          dec_i <= 0;
+          dec_i_next = 0;
           if (aaa == OP_STA && bbb != 3'b010)
-            state <= STATE_WRITEBACK_MEM_0;
+            state_next = STATE_WRITEBACK_MEM_0;
           else if (flag_d && (aaa == OP_ADC || aaa == OP_SBC))
-            state <= STATE_DECIMAL;
+            state_next = STATE_DECIMAL;
           else
-            state <= wb_state;
+            state_next = wb_state;
         end
       STATE_DECIMAL:
         begin
           // one BCD digit of a decimal ADC/SBC (see dec_* above). The
           // first step still sees the binary result: SBC takes V from it.
           if (dec_i == 0) begin
-            result <= 0;
-            if (dec_sub) dec_v <= (dec_a_msb != dec_b_msb) && (dec_r_msb != dec_a_msb);
+            result_next = 0;
+            if (dec_sub) dec_v_next = (dec_a_msb != dec_b_msb) && (dec_r_msb != dec_a_msb);
           end
-          result[{ dec_i, 2'b00 } +: 4] <= dec_r_d;
-          dec_cy <= dec_adj;
+          result_next[{ dec_i, 2'b00 } +: 4] = dec_r_d;
+          dec_cy_next = dec_adj;
           if (dec_last) begin
-            dec_c <= dec_sub ? ~dec_adj : dec_adj;
-            if (!dec_sub) dec_v <= (dec_a_msb == dec_b_msb) && (dec_t[3] != dec_a_msb);
-            state <= wb_state;
+            dec_c_next = dec_sub ? ~dec_adj : dec_adj;
+            if (!dec_sub) dec_v_next = (dec_a_msb == dec_b_msb) && (dec_t[3] != dec_a_msb);
+            state_next = wb_state;
           end else begin
-            dec_i <= dec_i + 3'd1;
+            dec_i_next = dec_i + 3'd1;
           end
         end
       STATE_EXECUTE_10_0:
         begin
           if (aaa == OP_STX || aaa == OP_LDX) begin
             case (size_x)
-              SIZE_8:  temp <= { 24'b0, reg_x[7:0]  };
-              SIZE_16: temp <= { 16'b0, reg_x[15:0] };
-              SIZE_32: temp <= {        reg_x[31:0] };
+              SIZE_8:  temp_next = { 24'b0, reg_x[7:0]  };
+              SIZE_16: temp_next = { 16'b0, reg_x[15:0] };
+              SIZE_32: temp_next = {        reg_x[31:0] };
             endcase
 
-            wb_state <= STATE_WRITEBACK_X;
+            wb_state_next = STATE_WRITEBACK_X;
           end else begin
             case (size_m)
-              SIZE_8:  temp <= { 24'b0, reg_a[7:0]  };
-              SIZE_16: temp <= { 16'b0, reg_a[15:0] };
-              SIZE_32: temp <= {        reg_a[31:0] };
+              SIZE_8:  temp_next = { 24'b0, reg_a[7:0]  };
+              SIZE_16: temp_next = { 16'b0, reg_a[15:0] };
+              SIZE_32: temp_next = {        reg_a[31:0] };
             endcase
           end
 
-          state <= STATE_EXECUTE_10_1;
+          state_next = STATE_EXECUTE_10_1;
         end
       STATE_EXECUTE_10_1:
         begin
           case (aaa)
             OP_ASL:
               case (size_m)
-                SIZE_8:  result[8:0]  <= { source[7],  source[6:0],  1'b0 };
-                SIZE_16: result[16:0] <= { source[15], source[14:0], 1'b0 };
-                SIZE_32: result[32:0] <= { source[31], source[30:0], 1'b0 };
+                SIZE_8:  result_next[8:0]  = { source[7],  source[6:0],  1'b0 };
+                SIZE_16: result_next[16:0] = { source[15], source[14:0], 1'b0 };
+                SIZE_32: result_next[32:0] = { source[31], source[30:0], 1'b0 };
               endcase
             OP_ROL:
               case (size_m)
-                SIZE_8:  result[8:0]  <= { source[7],  source[6:0],  flag_c };
-                SIZE_16: result[16:0] <= { source[15], source[14:0], flag_c };
-                SIZE_32: result[32:0] <= { source[31], source[30:0], flag_c };
+                SIZE_8:  result_next[8:0]  = { source[7],  source[6:0],  flag_c };
+                SIZE_16: result_next[16:0] = { source[15], source[14:0], flag_c };
+                SIZE_32: result_next[32:0] = { source[31], source[30:0], flag_c };
               endcase
             OP_LSR:
               case (size_m)
-                SIZE_8:  result[8:0]  <= { source[0], 1'b0, source[7:1]  };
-                SIZE_16: result[16:0] <= { source[0], 1'b0, source[15:1] };
-                SIZE_32: result[32:0] <= { source[0], 1'b0, source[31:1] };
+                SIZE_8:  result_next[8:0]  = { source[0], 1'b0, source[7:1]  };
+                SIZE_16: result_next[16:0] = { source[0], 1'b0, source[15:1] };
+                SIZE_32: result_next[32:0] = { source[0], 1'b0, source[31:1] };
               endcase
             OP_ROR:
               case (size_m)
-                SIZE_8:  result[8:0]  <= { source[0], flag_c, source[7:1]  };
-                SIZE_16: result[16:0] <= { source[0], flag_c, source[15:1] };
-                SIZE_32: result[32:0] <= { source[0], flag_c, source[31:1] };
+                SIZE_8:  result_next[8:0]  = { source[0], flag_c, source[7:1]  };
+                SIZE_16: result_next[16:0] = { source[0], flag_c, source[15:1] };
+                SIZE_32: result_next[32:0] = { source[0], flag_c, source[31:1] };
               endcase
-            OP_STX: result <= temp;
-            OP_LDX: result <= source;
-            OP_DEC: result <= source - 1;
-            OP_INC: result <= source + 1;
+            OP_STX: result_next = temp;
+            OP_LDX: result_next = source;
+            OP_DEC: result_next = source - 1;
+            OP_INC: result_next = source + 1;
           endcase
 
           // For ASL, ROL, LSR, ROR - the C flag is affected.
-          if (aaa[2] == 0) affects_c <= 1;
+          if (aaa[2] == 0) affects_c_next = 1;
 
           if (aaa == OP_STX) begin
-            size_imm <= size_x;
-            state <= STATE_WRITEBACK_MEM_0;
+            size_imm_next = size_x;
+            state_next = STATE_WRITEBACK_MEM_0;
           end else if (aaa == OP_LDX) begin
-            state <= STATE_WRITEBACK_X;
+            state_next = STATE_WRITEBACK_X;
           end else begin
-            state <= addressing_mode == MODE_A ?
+            state_next = addressing_mode == MODE_A ?
               STATE_WRITEBACK_A : STATE_WRITEBACK_MEM_P;
           end
         end
@@ -1669,268 +1781,268 @@ always @(posedge raw_clk) if (cpu_enable) begin
           case (size_m)
             SIZE_8:
               begin
-                if (wb == 1) reg_a[7:0] <= result[7:0];
-                if (affects_c) flags[FLAG_C] <= result[8] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
-                flags[FLAG_Z] <= result[7:0] == 0;
-                if (affects_n) flags[FLAG_N] <= result[7];
-                if (affects_v) flags[FLAG_V] <= temp[7] == (source[7] ^ is_sub) && result[7] != temp[7];
+                if (wb == 1) reg_a_next[7:0] = result[7:0];
+                if (affects_c) flags_next[FLAG_C] = result[8] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
+                flags_next[FLAG_Z] = result[7:0] == 0;
+                if (affects_n) flags_next[FLAG_N] = result[7];
+                if (affects_v) flags_next[FLAG_V] = temp[7] == (source[7] ^ is_sub) && result[7] != temp[7];
               end
             SIZE_16:
               begin
-                if (wb == 1) reg_a[15:0] <= result[15:0];
-                if (affects_c) flags[FLAG_C] <= result[16] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
-                flags[FLAG_Z] <= result[15:0] == 0;
-                if (affects_n) flags[FLAG_N] <= result[15];
-                if (affects_v) flags[FLAG_V] <= temp[15] == (source[15] ^ is_sub) && result[15] != temp[15];
+                if (wb == 1) reg_a_next[15:0] = result[15:0];
+                if (affects_c) flags_next[FLAG_C] = result[16] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
+                flags_next[FLAG_Z] = result[15:0] == 0;
+                if (affects_n) flags_next[FLAG_N] = result[15];
+                if (affects_v) flags_next[FLAG_V] = temp[15] == (source[15] ^ is_sub) && result[15] != temp[15];
               end
             SIZE_32:
               begin
-                if (wb == 1) reg_a[31:0] <= result[31:0];
-                if (affects_c) flags[FLAG_C] <= result[32] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
-                flags[FLAG_Z] <= result[31:0] == 0;
-                if (affects_n) flags[FLAG_N] <= result[31];
-                if (affects_v) flags[FLAG_V] <= temp[31] == (source[31] ^ is_sub) && result[31] != temp[31];
+                if (wb == 1) reg_a_next[31:0] = result[31:0];
+                if (affects_c) flags_next[FLAG_C] = result[32] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
+                flags_next[FLAG_Z] = result[31:0] == 0;
+                if (affects_n) flags_next[FLAG_N] = result[31];
+                if (affects_v) flags_next[FLAG_V] = temp[31] == (source[31] ^ is_sub) && result[31] != temp[31];
               end
           endcase
 
           // decimal ADC/SBC: C and V from the BCD unit.
           if (dec_op) begin
-            flags[FLAG_C] <= dec_c;
-            flags[FLAG_V] <= dec_v;
+            flags_next[FLAG_C] = dec_c;
+            flags_next[FLAG_V] = dec_v;
           end
 
-          state <= STATE_FETCH_OP_0;
+          state_next = STATE_FETCH_OP_0;
         end
       STATE_WRITEBACK_X:
         begin
           case (size_x)
             SIZE_8:
               begin
-                if (wb == 1) reg_x[7:0] <= result[7:0];
-                if (affects_c) flags[FLAG_C] <= result[8] ^ is_sub; // CPX/CPY set C
-                flags[FLAG_Z] <= result[7:0] == 0;
-                flags[FLAG_N] <= result[7];
+                if (wb == 1) reg_x_next[7:0] = result[7:0];
+                if (affects_c) flags_next[FLAG_C] = result[8] ^ is_sub; // CPX/CPY set C
+                flags_next[FLAG_Z] = result[7:0] == 0;
+                flags_next[FLAG_N] = result[7];
               end
             SIZE_16:
               begin
-                if (wb == 1) reg_x[15:0] <= result[15:0];
-                if (affects_c) flags[FLAG_C] <= result[16] ^ is_sub; // CPX/CPY set C
-                flags[FLAG_Z] <= result[15:0] == 0;
-                flags[FLAG_N] <= result[15];
+                if (wb == 1) reg_x_next[15:0] = result[15:0];
+                if (affects_c) flags_next[FLAG_C] = result[16] ^ is_sub; // CPX/CPY set C
+                flags_next[FLAG_Z] = result[15:0] == 0;
+                flags_next[FLAG_N] = result[15];
               end
             SIZE_32:
               begin
-                if (wb == 1) reg_x[31:0] <= result[31:0];
-                if (affects_c) flags[FLAG_C] <= result[32] ^ is_sub; // CPX/CPY set C
-                flags[FLAG_Z] <= result[31:0] == 0;
-                flags[FLAG_N] <= result[31];
+                if (wb == 1) reg_x_next[31:0] = result[31:0];
+                if (affects_c) flags_next[FLAG_C] = result[32] ^ is_sub; // CPX/CPY set C
+                flags_next[FLAG_Z] = result[31:0] == 0;
+                flags_next[FLAG_N] = result[31];
               end
           endcase
 
-          state <= STATE_FETCH_OP_0;
+          state_next = STATE_FETCH_OP_0;
         end
       STATE_WRITEBACK_Y:
         begin
           case (size_x)
             SIZE_8:
               begin
-                if (wb == 1) reg_y[7:0] <= result[7:0];
-                if (affects_c) flags[FLAG_C] <= result[8] ^ is_sub; // CPX/CPY set C
-                flags[FLAG_Z] <= result[7:0] == 0;
-                flags[FLAG_N] <= result[7];
+                if (wb == 1) reg_y_next[7:0] = result[7:0];
+                if (affects_c) flags_next[FLAG_C] = result[8] ^ is_sub; // CPX/CPY set C
+                flags_next[FLAG_Z] = result[7:0] == 0;
+                flags_next[FLAG_N] = result[7];
               end
             SIZE_16:
               begin
-                if (wb == 1) reg_y[15:0] <= result[15:0];
-                if (affects_c) flags[FLAG_C] <= result[16] ^ is_sub; // CPX/CPY set C
-                flags[FLAG_Z] <= result[15:0] == 0;
-                flags[FLAG_N] <= result[15];
+                if (wb == 1) reg_y_next[15:0] = result[15:0];
+                if (affects_c) flags_next[FLAG_C] = result[16] ^ is_sub; // CPX/CPY set C
+                flags_next[FLAG_Z] = result[15:0] == 0;
+                flags_next[FLAG_N] = result[15];
               end
             SIZE_32:
               begin
-                if (wb == 1) reg_y[31:0] <= result[31:0];
-                if (affects_c) flags[FLAG_C] <= result[32] ^ is_sub; // CPX/CPY set C
-                flags[FLAG_Z] <= result[31:0] == 0;
-                flags[FLAG_N] <= result[31];
+                if (wb == 1) reg_y_next[31:0] = result[31:0];
+                if (affects_c) flags_next[FLAG_C] = result[32] ^ is_sub; // CPX/CPY set C
+                flags_next[FLAG_Z] = result[31:0] == 0;
+                flags_next[FLAG_N] = result[31];
               end
           endcase
 
-          state <= STATE_FETCH_OP_0;
+          state_next = STATE_FETCH_OP_0;
         end
       STATE_WRITEBACK_MEM_P:
         begin
           case (size_m)
             SIZE_8:
               begin
-                if (affects_c) flags[FLAG_C] <= result[8] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
-                flags[FLAG_Z] <= result[7:0] == 0;
-                flags[FLAG_N] <= result[7];
-                if (affects_v) flags[FLAG_V] <= temp[7] == (source[7] ^ is_sub) && result[7] != temp[7];
+                if (affects_c) flags_next[FLAG_C] = result[8] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
+                flags_next[FLAG_Z] = result[7:0] == 0;
+                flags_next[FLAG_N] = result[7];
+                if (affects_v) flags_next[FLAG_V] = temp[7] == (source[7] ^ is_sub) && result[7] != temp[7];
               end
             SIZE_16:
               begin
-                if (affects_c) flags[FLAG_C] <= result[16] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
-                flags[FLAG_Z] <= result[15:0] == 0;
-                flags[FLAG_N] <= result[15];
-                if (affects_v) flags[FLAG_V] <= temp[15] == (source[15] ^ is_sub) && result[15] != temp[15];
+                if (affects_c) flags_next[FLAG_C] = result[16] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
+                flags_next[FLAG_Z] = result[15:0] == 0;
+                flags_next[FLAG_N] = result[15];
+                if (affects_v) flags_next[FLAG_V] = temp[15] == (source[15] ^ is_sub) && result[15] != temp[15];
               end
             SIZE_32:
               begin
-                if (affects_c) flags[FLAG_C] <= result[32] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
-                flags[FLAG_Z] <= result[31:0] == 0;
-                flags[FLAG_N] <= result[31];
-                if (affects_v) flags[FLAG_V] <= temp[31] == (source[31] ^ is_sub) && result[31] != temp[31];
+                if (affects_c) flags_next[FLAG_C] = result[32] ^ is_sub; // 6502 carry (C = no borrow) after CMP/SBC
+                flags_next[FLAG_Z] = result[31:0] == 0;
+                flags_next[FLAG_N] = result[31];
+                if (affects_v) flags_next[FLAG_V] = temp[31] == (source[31] ^ is_sub) && result[31] != temp[31];
               end
           endcase
 
-          state <= STATE_WRITEBACK_MEM_0;
+          state_next = STATE_WRITEBACK_MEM_0;
         end
       STATE_WRITEBACK_MEM_0:
         begin
-          mem_bus_enable <= 1;
-          mem_write_enable <= 1;
-          mem_address <= ea_byte(ea, wb_byte, ea_wrap);
+          mem_bus_enable_next = 1;
+          mem_write_enable_next = 1;
+          mem_address_next = ea_byte(ea, wb_byte, ea_wrap);
 
           case (wb_byte)
-            0: mem_write <= result[7:0];
-            1: mem_write <= result[15:8];
-            2: mem_write <= result[23:16];
-            3: mem_write <= result[31:24];
+            0: mem_write_next = result[7:0];
+            1: mem_write_next = result[15:8];
+            2: mem_write_next = result[23:16];
+            3: mem_write_next = result[31:24];
           endcase
 
-          wb_count <= wb_count + 1;
+          wb_count_next = wb_count + 1;
 
-          state <= STATE_WRITEBACK_MEM_1;
+          state_next = STATE_WRITEBACK_MEM_1;
         end
       STATE_WRITEBACK_MEM_1:
         begin
-          mem_bus_enable <= 0;
-          mem_write_enable <= 0;
+          mem_bus_enable_next = 0;
+          mem_write_enable_next = 0;
 
           if (wb_count == size_imm)
-            state <= STATE_FETCH_OP_0;
+            state_next = STATE_FETCH_OP_0;
           else
-            state <= STATE_WRITEBACK_MEM_0;
+            state_next = STATE_WRITEBACK_MEM_0;
         end
       STATE_BRANCH_0:
         begin
           if (bbb == 3'b000)
             // OP_BRA, OP_BRL.
-            do_branch <= 1;
+            do_branch_next = 1;
           else
             // BPL, BMI, BVC, BVS, BCC, BCS, BNE, BEQ.
             case (aaa[2:1])
-              2'b00: do_branch <= flag_n == aaa[0];
-              2'b01: do_branch <= flag_v == aaa[0];
-              2'b10: do_branch <= flag_c == aaa[0];
-              2'b11: do_branch <= flag_z == aaa[0];
+              2'b00: do_branch_next = flag_n == aaa[0];
+              2'b01: do_branch_next = flag_v == aaa[0];
+              2'b10: do_branch_next = flag_c == aaa[0];
+              2'b11: do_branch_next = flag_z == aaa[0];
             endcase
 
-          pc <= pc + 1;
-          mem_address <= { pbr, pc };
-          mem_bus_enable <= 1;
-          state <= STATE_BRANCH_1;
+          pc_next = pc + 1;
+          mem_address_next = { pbr, pc };
+          mem_bus_enable_next = 1;
+          state_next = STATE_BRANCH_1;
         end
       STATE_BRANCH_1:
         begin
-          mem_bus_enable <= 0;
-          immediate_count <= immediate_count + 1;
+          mem_bus_enable_next = 0;
+          immediate_count_next = immediate_count + 1;
 
           if (long_branch == 0) begin
-            if (do_branch) pc[15:0] <= $signed(pc[15:0]) + $signed(mem_read);
-            state <= STATE_FETCH_OP_0;
+            if (do_branch) pc_next[15:0] = $signed(pc[15:0]) + $signed(mem_read);
+            state_next = STATE_FETCH_OP_0;
           end else begin
             if (immediate_count == 0) begin
-              branch_offset <= mem_read;
-              state <= STATE_BRANCH_0;
+              branch_offset_next = mem_read;
+              state_next = STATE_BRANCH_0;
             end else begin
-              if (do_branch) pc[15:0] <= pc[15:0] + { mem_read, branch_offset };
-              state <= STATE_FETCH_OP_0;
+              if (do_branch) pc_next[15:0] = pc[15:0] + { mem_read, branch_offset };
+              state_next = STATE_FETCH_OP_0;
             end
           end
         end
       STATE_SET_FLAGS_0:
         begin
-          mem_address <= { pbr, pc };
-          mem_bus_enable <= 1;
-          pc <= pc + 1;
-          state <= STATE_SET_FLAGS_1;
+          mem_address_next = { pbr, pc };
+          mem_bus_enable_next = 1;
+          pc_next = pc + 1;
+          state_next = STATE_SET_FLAGS_1;
         end
       STATE_SET_FLAGS_1:
         begin
           case (aaa)
             // in emulation mode M and X (bits 5, 4) cannot be cleared.
-            OP_REP: flags[7:0] <= (flags[7:0] & ~mem_read) | (is_emulation_8 ? 8'h30 : 8'h00);
-            OP_SEP: flags[7:0] <= flags[7:0] | mem_read;
+            OP_REP: flags_next[7:0] = (flags[7:0] & ~mem_read) | (is_emulation_8 ? 8'h30 : 8'h00);
+            OP_SEP: flags_next[7:0] = flags[7:0] | mem_read;
           endcase
 
-          mem_bus_enable <= 0;
-          state <= STATE_FETCH_OP_0;
+          mem_bus_enable_next = 0;
+          state_next = STATE_FETCH_OP_0;
         end
       STATE_PUSH_0:
         begin
-          push_count <= size_imm;
-          state <= STATE_PUSH_1;
+          push_count_next = size_imm;
+          state_next = STATE_PUSH_1;
         end
       STATE_PUSH_1:
         begin
-          mem_bus_enable <= 1;
-          mem_write_enable <= 1;
-          mem_address <= sp;
+          mem_bus_enable_next = 1;
+          mem_write_enable_next = 1;
+          mem_address_next = sp;
 
           case (push_count)
-            1: mem_write <= result[7:0];
-            2: mem_write <= result[15:8];
-            3: mem_write <= result[23:16];
-            4: mem_write <= result[31:24];
+            1: mem_write_next = result[7:0];
+            2: mem_write_next = result[15:8];
+            3: mem_write_next = result[23:16];
+            4: mem_write_next = result[31:24];
           endcase
 
-          push_count <= push_count - 1;
-          sp <= sp_dec; // see stack_16
-          state <= STATE_PUSH_2;
+          push_count_next = push_count - 1;
+          sp_next = sp_dec; // see stack_16
+          state_next = STATE_PUSH_2;
         end
       STATE_PUSH_2:
         begin
-          mem_bus_enable <= 0;
-          mem_write_enable <= 0;
+          mem_bus_enable_next = 0;
+          mem_write_enable_next = 0;
 
           if (push_count == 0) begin
-            if (is_emulation_8) sp[15:8] <= 8'h01; // see stack_16
+            if (is_emulation_8) sp_next[15:8] = 8'h01; // see stack_16
 
             if (instruction == 8'h00 || instruction == 8'h02) begin
               // BRK/COP: read the vector (ea) into PC, PBR = 0.
-              source <= 0;
-              size_imm <= 2;
-              next_state <= STATE_JUMP_LONG;
-              state <= STATE_FETCH_IMMEDIATE_0;
+              source_next = 0;
+              size_imm_next = 2;
+              next_state_next = STATE_JUMP_LONG;
+              state_next = STATE_FETCH_IMMEDIATE_0;
             end else
-              state <= STATE_FETCH_OP_0;
+              state_next = STATE_FETCH_OP_0;
           end else
-            state <= STATE_PUSH_1;
+            state_next = STATE_PUSH_1;
         end
       STATE_POP_0:
         begin
-          mem_address <= sp_inc; // see stack_16
-          mem_bus_enable <= 1;
-          pop_count <= pop_count + 1;
-          sp <= sp_inc;
-          state <= STATE_POP_1;
+          mem_address_next = sp_inc; // see stack_16
+          mem_bus_enable_next = 1;
+          pop_count_next = pop_count + 1;
+          sp_next = sp_inc;
+          state_next = STATE_POP_1;
         end
       STATE_POP_1:
         begin
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
 
           case (pop_count)
-            1: source[7:0]   <= mem_read;
-            2: source[15:8]  <= mem_read;
-            3: source[23:16] <= mem_read;
-            4: source[31:24] <= mem_read;
+            1: source_next[7:0]   = mem_read;
+            2: source_next[15:8]  = mem_read;
+            3: source_next[23:16] = mem_read;
+            4: source_next[31:24] = mem_read;
           endcase
 
           if (pop_count == size_imm)
-            state <= STATE_POP_WB;
+            state_next = STATE_POP_WB;
           else
-            state <= STATE_POP_0;
+            state_next = STATE_POP_0;
         end
       STATE_POP_WB:
         begin
@@ -1939,17 +2051,17 @@ always @(posedge raw_clk) if (cpu_enable) begin
               case (bbb)
                 3'b000:
                   case (aaa)
-                    OP_RTS: pc[15:0] <= source[15:0] + 16'd1; // pulled address + 1
+                    OP_RTS: pc_next[15:0] = source[15:0] + 16'd1; // pulled address + 1
                   endcase
                 3'b010:
                   case (aaa)
                     // in emulation mode bits 5 (M) and 4 (X/B) stay 1.
-                    OP_PLP: flags[7:0] <= is_emulation_8 ? (source[7:0] | 8'h30) : source[7:0];
+                    OP_PLP: flags_next[7:0] = is_emulation_8 ? (source[7:0] | 8'h30) : source[7:0];
                     OP_PLA:
                       case (size_m)
-                        SIZE_8:  reg_a[7:0]  <= source[7:0];
-                        SIZE_16: reg_a[15:0] <= source[15:0];
-                        SIZE_32: reg_a[31:0] <= source[31:0];
+                        SIZE_8:  reg_a_next[7:0]  = source[7:0];
+                        SIZE_16: reg_a_next[15:0] = source[15:0];
+                        SIZE_32: reg_a_next[31:0] = source[31:0];
                       endcase
                   endcase
               endcase
@@ -1959,15 +2071,15 @@ always @(posedge raw_clk) if (cpu_enable) begin
                   case (aaa)
                     OP_PLX:
                       case (size_x)
-                        SIZE_8:  reg_x[7:0]  <= source[7:0];
-                        SIZE_16: reg_x[15:0] <= source[15:0];
-                        SIZE_32: reg_x[31:0] <= source[31:0];
+                        SIZE_8:  reg_x_next[7:0]  = source[7:0];
+                        SIZE_16: reg_x_next[15:0] = source[15:0];
+                        SIZE_32: reg_x_next[31:0] = source[31:0];
                       endcase
                     OP_PLY:
                       case (size_x)
-                        SIZE_8:  reg_y[7:0]  <= source[7:0];
-                        SIZE_16: reg_y[15:0] <= source[15:0];
-                        SIZE_32: reg_y[31:0] <= source[31:0];
+                        SIZE_8:  reg_y_next[7:0]  = source[7:0];
+                        SIZE_16: reg_y_next[15:0] = source[15:0];
+                        SIZE_32: reg_y_next[31:0] = source[31:0];
                       endcase
                   endcase
               endcase
@@ -1975,9 +2087,9 @@ always @(posedge raw_clk) if (cpu_enable) begin
               case (bbb)
                 3'b010:
                   case (aaa)
-                    OP_RTL: begin pbr <= source[23:16]; pc <= source[15:0] + 16'd1; end // + 1
-                    OP_PLD: dr <= source;
-                    OP_PLB: dbr <= source;
+                    OP_RTL: begin pbr_next = source[23:16]; pc_next = source[15:0] + 16'd1; end // + 1
+                    OP_PLD: dr_next = source;
+                    OP_PLB: dbr_next = source;
                   endcase
               endcase
           endcase
@@ -1988,90 +2100,90 @@ always @(posedge raw_clk) if (cpu_enable) begin
           if (cc == 2'b11 && bbb == 3'b010 && aaa == OP_PLB) set_nz(source, SIZE_8);
           if (cc == 2'b11 && bbb == 3'b010 && aaa == OP_PLD) set_nz(source, SIZE_16);
 
-          if (is_emulation_8) sp[15:8] <= 8'h01; // see stack_16
+          if (is_emulation_8) sp_next[15:8] = 8'h01; // see stack_16
 
-          state <= STATE_FETCH_OP_0;
+          state_next = STATE_FETCH_OP_0;
         end
       STATE_JUMP_LONG:
         begin
-          pbr <= source[23:16];
-          pc[15:0] <= source[15:0];
-          result <= { pbr, pc[15:0] - 16'd1 }; // JSL pushes PC-1
-          size_imm <= 3;
+          pbr_next = source[23:16];
+          pc_next[15:0] = source[15:0];
+          result_next = { pbr, pc[15:0] - 16'd1 }; // JSL pushes PC-1
+          size_imm_next = 3;
 
           if (aaa == OP_JSL)
-            state <= STATE_PUSH_0;
+            state_next = STATE_PUSH_0;
           else
-            state <= STATE_FETCH_OP_0;
+            state_next = STATE_FETCH_OP_0;
         end
       STATE_CALC_PER:
         begin
           // PER (0x62) pushes PC + 16-bit displacement; PEA/PEI push
           // the operand (PER used to push the raw displacement).
           if (cc == 2'b10)
-            result <= pc[15:0] + source[15:0];
+            result_next = pc[15:0] + source[15:0];
           else
-            result <= source[15:0];
-          state <= STATE_PUSH_0;
+            result_next = source[15:0];
+          state_next = STATE_PUSH_0;
         end
       STATE_CALC_PEI_0:
         begin
-          mem_address <= { pbr, pc };
-          mem_bus_enable <= 1;
-          pc <= pc + 1;
-          state <= STATE_CALC_PEI_1;
+          mem_address_next = { pbr, pc };
+          mem_bus_enable_next = 1;
+          pc_next = pc + 1;
+          state_next = STATE_CALC_PEI_1;
         end
       STATE_CALC_PEI_1:
         begin
-          ea <= { 8'h00, dr + { 8'h00, mem_read } }; // PEI reads (D + dp); D used to be ignored
-          mem_bus_enable <= 0;
-          state <= STATE_FETCH_IMMEDIATE_0;
+          ea_next = { 8'h00, dr + { 8'h00, mem_read } }; // PEI reads (D + dp); D used to be ignored
+          mem_bus_enable_next = 0;
+          state_next = STATE_FETCH_IMMEDIATE_0;
         end
       STATE_RTI_0:
         begin
-          mem_address <= sp_inc; // page-1 wrap in emulation mode
-          mem_bus_enable <= 1;
-          immediate_count <= immediate_count + 1;
-          sp <= sp_inc;
-          state <= STATE_RTI_1;
+          mem_address_next = sp_inc; // page-1 wrap in emulation mode
+          mem_bus_enable_next = 1;
+          immediate_count_next = immediate_count + 1;
+          sp_next = sp_inc;
+          state_next = STATE_RTI_1;
         end
       STATE_RTI_1:
         begin
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
 
           case (immediate_count)
             // only P[7:0]; this used to zero-extend into E16/E8 (left emulation mode).
             1:
               begin
-                flags[7:0] <= is_emulation_8 ? (mem_read | 8'h30) : mem_read;
-                irq_masked <= mem_read[FLAG_I];
+                flags_next[7:0] = is_emulation_8 ? (mem_read | 8'h30) : mem_read;
+                irq_masked_next = mem_read[FLAG_I];
               end
-            2: pc[7:0]  <= mem_read;
-            3: pc[15:8] <= mem_read;
-            4: pbr[7:0] <= mem_read;
+            2: pc_next[7:0]  = mem_read;
+            3: pc_next[15:8] = mem_read;
+            4: pbr_next[7:0] = mem_read;
           endcase
 
           if (immediate_count == size_imm)
-            state <= STATE_FETCH_OP_0;
+            state_next = STATE_FETCH_OP_0;
           else
-            state <= STATE_RTI_0;
+            state_next = STATE_RTI_0;
         end
       STATE_STZ:
         begin
-          result <= 0;
-          state <= STATE_WRITEBACK_MEM_0;
+          result_next = 0;
+          state_next = STATE_WRITEBACK_MEM_0;
         end
       STATE_MOVE_BLOCK_0:
         begin
-          if (size_x == SIZE_8) begin reg_x[15:8] <= 0; reg_y[15:8] <= 0; end
+          if (size_x == SIZE_8) begin reg_x_next[15:8] = 0; reg_y_next[15:8] = 0; end
 
           if (size_x == SIZE_32) begin
-            state <= STATE_MOVE_BLOCK_2;
+            state_next = STATE_MOVE_BLOCK_2;
           end else begin
-            mem_bus_enable <= 1;
-            mem_address <= { pbr, pc };
-            pc <= pc + 1;
-            state <= STATE_MOVE_BLOCK_1;
+            mem_bus_enable_next = 1;
+            mem_address_next = { pbr, pc };
+            pc_next = pc + 1;
+            state_next = STATE_MOVE_BLOCK_1;
           end
         end
       STATE_MOVE_BLOCK_1:
@@ -2085,50 +2197,50 @@ always @(posedge raw_clk) if (cpu_enable) begin
           case (immediate_count)
             0:
               begin
-                dbr <= mem_read;
-                state <= STATE_MOVE_BLOCK_0;
+                dbr_next = mem_read;
+                state_next = STATE_MOVE_BLOCK_0;
               end
             1:
               begin
-                block_source <= mem_read;
-                state <= STATE_MOVE_BLOCK_2;
+                block_source_next = mem_read;
+                state_next = STATE_MOVE_BLOCK_2;
               end
           endcase
 
-          immediate_count <= immediate_count + 1;
-          mem_bus_enable <= 0;
+          immediate_count_next = immediate_count + 1;
+          mem_bus_enable_next = 0;
         end
       STATE_MOVE_BLOCK_2:
         begin
           if (size_x == SIZE_32)
-            mem_address <= { reg_x };
+            mem_address_next = { reg_x };
           else
-            mem_address <= { block_source, reg_x[15:0] };
+            mem_address_next = { block_source, reg_x[15:0] };
 
-          mem_bus_enable <= 1;
-          state <= STATE_MOVE_BLOCK_3;
+          mem_bus_enable_next = 1;
+          state_next = STATE_MOVE_BLOCK_3;
         end
       STATE_MOVE_BLOCK_3:
         begin
-          mem_bus_enable <= 0;
-          mem_write <= mem_read;
-          state <= STATE_MOVE_BLOCK_4;
+          mem_bus_enable_next = 0;
+          mem_write_next = mem_read;
+          state_next = STATE_MOVE_BLOCK_4;
         end
       STATE_MOVE_BLOCK_4:
         begin
           if (size_x == SIZE_32)
-            mem_address <= { reg_y };
+            mem_address_next = { reg_y };
           else
-            mem_address <= { dbr, reg_y[15:0] };
+            mem_address_next = { dbr, reg_y[15:0] };
 
-          mem_bus_enable <= 1;
-          mem_write_enable <= 1;
-          state <= STATE_MOVE_BLOCK_5;
+          mem_bus_enable_next = 1;
+          mem_write_enable_next = 1;
+          state_next = STATE_MOVE_BLOCK_5;
         end
       STATE_MOVE_BLOCK_5:
         begin
-          mem_bus_enable <= 0;
-          mem_write_enable <= 0;
+          mem_bus_enable_next = 0;
+          mem_write_enable_next = 0;
 
           // X and Y step at their register width. 8-bit index
           // (X = 1): X/Y[7:0] wrap $FF <-> $00 within page 0 of the bank
@@ -2138,27 +2250,27 @@ always @(posedge raw_clk) if (cpu_enable) begin
           case (size_x)
             SIZE_8:
               if (bbb == 3'b101) begin
-                reg_x[7:0] <= reg_x[7:0] + 8'd1;
-                reg_y[7:0] <= reg_y[7:0] + 8'd1;
+                reg_x_next[7:0] = reg_x[7:0] + 8'd1;
+                reg_y_next[7:0] = reg_y[7:0] + 8'd1;
               end else begin
-                reg_x[7:0] <= reg_x[7:0] - 8'd1;
-                reg_y[7:0] <= reg_y[7:0] - 8'd1;
+                reg_x_next[7:0] = reg_x[7:0] - 8'd1;
+                reg_y_next[7:0] = reg_y[7:0] - 8'd1;
               end
             SIZE_32:
               if (bbb == 3'b101) begin
-                reg_x <= reg_x + 1;
-                reg_y <= reg_y + 1;
+                reg_x_next = reg_x + 1;
+                reg_y_next = reg_y + 1;
               end else begin
-                reg_x <= reg_x - 1;
-                reg_y <= reg_y - 1;
+                reg_x_next = reg_x - 1;
+                reg_y_next = reg_y - 1;
               end
             default:
               if (bbb == 3'b101) begin
-                reg_x[15:0] <= reg_x[15:0] + 1;
-                reg_y[15:0] <= reg_y[15:0] + 1;
+                reg_x_next[15:0] = reg_x[15:0] + 1;
+                reg_y_next[15:0] = reg_y[15:0] + 1;
               end else begin
-                reg_x[15:0] <= reg_x[15:0] - 1;
-                reg_y[15:0] <= reg_y[15:0] - 1;
+                reg_x_next[15:0] = reg_x[15:0] - 1;
+                reg_y_next[15:0] = reg_y[15:0] - 1;
               end
           endcase
 
@@ -2168,32 +2280,32 @@ always @(posedge raw_clk) if (cpu_enable) begin
           // All of A used to be decremented with a 32-bit index, but the loop
           // ended on A[15:0] = 0.
           if (size_x == SIZE_32 && size_m == SIZE_32) begin
-            reg_a <= reg_a - 1;
+            reg_a_next = reg_a - 1;
             if (reg_a == 0)
-              state <= STATE_FETCH_OP_0;
+              state_next = STATE_FETCH_OP_0;
 `ifdef DEBUG_PORT
             else if (interrupt_request || dbg_stop) begin
 `else
             else if (interrupt_request) begin
 `endif
               // Back to the opcode: RTI then goes on with the rest of the move.
-              pc <= pc - 1;
-              state <= STATE_FETCH_OP_0;
+              pc_next = pc - 1;
+              state_next = STATE_FETCH_OP_0;
             end else
-              state <= STATE_MOVE_BLOCK_2;
+              state_next = STATE_MOVE_BLOCK_2;
           end else begin
-            reg_a[15:0] <= reg_a[15:0] - 1;
+            reg_a_next[15:0] = reg_a[15:0] - 1;
             if (reg_a[15:0] == 0)
-              state <= STATE_FETCH_OP_0;
+              state_next = STATE_FETCH_OP_0;
 `ifdef DEBUG_PORT
             else if (interrupt_request || dbg_stop) begin
 `else
             else if (interrupt_request) begin
 `endif
-              pc <= pc - (size_x == SIZE_32 ? 1 : 3);
-              state <= STATE_FETCH_OP_0;
+              pc_next = pc - (size_x == SIZE_32 ? 1 : 3);
+              state_next = STATE_FETCH_OP_0;
             end else
-              state <= STATE_MOVE_BLOCK_2;
+              state_next = STATE_MOVE_BLOCK_2;
           end
         end
       STATE_TEST_BITS:
@@ -2201,129 +2313,183 @@ always @(posedge raw_clk) if (cpu_enable) begin
           case (size_m)
             SIZE_8:
               begin
-                flags[FLAG_Z] <= (source[7:0] & reg_a[7:0]) == 0; // parenthesised (== binds tighter than &)
+                flags_next[FLAG_Z] = (source[7:0] & reg_a[7:0]) == 0; // parenthesised (== binds tighter than &)
 
                 if (bbb[2] == 0)
-                  result[7:0] <= source[7:0] |  reg_a[7:0];
+                  result_next[7:0] = source[7:0] |  reg_a[7:0];
                 else
-                  result[7:0] <= source[7:0] & ~reg_a[7:0];
+                  result_next[7:0] = source[7:0] & ~reg_a[7:0];
               end
             SIZE_16:
               begin
-                flags[FLAG_Z] <= (source[15:0] & reg_a[15:0]) == 0; // parenthesised (== binds tighter than &)
+                flags_next[FLAG_Z] = (source[15:0] & reg_a[15:0]) == 0; // parenthesised (== binds tighter than &)
 
                 if (bbb[2] == 0)
-                  result[15:0] <= source[15:0] |  reg_a[15:0];
+                  result_next[15:0] = source[15:0] |  reg_a[15:0];
                 else
-                  result[15:0] <= source[15:0] & ~reg_a[15:0];
+                  result_next[15:0] = source[15:0] & ~reg_a[15:0];
               end
             SIZE_32:
               begin
-                flags[FLAG_Z] <= (source[31:0] & reg_a[31:0]) == 0; // parenthesised (== binds tighter than &)
+                flags_next[FLAG_Z] = (source[31:0] & reg_a[31:0]) == 0; // parenthesised (== binds tighter than &)
 
                 if (bbb[2] == 0)
-                  result[31:0] <= source[31:0] |  reg_a[31:0];
+                  result_next[31:0] = source[31:0] |  reg_a[31:0];
                 else
-                  result[31:0] <= source[31:0] & ~reg_a[31:0];
+                  result_next[31:0] = source[31:0] & ~reg_a[31:0];
               end
           endcase
 
-          state <= STATE_WRITEBACK_MEM_0;
+          state_next = STATE_WRITEBACK_MEM_0;
         end
       STATE_WDM:
         begin
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
           if (mem_read == 8'hfb) exchange(1);
-          state <= STATE_FETCH_OP_0;
+          state_next = STATE_FETCH_OP_0;
         end
       STATE_JMP_ABS_0:
         begin
-          mem_address <= { pbr, pc };
-          mem_bus_enable <= 1;
-          pc <= pc + 1;
-          state <= STATE_JMP_ABS_1;
+          mem_address_next = { pbr, pc };
+          mem_bus_enable_next = 1;
+          pc_next = pc + 1;
+          state_next = STATE_JMP_ABS_1;
         end
       STATE_JMP_ABS_1:
         begin
           if (indirect_count == 0) begin
-            ea_indirect[7:0] <= mem_read;
-            state <= STATE_JMP_ABS_0;
+            ea_indirect_next[7:0] = mem_read;
+            state_next = STATE_JMP_ABS_0;
           end else begin
             if (bbb == 3'b011 || instruction == 8'hdc) begin // JML [abs] not indexed
-              ea_indirect[15:8] <= mem_read;
-              state <= STATE_JMP_ABS_2;
+              ea_indirect_next[15:8] = mem_read;
+              state_next = STATE_JMP_ABS_2;
             end else begin
               if (size_x == SIZE_8)
-                ea_indirect <= { mem_read, ea_indirect[7:0] } + reg_x[7:0];
+                ea_indirect_next = { mem_read, ea_indirect[7:0] } + reg_x[7:0];
               else
-                ea_indirect <= { mem_read, ea_indirect[7:0] } + reg_x[15:0];
+                ea_indirect_next = { mem_read, ea_indirect[7:0] } + reg_x[15:0];
 
-              state <= STATE_JMP_ABS_2;
+              state_next = STATE_JMP_ABS_2;
             end
           end
 
-          indirect_count <= indirect_count + 1;
+          indirect_count_next = indirect_count + 1;
 
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
         end
       STATE_JMP_ABS_2:
         begin
           // JMP (abs) and JML [abs] read the pointer from bank 0,
           // JMP/JSR (abs,X) from the program bank (65816).
-          mem_address <= { (bbb == 3'b011 || instruction == 8'hdc) ? 8'h00 : pbr, ea_indirect };
-          mem_bus_enable <= 1;
-          ea_indirect <= ea_indirect + 1;
-          state <= STATE_JMP_ABS_3;
+          mem_address_next = { (bbb == 3'b011 || instruction == 8'hdc) ? 8'h00 : pbr, ea_indirect };
+          mem_bus_enable_next = 1;
+          ea_indirect_next = ea_indirect + 1;
+          state_next = STATE_JMP_ABS_3;
         end
       STATE_JMP_ABS_3:
         begin
           if (immediate_count == 0) begin
-            source[7:0] <= mem_read;
-            state <= STATE_JMP_ABS_2;
+            source_next[7:0] = mem_read;
+            state_next = STATE_JMP_ABS_2;
           end else if (instruction == 8'hdc && immediate_count == 1) begin
             // JML [abs]: third pointer byte is the new PBR.
-            source[15:8] <= mem_read;
-            state <= STATE_JMP_ABS_2;
+            source_next[15:8] = mem_read;
+            state_next = STATE_JMP_ABS_2;
           end else if (instruction == 8'hdc) begin
-            pbr <= mem_read;
-            pc <= source[15:0];
-            state <= STATE_FETCH_OP_0;
+            pbr_next = mem_read;
+            pc_next = source[15:0];
+            state_next = STATE_FETCH_OP_0;
           end else begin
-            pc <= { mem_read, source[7:0] };
+            pc_next = { mem_read, source[7:0] };
 
             if (aaa[2] == 1) begin
               // JSR.
-              size_imm <= 2;
-              result <= pc[15:0] - 16'd1; // JSR (abs,X) pushes PC-1
-              state <= STATE_PUSH_0;
+              size_imm_next = 2;
+              result_next = pc[15:0] - 16'd1; // JSR (abs,X) pushes PC-1
+              state_next = STATE_PUSH_0;
             end else begin
-              state <= STATE_FETCH_OP_0;
+              state_next = STATE_FETCH_OP_0;
             end
           end
 
-          immediate_count <= immediate_count + 1;
+          immediate_count_next = immediate_count + 1;
 
-          mem_bus_enable <= 0;
+          mem_bus_enable_next = 0;
         end
       STATE_ERROR:
         begin
-          state <= STATE_ERROR;
-          mem_bus_enable <= 0;
-          mem_write_enable <= 0;
+          state_next = STATE_ERROR;
+          mem_bus_enable_next = 0;
+          mem_write_enable_next = 0;
         end
       STATE_HALTED:
         begin
           if (!button_halt) begin
-            state <= STATE_FETCH_OP_0;
-            if (is_emulation_8) flags[FLAG_B] <= 0;
+            state_next = STATE_FETCH_OP_0;
+            if (is_emulation_8) flags_next[FLAG_B] = 0;
           end else begin
-            if (is_emulation_8) flags[FLAG_B] <= 1;
+            if (is_emulation_8) flags_next[FLAG_B] = 1;
           end
 
-          mem_bus_enable <= 0;
-          mem_write_enable <= 0;
+          mem_bus_enable_next = 0;
+          mem_write_enable_next = 0;
         end
     endcase
+end
+
+// This block stores the next values: one CPU step.
+always @(posedge raw_clk) if (cpu_enable) begin
+  mem_address <= mem_address_next;
+  mem_write <= mem_write_next;
+  mem_write_enable <= mem_write_enable_next;
+  mem_bus_enable <= mem_bus_enable_next;
+  mem_bus_reset <= mem_bus_reset_next;
+  state <= state_next;
+  next_state <= next_state_next;
+  wb_state <= wb_state_next;
+  delay_loop <= delay_loop_next;
+  reg_a <= reg_a_next;
+  reg_x <= reg_x_next;
+  reg_y <= reg_y_next;
+  sp <= sp_next;
+  dr <= dr_next;
+  pbr <= pbr_next;
+  dbr <= dbr_next;
+  size_imm <= size_imm_next;
+  instruction <= instruction_next;
+  bank <= bank_next;
+  pc <= pc_next;
+  ea <= ea_next;
+  ea_indirect <= ea_indirect_next;
+  ea_wrap <= ea_wrap_next;
+  offset <= offset_next;
+  source <= source_next;
+  temp <= temp_next;
+  result <= result_next;
+  wb <= wb_next;
+  is_sub <= is_sub_next;
+  affects_c <= affects_c_next;
+  affects_v <= affects_v_next;
+  affects_n <= affects_n_next;
+  block_source <= block_source_next;
+  indirect_count <= indirect_count_next;
+  indirect_total <= indirect_total_next;
+  absolute_count <= absolute_count_next;
+  immediate_count <= immediate_count_next;
+  push_count <= push_count_next;
+  pop_count <= pop_count_next;
+  wb_count <= wb_count_next;
+  do_branch <= do_branch_next;
+  long_branch <= long_branch_next;
+  branch_offset <= branch_offset_next;
+  flags <= flags_next;
+  irq_masked <= irq_masked_next;
+  dec_op <= dec_op_next;
+  dec_c <= dec_c_next;
+  dec_v <= dec_v_next;
+  dec_cy <= dec_cy_next;
+  dec_i <= dec_i_next;
 end
 
 memory_bus #(
