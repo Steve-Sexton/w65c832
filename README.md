@@ -724,7 +724,7 @@ UART CTRL, read only:
   (`and.b #5`). This is also right with and without a buffer.
 * The buffer is off without the define. Its value is the number of bytes, a power of 2:
   `-DUART_BUFFER=2048`, and add `src/uart_buffer.v` to the sources. `tangnano20k/build.py` does this
-  for `system` and `iotest`. 2048 bytes need one block RAM.
+  for `system`, `iotest` and `cardtest`. 2048 bytes need one block RAM.
 * When nothing waits, a program can write 2049 bytes with no wait: 2048 in the buffer and one on the line.
 * The buffer does not make the line faster. It only takes away the wait for it.
 * A reset of the CPU does not delete the bytes that wait. They still go out.
@@ -748,7 +748,7 @@ Multiplier, 32 x 32 bits = 64 bits, no sign (define `MULTIPLIER`):
   So for a 16 bit value, extend the sign to 32 bits, or take the sign out before and put it back. For
   the high half of 32 x 32 bits: if A is negative, subtract B from it. If B is negative, subtract A from it.
 * The part does not exist without the define. Then add `src/multiplier.v` to the sources too.
-  `tangnano20k/build.py` does this for `system` and `iotest`, not for `monitor`.
+  `tangnano20k/build.py` does this for `system`, `iotest` and `cardtest`, not for `monitor`.
 * Example: `test/lcd_multiplier.asm`, the Mandelbrot of `test/lcd.asm`.
 
 ```

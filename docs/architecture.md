@@ -152,7 +152,7 @@ part was made.
 | `UART_BUFFER=2048` | Send buffer of the serial port, 2048 bytes. The number is a power of 2 | Bits 0 and 2 of 0x800D |
 | `MULTIPLIER` | Multiplier, 32 x 32 bits | 0x8020 to 0x802F |
 
-`system` and `iotest` have all of them. `monitor` has only the color LED.
+`system`, `iotest` and `cardtest` have all of them. `monitor` has only the color LED.
 
 With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the core as `rgb[23:0]`.
 
