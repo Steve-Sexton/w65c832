@@ -62,7 +62,7 @@ The last column is 27,000,000 divided by the sum of the two columns before it.
 
 It is not 4 times, because the bus has 8 bits: 32 bits still need 4 accesses to memory. The gain comes
 from the opcodes and addresses that the CPU does not read again. `check.py` makes the 8 bit version from
-`life.asm`, and it gives the same cells. Only the loops over the words change.
+`life.asm`: only the steps over the words change. Its generation 1 has the same cells and pixels.
 
 The calculation always needs the same time. The picture needs more time for groups of 8 cells that are
 not all black. It sends all 6,144 pixels each time.
