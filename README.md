@@ -750,17 +750,6 @@ Multiplier, 32 x 32 bits = 64 bits, no sign (define `MULTIPLIER`):
 * The part does not exist without the define. Then add `src/multiplier.v` to the sources too.
   `tangnano20k/build.py` does this for `system`, `iotest` and `cardtest`, not for `monitor`.
 * Example: `test/lcd_multiplier.asm`, the Mandelbrot of `test/lcd.asm`.
-* **Division by a fixed number:** `test/divide.inc` multiplies by 2^k / d and then shifts. It needs a
-  32 bit A. `python tools/divide_constant.py 10` gives the line for a divisor. Each divisor from 2 to
-  0xffffffff works, and the quotient is right for each 32 bit number. Example: `test/print_decimal.asm`
-  prints numbers on the serial port.
-
-| Simulated clocks, with the remainder | Shift and subtract | With the multiplier |
-|---|---|---|
-| One division by 10 | about 3610 | about 260 |
-| One division by 7 (33 bit constant) | about 3580 | about 310 |
-| One division by 1000000007 (33 bit constant, 30 shifts) | about 3110 | about 500 |
-| `test/print_decimal.asm` with 111 numbers | 2690429 | 384367 |
 
 ```
 lda.w #1234          ; 16 bit A. The upper halves of the operands are 0
@@ -770,6 +759,18 @@ sta 0x8024
 lda 0x8028           ; bits 0 to 15 of the product
 ldx 0x802a           ; bits 16 to 31
 ```
+
+**Division by a fixed number:** `test/divide.inc` multiplies by 2^k / d and then shifts. It needs a
+32 bit A. `python tools/divide_constant.py 10` gives the line for a divisor. Each divisor from 2 to
+0xffffffff works, and the quotient is right for each 32 bit number. Example: `test/print_decimal.asm`
+prints numbers on the serial port.
+
+| Simulated clocks, with the remainder | Shift and subtract | With the multiplier |
+|---|---|---|
+| One division by 10 | about 3610 | about 260 |
+| One division by 7 (33 bit constant) | about 3580 | about 310 |
+| One division by 1000000007 (33 bit constant, 30 shifts) | about 3110 | about 500 |
+| `test/print_decimal.asm` with 111 numbers | 2690429 | 384367 |
 
 SPI clock: raw_clk / 2 with divisor 0, raw_clk / 2^(n + 2) with divisor n = 1
 to 7.
