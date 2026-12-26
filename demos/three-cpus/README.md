@@ -3,9 +3,10 @@
 Three CPUs, one chip. A small task switcher runs three tasks on one W65C832: the first as a 6502, the
 second as a 65816, the third as a 65832. All three calculate the same Fibonacci numbers.
 
-**Status:** the demo passed in simulation. It did not run on the real board yet.
+**Status:** the demo passed in simulation. On 2026-12-26 it started on the real board (Tang Nano 20K v3923) and showed equal numbers.
+The color picture and S1 on the board were not checked by a person yet.
 
-[Up](../../README.md)
+[Up](../README.md)
 
 ## What you see
 
@@ -52,7 +53,8 @@ Rules: [w65c832-rules.md](../../docs/w65c832-rules.md), R21 (interrupts), R23 to
 
 ## Start it
 
-The design `monitor` must be on the board. Run this in `tangnano20k`:
+You need a Tang Nano 20K with the design `monitor`. [HDMI monitor](../../docs/hdmi-monitor.md) says how to build and load it.
+Run this in `tangnano20k`:
 
     python tools/monitor.py ../demos/three-cpus/three_cpus.asm
 

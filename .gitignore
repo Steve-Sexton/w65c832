@@ -10,3 +10,6 @@ w65c832.json
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Output of demos/*/check.py after a failure.
+/demos/*/build/

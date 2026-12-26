@@ -1,5 +1,7 @@
 # Race of 8, 16 and 32 bits
 
+[Up](../README.md)
+
 One CPU does the same job in 3 lanes on the color LCD. The lane with 32 bit code is first at the top.
 
 ## What you see
@@ -77,7 +79,8 @@ Limits:
 
 ## How to start it
 
-The FPGA must have the monitor design. In the folder `tangnano20k`:
+You need a Tang Nano 20K with the design `monitor`. [HDMI monitor](../../docs/hdmi-monitor.md) says how to build and load it.
+In the folder `tangnano20k`:
 
     python tools/monitor.py ../demos/race/race.asm
 
@@ -110,7 +113,8 @@ random start do not compare the start pattern. If you change a table, look at th
 has 2 digits after the point. The largest error of the clocks was less than 0.1 %, also with 8 random start patterns. If
 the clock does not start again after the copy of a lane, the error was 0.19 % or more.
 
-**Not tested:** the demo passed in simulation and did not run on the real board yet.
+**On the real board** (Tang Nano 20K v3923, 2026-12-26) one complete race gave 113577, 66904 and 44082 clocks, the speeds 1.00, 1.70
+and 2.58, and three equal checksums. A person saw it and said that it looks good.
 
 ## Files
 

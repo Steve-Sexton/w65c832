@@ -1,0 +1,27 @@
+# demos
+
+Programs that show what the W65C832 can do. Each one runs on the `monitor` design of the Tang Nano 20K, on page 2 of the
+HDMI screen. The two LCDs are a part of that screen: you need no other parts.
+
+[Up](../README.md)
+
+| Demo | What you see | What it shows |
+|---|---|---|
+| [`race`](race/README.md) | Three lanes do the same job with 8, 16 and 32 bit code. The 32 bit lane is first | 32 bit code is 2.58 times as fast as 8 bit code here, and why it is not 4 times |
+| [`three-cpus`](three-cpus/README.md) | A 6502, a 65816 and a 65832 task take turns. S1 gives the CPU to the next one | One kernel for all three modes, with XFE |
+
+## Start a demo
+
+1. Build and load the design `monitor`. [HDMI monitor](../docs/hdmi-monitor.md) says how, and what the PC needs.
+2. In the folder `tangnano20k`: `python tools/monitor.py ../demos/race/race.asm`
+3. Press **+** until the tool says `full speed`. At the start speed of 5 instructions each second a demo looks dead.
+4. Press **P** for page 2.
+
+## Test a demo
+
+Each folder has a `check.py`. It loads the demo into the simulated board and compares the result with a Python model. It also
+plants faults in a copy and must find them. It needs the tools of [the monitor tests](../docs/testing.md#hdmi-monitor).
+
+| File | What it is |
+|---|---|
+| [`README.md`](README.md) | This index |

@@ -50,6 +50,7 @@ Folders
 | Folder | Content |
 |---|---|
 | [`src`](src/README.md) | Verilog source of the core and its modules |
+| [`demos`](demos/README.md) | Demo programs for the HDMI monitor, each with a test |
 | [`tangnano20k`](tangnano20k/README.md) | Tang Nano 20K build, tests and formal proofs |
 | [`tangnano20k/asm`](tangnano20k/asm/README.md) | Programs for the board designs |
 | [`tangnano20k/formal`](tangnano20k/formal/README.md) | Formal proof of the CPU |
