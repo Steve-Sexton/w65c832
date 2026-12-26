@@ -7,7 +7,8 @@ letter, and about half of the bits change.
 
 ## Start it
 
-The design `monitor` must be on the board. Run this in the folder `tangnano20k`:
+You need a Tang Nano 20K with the design `monitor`. [HDMI monitor](../../docs/hdmi-monitor.md) says how to build and load it.
+Run this in the folder `tangnano20k`:
 
     python tools/monitor.py ../demos/sha256/sha256.asm
 

@@ -10,6 +10,7 @@ HDMI screen. The two LCDs are a part of that screen: you need no other parts.
 | [`fibonacci`](fibonacci/README.md) | A decimal number grows from 1 digit to 576 digits | One 32 bit addition in decimal mode adds 8 digits. No multiplier, no conversion |
 | [`life`](life/README.md) | The number 65832 breaks up and starts to live: Conway's Game of Life, about 60 generations each second | One 32 bit register holds 32 cells, and the program calculates all 32 together |
 | [`race`](race/README.md) | Three lanes do the same job with 8, 16 and 32 bit code. The 32 bit lane is first | 32 bit code is 2.58 times as fast as 8 bit code here, and why it is not 4 times |
+| [`sha256`](sha256/README.md) | You type a line. After each key the CPU draws its 256 bits. One changed letter changes the whole picture | Each word of SHA-256 fits in the 32 bit A. The 32 bit additions are 3.01 times as fast as with 8 bits |
 | [`three-cpus`](three-cpus/README.md) | A 6502, a 65816 and a 65832 task take turns. S1 gives the CPU to the next one | One kernel for all three modes, with XFE |
 
 ## Start a demo
