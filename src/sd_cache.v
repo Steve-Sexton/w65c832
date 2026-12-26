@@ -55,6 +55,13 @@ localparam STATE_DATA  = 6;
 localparam STATE_CRC   = 7;         // the last 2 bytes of the block
 localparam STATE_REST  = 8;         // 8 pulses with chip select high, then next_state
 
+// The number of sectors must be 2, 4, 8 ... No such module exists, so the build
+// stops for any other number.
+generate
+  if (SECTORS < 2 || (SECTORS & (SECTORS - 1)) != 0)
+    SD_SECTORS_must_be_2_or_4_or_8 wrong_number_of_sectors();
+endgenerate
+
 // ---- the buffer ----
 localparam PLACE = $clog2(SECTORS);
 (* no_rw_check *)

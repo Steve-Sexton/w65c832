@@ -433,6 +433,17 @@ def run_module(name):
     return ok, "%d checks, %d failed" % (checks, len(fails)), note
 
 
+def run_sd_sectors():
+    """The build must stop for a number of sectors that sd_cache.v cannot have."""
+    good, bad, wrong = (2, 4, 8, 16), (0, 1, 3, 5, 6, 12), []
+    for n in good + bad:
+        code, out = sh(["iverilog", "-g2012", "-DTANG_NANO", "-DSD_SECTORS=%d" % n, "-s", "memory_bus", "-t", "null",
+                        *MODULES["sd_cache"][0]], cwd=SRC)
+        if n in good and code or n in bad and not (code and "SD_SECTORS_must_be_2_or_4_or_8" in out):
+            wrong.append("SD_SECTORS = %d: %s" % (n, "stops" if code else "builds"))
+    return not wrong, "%d numbers" % len(good + bad), " | ".join(wrong)
+
+
 # name: (bench, file in build/src, text to find, broken text)
 MODULE_MUTANTS = {
     "uart_tx_bit_order": ("uart", "uart.v", "tx_buffer[8:1] <= tx_data;",
@@ -511,6 +522,7 @@ def main():
     jobs["tb_irq"] = run_irq
     jobs["klaus_6502_interrupt"] = run_klaus_int
     jobs.update({"tb_" + n: (lambda n=n: run_module(n)) for n in MODULES})
+    jobs["sd_sectors"] = run_sd_sectors
     if opt.mutants:
         jobs = {"mutant_" + n: (lambda n=n: run_mutant(n)) for n in MUTANTS}
         jobs.update({"mutant_" + n: (lambda n=n: run_module_mutant(n)) for n in MODULE_MUTANTS})
