@@ -243,6 +243,7 @@ No reader was tested with a real card here.
 |---|---|
 | Self test on the board | `python tools/selftest_board.py` |
 | All parts around the CPU, on the board | `python tools/iotest_board.py` |
+| All simulations and proofs, side by side | `python tb/run_all.py --zip <snes-tests.zip>` |
 | CPU simulation | `python tb/run_cpu_tests.py` |
 | Formal proof | `python formal/run.py` and `python formal/bus/run.py` |
 | HDMI monitor, in simulation | `python tb/run_monitor_tb.py` and 4 more |

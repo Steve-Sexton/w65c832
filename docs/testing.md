@@ -34,6 +34,23 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 `src/sd_card_sdhc.v`, `src/eeprom.v` and `src/flash_rom.v` have no test. No
 design uses them.
 
+### All tests at once
+
+```
+python tb/run_all.py --zip <snes-tests.zip> --vectors <SingleStepTests/65816/v1>
+```
+
+This runs every simulation and every proof of this page side by side, also the self tests
+(`--mutants`, `--selftest`). Each runner checks the same as when it runs alone.
+
+- It prints `PASS` or `FAIL` for each runner, and the file with its full output. The files stay
+  in `tb/build/logs/`.
+- The exit code is 0 only if all runners passed.
+- There are never more jobs than threads of the PC. Use `--slots 6` to keep some threads free.
+- `--list` shows the commands. `--only link,formal` runs a part.
+
+It does not run the board tests.
+
 ## Setup
 
 ### Tools
@@ -44,7 +61,7 @@ design uses them.
 | OSS CAD Suite (yosys, yosys-smtbmc, yices, btormc, Icarus Verilog, Verilator, nextpnr-himbaechel, gowin_pack) | Simulation, proofs, build |
 | naken_asm | `run_cpu_tests.py`, `run_board_tb.py`, `board.py irq` and `ram`, `build.py system`, `iotest` and `monitor`, the runners and tools of the monitor |
 | g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py`, `tb/run_lcd_tb.py`, `tb/run_link_tb.py` |
-| MSVC 2022 Build Tools | `tb/run_cpu_tests.py` (Klaus model) |
+| MSVC 2022 Build Tools | `tb/run_cpu_tests.py` (Klaus model). The runners with planted defects: with MSVC they are much faster, see [below](#planted-defects-in-verilator) |
 | openFPGALoader | Board tests |
 | pyserial | Board tests |
 
@@ -77,8 +94,8 @@ PATH, then in `C:\msys64\ucrt64\bin`.
 | gilyon/snes-tests (MIT) | `gh release download v1.4 -R gilyon/snes-tests` | Any place. Give the zip with `--zip` |
 | Klaus Dormann suites | Clone `Klaus2m5/6502_65C02_functional_tests` | Set `KLAUS_SRC` |
 
-`formal/run.py` and `formal/check_spec.py` find SingleStepTests only next to the
-repo folder. The other scripts also accept a path.
+`formal/check_spec.py` finds SingleStepTests only next to the repo folder. The other scripts
+also accept a path. For `formal/run.py`, use `--vectors`.
 
 `tb/run_cpu_tests.py` also needs four ready made images: `func_default.hex`,
 `c02_65816.hex`, `dec_65816.hex` and `dec_6502.hex`. **No script in this repo
@@ -218,7 +235,7 @@ images.
 **Does not check:** cycle counts of a real chip, synthesis or timing.
 
 Useful options: `--only <text>`, `--keep`. After a failure, the logs are in
-`tb/build/logs/`.
+`tb/build/cpu/logs/`.
 
 ### Single instruction vectors: `tb/singlestep/run.py`
 
@@ -306,8 +323,8 @@ Verilator and g++.
 | `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
 | `check_debug_port.py` | Without the debug port, `src/w65c832.v` is the text from before it, plus the changes in the list `LATER` | 1 s |
 
-Run one runner after the other. `run_cpu_tests.py` deletes the folder `tb/build` of all of
-them. All 5 runners also test planted defects: 51, 28, 33, 36 and 24.
+The runners can run side by side, but do not start the same one two times: each has its own
+folder in `tb/build`. All 5 runners also test planted defects: 51, 28, 33, 36 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27
@@ -353,6 +370,17 @@ as strict as the one of `tb_sd_cache`.
 ## Self tests: does the test catch a broken core?
 
 These break **copies** of the source on purpose. `src/` does not change.
+
+### Planted defects in Verilator
+
+Icarus Verilog (vvp) reads its program step by step. That is slow. So most planted defects run in
+Verilator: `tb/fast_build.py` compiles the same testbench to a program, 5 to 20 times faster.
+
+- **The design without a defect runs in Icarus Verilog.** Only this simulator has the values `x`
+  (nobody set it) and `z` (nobody drives it). In Verilator such a signal is 0.
+- Defects that need `x`, `z`, a reset or the order inside one step of the time stay in Icarus Verilog too.
+- `$random` gives the same numbers in both.
+- Without MSVC, all defects run in Icarus Verilog.
 
 | Command | What must happen |
 |---|---|

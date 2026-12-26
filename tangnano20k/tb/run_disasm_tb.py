@@ -32,7 +32,6 @@ import re
 import shutil
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
 TB = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +41,7 @@ sys.path[:0] = [HERE, TB, os.path.join(HERE, "tools")]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
 import disasm_table  # noqa: E402
 import run_cpu_tests  # noqa: E402
+from slots import Pool  # noqa: E402
 
 NAKEN = os.environ.get("NAKEN_ASM") or shutil.which("naken_asm")
 OPTABLE = os.path.join(HERE, "formal", "optable.txt")
@@ -439,7 +439,7 @@ def main():
         return not defect, name + (": " + result if not defect else " NOT FOUND")
 
     failed = 0
-    with ThreadPoolExecutor(10) as pool:
+    with Pool(10) as pool:
         for good, line in pool.map(lambda a: one(*a), [(n, j) for n, j in enumerate(jobs) if text in j[0]]):
             failed += not good
             print("%-6s %s" % ("ok" if good else "FAILED", line), flush=True)

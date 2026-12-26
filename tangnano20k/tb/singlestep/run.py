@@ -14,11 +14,12 @@ Exit 0 when nothing is in the "fail" column and every test ran.
 Output: per-opcode table and totals on the screen, details in build/results/.
 Nothing in src/ is changed. See the header of sst_main.cpp for what is compared.
 """
-import argparse, collections, concurrent.futures as cf, fnmatch, hashlib
+import argparse, collections, fnmatch, hashlib
 import os, re, shutil, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fast_build  # noqa: E402
+from slots import Pool  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.normpath(os.path.join(HERE, '..', '..', '..', 'src'))
@@ -124,7 +125,7 @@ def run(exe, files, limit, jobs, nex=1):
         cmd = [exe, '-ex', str(nex)] + (['-n', str(limit)] if limit else []) + [path]
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         return path, r
-    with cf.ThreadPoolExecutor(jobs) as ex:
+    with Pool(jobs) as ex:
         for path, r in ex.map(one, files):
             base = os.path.basename(path)[:-5]
             for line in r.stdout.splitlines():
@@ -158,7 +159,7 @@ assert len(MNEM) == 256
 
 def selftest(vectors, limit, jobs):
     """Every broken copy must fail tests that the real core passes."""
-    with cf.ThreadPoolExecutor(jobs) as ex:
+    with Pool(jobs) as ex:
         good, *broken = ex.map(lambda b: build(*b), [('core',)] + [(f'broken{i}', m[1:3]) for i, m in enumerate(MUTATIONS)])
     names = sorted({f for m in MUTATIONS for f in m[3]})
     ref = run(good, [os.path.join(vectors, f + '.json') for f in names], limit, jobs)

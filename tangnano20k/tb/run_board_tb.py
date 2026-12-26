@@ -37,7 +37,6 @@ import tempfile
 import threading
 import time
 import types
-from concurrent.futures import ThreadPoolExecutor
 
 TB = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(TB)
@@ -56,6 +55,7 @@ import iotest_board  # noqa: E402
 import make_vectors  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import singlestep_board  # noqa: E402
+from slots import Pool  # noqa: E402
 
 
 # What build.py gives the system and iotest designs: the clock and the card reader.
@@ -572,7 +572,7 @@ def main():
         jobs += [("tb_link", lambda n=n: tb_link(folder, CPU_DEFECTS[n][0], vectors, n))
                  for n in range(len(CPU_DEFECTS))]
         failed = 0
-        with ThreadPoolExecutor(8) as pool:
+        with Pool(8) as pool:
             for (name, _), (ok, note) in zip(jobs, pool.map(lambda j: j[1](), jobs)):
                 failed += not ok
                 print("%s  %-11s %s" % ("PASS" if ok else "FAIL", name, note), flush=True)

@@ -19,7 +19,6 @@ import re
 import shutil
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
 TB = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +27,7 @@ WORK = os.path.join(TB, "build", "control")
 sys.path[:0] = [HERE, TB]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
 import run_cpu_tests  # noqa: E402
+from slots import Pool  # noqa: E402
 
 CPU = ["w65c832.v", "addressing_mode.v", "reg_mode.v", "peripherals.v", "sd_card.v", "spi.v", "uart.v"]
 OTHER = ["tb/monitor_run.v", "rtl/monitor_values.v", "rtl/monitor_memory_bus.v", "tb/sd_card_model.v"]
@@ -638,7 +638,7 @@ def main():
     run_cpu_tests.SRC = os.path.join(WORK, "cpu")
     run_cpu_tests.prepare_sources()
     failures = 0
-    with ThreadPoolExecutor(10) as pool:
+    with Pool(10) as pool:
         for (name, _, defect), (failed, note) in zip(jobs, pool.map(lambda x: x[1][1]("%d" % x[0]), enumerate(jobs))):
             ok = bool(failed) == defect
             failures += not ok

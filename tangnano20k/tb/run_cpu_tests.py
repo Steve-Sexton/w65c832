@@ -29,6 +29,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import fast_build
+from slots import Pool
 
 TB = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(TB))
@@ -572,7 +573,7 @@ def main():
 
     # The variants of the modules come first: the 5 baud rates of tb_uart are the longest
     # simulations. The threads of waiting only wait for other jobs.
-    with ThreadPoolExecutor(3) as pool, ThreadPoolExecutor(len(MODULES) + len(MODULE_MUTANTS)) as waiting:
+    with Pool(3) as pool, ThreadPoolExecutor(len(MODULES) + len(MODULE_MUTANTS)) as waiting:
         done, real = [], {}
 
         def after(base, name):

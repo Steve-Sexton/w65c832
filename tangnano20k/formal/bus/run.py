@@ -15,9 +15,11 @@ Three parts:
 
 After a pass, build/ is deleted. Exit code 0 = all as expected.
 """
-import argparse, collections, concurrent.futures as cf, hashlib, os, pathlib, re, shutil, subprocess, sys, threading, time
+import argparse, collections, hashlib, os, pathlib, re, shutil, subprocess, sys, threading, time
 
 from defects import DEFECTS
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / 'tb'))
+from slots import Pool  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC = HERE.parent.parent.parent / 'src'
@@ -56,7 +58,9 @@ MODULE = {'bus_ram': 'memory_bus', 'memory_bus_cache': 'memory_bus', 'peripheral
 
 
 def tool(name, args, cwd, ok=(0,)):
-    p = subprocess.run([name] + [str(a) for a in args], executable=str(OSS / 'bin' / (name + '.exe')), cwd=cwd, env=ENV,
+    # Two runs of yosys that start in the same second can use the same file in TEMP.
+    env = dict(ENV, TEMP=str(cwd), TMP=str(cwd))
+    p = subprocess.run([name] + [str(a) for a in args], executable=str(OSS / 'bin' / (name + '.exe')), cwd=cwd, env=env,
                        capture_output=True, text=True, timeout=TIMEOUT)
     if p.returncode not in ok:
         raise RuntimeError(f'{name} failed in {cwd}\n{p.stdout[-3000:]}{p.stderr[-3000:]}')
@@ -289,7 +293,7 @@ def main():
     assert names, 'no design has such a name'
     props, broken, total = set(), set(), 0
 
-    with cf.ThreadPoolExecutor(a.jobs) as ex:
+    with Pool(a.jobs) as ex:
         print(f'{"design":18}{"properties":>11}{"with links":>11}  {"proof":6}{"s":>6}')
         for n, (rows, p, bad, dt) in zip(names, ex.map(check, names)):
             for name, np, na, state, why, sec in rows:

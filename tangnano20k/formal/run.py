@@ -11,12 +11,14 @@ failure (it has the traces) and with --keep.
 
 Exit code 0 = all proofs pass, all mutations caught, specification checked.
 """
-import argparse, collections, concurrent.futures as cf, functools, hashlib, os, pathlib, re, shutil, subprocess, sys, time
+import argparse, collections, concurrent.futures, functools, hashlib, os, pathlib, re, shutil, subprocess, sys, time
 
 import btor
 import gen
 import mutants
 import vcd
+sys.path.append(str(pathlib.Path(__file__).resolve().parent.parent / 'tb'))
+from slots import Pool  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC = HERE.parent.parent / 'src'
@@ -147,7 +149,8 @@ def insn_tasks():
 
 
 def yosys(script, log):
-    p = subprocess.run(['yosys', '-q', '-l', str(log), '-p', script], env=ENV, cwd=log.parent,
+    # Two runs that start in the same second can use the same file in TEMP: each has its own folder.
+    p = subprocess.run(['yosys', '-q', '-l', str(log), '-p', script], env=dict(ENV, TEMP=str(log.parent), TMP=str(log.parent)), cwd=log.parent,
                        capture_output=True, text=True, shell=False, executable=str(OSS / 'bin' / 'yosys.exe'))
     if p.returncode:
         sys.exit(f'yosys failed, see {log}\n{p.stdout}{p.stderr}')
@@ -379,15 +382,15 @@ def prove(tasks, jobs):
     shutil.rmtree(core, ignore_errors=True)
     build_spec()
     designs = sorted({t.design for t in tasks})
-    with cf.ThreadPoolExecutor(4) as ex:
+    with Pool(4) as ex:
         list(ex.map(lambda d: build_design(d, core / d), designs))
         for d in designs:
             (BUILD / 'run' / d).mkdir(parents=True, exist_ok=True)
     res = {}
     t0 = time.time()
-    with cf.ThreadPoolExecutor(jobs) as ex:
+    with Pool(jobs) as ex:
         fs = {ex.submit(solve, t, core / t.design, BUILD / 'run' / t.design): t for t in tasks}
-        for i, f in enumerate(cf.as_completed(fs), 1):
+        for i, f in enumerate(concurrent.futures.as_completed(fs), 1):
             t = fs[f]
             res[t.group, t.name] = (t, *f.result())
             if res[t.group, t.name][1] != 'PASS':
@@ -436,7 +439,7 @@ def mutation_test(jobs):
         return any(s == 'FAIL' for _, s in r), r
 
     items = list(enumerate(mutants.MUTANTS, 1))
-    with cf.ThreadPoolExecutor(jobs) as ex:
+    with Pool(jobs) as ex:
         rs = list(ex.map(one, items))
     print('\nmutations (each must FAIL in at least one task)')
     for (i, m), (caught, r) in zip(items, rs):
@@ -490,6 +493,7 @@ def main():
     ap.add_argument('--no-spec', action='store_true', help='leave out the check of the specification')
     ap.add_argument('--keep', action='store_true', help='keep build/ after a run that passed')
     ap.add_argument('--jobs', type=int, default=8)
+    ap.add_argument('--vectors', type=pathlib.Path, help='folder SingleStepTests/65816/v1, if it is not next to the repo')
     a = ap.parse_args()
     BUILD.mkdir(exist_ok=True)
     ok = True
@@ -502,6 +506,7 @@ def main():
         ok &= mutation_test(min(a.jobs, 6))
     if not a.no_spec:
         import check_spec
+        check_spec.VEC = a.vectors or check_spec.VEC
         print()
         ok &= check_spec.main(200)
     print(SCOPE)

@@ -23,11 +23,12 @@ BUILD = os.path.join(HERE, 'build')
 _spec = importlib.util.spec_from_file_location('sst_run', os.path.join(SST, 'run.py'))
 sst = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sst)
+import slots  # noqa: E402  (sst puts its folder on the path)
 
 # NO_INTERRUPT_PINS (a define of the core): irq and nmi are tied to 0. sst_top.v
 # leaves the pins open, and an open pin reads as a random value here.
 VFLAGS = ['snes_top' if f == 'sst_top' else f for f in sst.VFLAGS] + ['-DNO_INTERRUPT_PINS']
-SLOTS = threading.Semaphore(6)       # tool processes at the same time
+SLOTS = threading.Semaphore(6)       # tool processes at the same time, if this runner is alone
 
 # Self test: (name, old text, new text, instruction of a test that must catch it)
 _SST = {m[0]: m[1:3] for m in sst.MUTATIONS}
@@ -144,7 +145,7 @@ def build(name, mutate=None, keep_key=True):
     env['PATH'] = os.pathsep.join([os.path.dirname(sst.GXX), os.path.join(sst.OSS, 'bin'), os.path.join(sst.OSS, 'lib'), env['PATH']])
 
     def tool(cmd, what):
-        with SLOTS:
+        with SLOTS, slots.slot():
             r = subprocess.run(cmd, cwd=out, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
         with open(os.path.join(out, 'build.log'), 'a', encoding='utf-8') as h:
             h.write(' '.join(cmd) + '\n' + r.stdout + '\n')
@@ -165,7 +166,7 @@ def run(exe, rom, fail, success, first, tests):
 
     def one(part):
         lines = head + [' '.join(f'{v:x}' for v in [t.num, t.start, t.bra, len(t.addrs)] + t.addrs) for t in part]
-        with SLOTS:
+        with SLOTS, slots.slot():
             return subprocess.run([exe], input='\n'.join(lines) + '\n', stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     parts = [p for p in (tests[i::6] for i in range(6)) if p]
     with cf.ThreadPoolExecutor(6) as ex:
