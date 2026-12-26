@@ -295,5 +295,5 @@ this. `tools/board.py ram` checks every address.
 | [`asm/README.md`](asm/README.md) | Programs for the board designs |
 | [`formal/README.md`](formal/README.md) | Formal proof of the CPU. Has `bus/` for the parts around it |
 | [`rtl/README.md`](rtl/README.md) | Verilog of the board designs. Has `video/` for HDMI |
-| [`tb/README.md`](tb/README.md) | Simulation tests. Has `bench/`, `singlestep/` and `snescpu/` |
+| [`tb/README.md`](tb/README.md) | Simulation tests. Has `bench/`, `compare/`, `singlestep/` and `snescpu/` |
 | [`tools/README.md`](tools/README.md) | PC tools: load, test, monitor, tables |

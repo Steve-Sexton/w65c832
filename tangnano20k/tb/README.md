@@ -3,8 +3,8 @@
 Simulation tests of the core and of the board designs. Run the runners from `tangnano20k`.
 [../../docs/testing.md](../../docs/testing.md) says which runner to use and what each shows.
 `python tb/run_all.py` runs all of them. A bench (`tb_*.v`) is started by its runner, not by hand.
-Subfolders: [bench](bench/README.md) (speed), [singlestep](singlestep/README.md) (instruction vectors),
-[snescpu](snescpu/README.md) (SNES test ROM).
+Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old CPU against new CPU),
+[singlestep](singlestep/README.md) (instruction vectors), [snescpu](snescpu/README.md) (SNES test ROM).
 
 [Up](../README.md)
 

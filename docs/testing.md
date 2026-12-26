@@ -16,7 +16,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 
 | You changed | Run first | Then on the board |
 |---|---|---|
-| CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
+| CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py`, `tb/compare/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
 | `asm/cardtest.asm`, `tools/card_board.py` | `tb/bench/run.py --only card_test` | [A real SD card](#a-real-sd-card) |
 | Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `uart_buffer.v`, `multiplier.v`, `spi.v`, `sd_card.v`, `sd_cache.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
 | PC tools: `tools/board.py`, `singlestep_board.py`, `make_vectors.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
@@ -62,7 +62,7 @@ It does not run the board tests.
 | Python 3 | All scripts |
 | OSS CAD Suite (yosys, yosys-smtbmc, yices, btormc, Icarus Verilog, Verilator, nextpnr-himbaechel, gowin_pack) | Simulation, proofs, build |
 | naken_asm | `run_cpu_tests.py`, `run_board_tb.py`, `board.py irq` and `ram`, `build.py system`, `iotest` and `monitor`, the runners and tools of the monitor |
-| g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py`, `tb/run_lcd_tb.py`, `tb/run_link_tb.py` |
+| g++ | `tb/singlestep/run.py`, `tb/snescpu/run.py`, `tb/compare/run.py`, `tb/run_lcd_tb.py`, `tb/run_link_tb.py` |
 | MSVC 2022 Build Tools | `tb/run_cpu_tests.py` (Klaus model). The runners with planted defects: with MSVC they are much faster, see [below](#planted-defects-in-verilator) |
 | openFPGALoader | Board tests |
 | pyserial | Board tests |
@@ -75,10 +75,10 @@ Set a variable when your tool or data is not in the default place.
 
 | Variable | For | Default |
 |---|---|---|
-| `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu`, `tb/check_debug_port.py` | `C:\oss-cad-suite` |
+| `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu`, `tb/compare`, `tb/check_debug_port.py` | `C:\oss-cad-suite` |
 | `OSS_CAD` | `tb/run_cpu_tests.py`, `tb/run_board_tb.py`, `tools/make_vectors.py` | `C:\oss-cad-suite` |
 | `NAKEN_ASM` | naken_asm | PATH. But `run_cpu_tests.py` does not look on the PATH: set this variable for it, unless naken_asm is in its default folder (see the script) |
-| `SST_GXX` | g++ for the four Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
+| `SST_GXX` | g++ for the five Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
 | `VCVARS64` | `vcvars64.bat` of MSVC | The BuildTools 2022 folder |
 | `KLAUS_SRC` | Klaus Dormann sources | A folder next to the repo (see the script) |
 | `KLAUS_IMAGES` | Klaus memory images (`.hex`) | A folder outside the repo (see the script) |
@@ -154,6 +154,7 @@ are approximate.
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
 | `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
+| `tb/compare/run.py` | 1,000,000 cases with 10,676,895 instructions, 0 differences (2026-12-26, old and new CPU have the same source) | 1 to 1.5 min |
 | Board tests | All automatic tests passed (see below) | About 6 min |
 
 ## Formal proof
@@ -276,6 +277,24 @@ cycle counts.
 
 Useful options: `--list`, `--keep`. After a failure, see
 `tb/snescpu/build/results/tests.txt`.
+
+### Old CPU against new CPU: `tb/compare/run.py`
+
+```
+python tb/compare/run.py
+```
+
+**Needs:** Verilator, g++, and the commit `1239998` in the git history.
+
+**Checks:** programs see no difference between the CPU of commit `1239998` and the CPU in `src/`. Both run the
+same random programs: all 256 opcodes in all 13 modes, with IRQ, NMI, reset, SD card waits and I/O accesses. It compares
+all registers and flags at the start of each instruction, and the order of all writes and I/O reads.
+
+**Does not check:** the clocks, an error that is in both CPUs, and an interrupt in the last clocks of an
+instruction. See [its README](../tangnano20k/tb/compare/README.md).
+
+Useful options: `--repo <folder>`, `--commit <commit>` (another new CPU), `--cases`, `--seed`. After a failure it prints
+the command that runs this case alone (`--case`).
 
 ### Board designs in simulation: `tb/run_board_tb.py`
 
@@ -406,6 +425,7 @@ Verilator: `tb/fast_build.py` compiles the same testbench to a program, 5 to 20 
 | `python tb/run_cpu_tests.py --mutants` | 50 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
+| `python tb/compare/run.py --selftest` | 32 broken copies are caught, 5 of them with early memory ports. 2 CPUs without a defect show no difference. About 2 min |
 
 `board.py klaus` and `board.py irq` also have a test that must fail (a damaged
 image, or no interrupt lines).

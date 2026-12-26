@@ -57,6 +57,7 @@ Folders
 | [`tangnano20k/rtl/video`](tangnano20k/rtl/video/README.md) | HDMI text output and font |
 | [`tangnano20k/tb`](tangnano20k/tb/README.md) | Simulation tests |
 | [`tangnano20k/tb/bench`](tangnano20k/tb/bench/README.md) | Speed benchmark |
+| [`tangnano20k/tb/compare`](tangnano20k/tb/compare/README.md) | Old CPU against new CPU, random programs |
 | [`tangnano20k/tb/singlestep`](tangnano20k/tb/singlestep/README.md) | SingleStepTests 65816 runner |
 | [`tangnano20k/tb/snescpu`](tangnano20k/tb/snescpu/README.md) | SNES CPU test ROM runner |
 | [`tangnano20k/tools`](tangnano20k/tools/README.md) | PC tools of the board |

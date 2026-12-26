@@ -44,6 +44,7 @@ def commands(vectors, archive):
         "board": [["tb/run_board_tb.py", vectors]],
         "singlestep": [sst, [*sst, "--selftest"]],
         "snescpu": [snes, [*snes, "--selftest"]],
+        "compare": [["tb/compare/run.py"], ["tb/compare/run.py", "--selftest"]],
         "disasm": [["tb/run_disasm_tb.py"]],
         "debug-port": [["tb/check_debug_port.py"]],
     }
