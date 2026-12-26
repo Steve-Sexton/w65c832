@@ -3,6 +3,7 @@
 
   python build.py [system] [cputest] [sst] [iotest]   (default: these 4, in parallel)
   python build.py hdmitest monitor      the HDMI designs, only by name
+  python build.py cardtest              the test with a real SD card, only by name
   python build.py cputest:2     another placement (seed 2), build/cputest_2.fs
   python build.py clean         delete everything that builds and tests made
 
@@ -11,13 +12,15 @@
   sst      the CPU for single instruction test vectors
   iotest   the whole design with an SD card model, SPI loops and a speaker
            counter inside the FPGA
+  cardtest the system design with asm/cardtest.asm in ROM: it reads a real SD card
+           (tools/card_board.py). Only by name
   hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, with
            a white frame and 3 test fields, or color bars while S2 is down. No CPU
   monitor  the CPU runs asm/monitor_demo.asm slowly. The HDMI screen shows its registers,
            flags, counters, stack and memory
 
 Needs yosys, nextpnr-himbaechel and gowin_pack (OSS CAD Suite) and naken_asm
-(system and iotest only; or set NAKEN_ASM). Output: build/<name>.fs and the report of
+(system, iotest, cardtest and monitor; or set NAKEN_ASM). Output: build/<name>.fs and the report of
 nextpnr, build/<name>.nlog. The large files in between are deleted.
 """
 import concurrent.futures
@@ -41,6 +44,7 @@ VIDEO = ["rtl/video/" + f for f in ("hdmi_phy.v", "tmds_encoder.v", "vid_dpram.v
 BOARD = ["rtl/tang20k_system.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]
 BUILDS = {
     "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v"] + BOARD + SYSTEM),
+    "cardtest": ("tang20k_top", "tang20k.cst", ["build/cardtest_top.v"] + BOARD + SYSTEM),
     "cputest": ("cputest_top", "cputest.cst",
                 ["rtl/cputest_top.v", "rtl/cputest_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "sst": ("cputest_top", "cputest.cst",
@@ -65,10 +69,11 @@ DEFINES = "-DTANG_NANO -DRGB_LED"
 CPU_CLOCK = 67500000
 # SD_SECTORS: src/sd_cache.v keeps 4 sectors of the SD card. They fit in one block RAM.
 FAST = " -DRAW_CLK_HZ=%d -DSD_SECTORS=4" % CPU_CLOCK
-MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "iotest": FAST}
+MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "cardtest": FAST, "iotest": FAST}
 # The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
 # Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.
-CHECKED = {"system": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6], "hdmitest": [27, 64.8], "monitor": [27, 64.8]}
+CHECKED = {"system": [CPU_CLOCK / 1e6], "cardtest": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6],
+           "hdmitest": [27, 64.8], "monitor": [27, 64.8]}
 
 
 def tool(*command):
@@ -145,6 +150,12 @@ def build(name):
     note = ""
     if name == "system":
         note = ", ROM %d bytes" % assemble("asm/selftest.asm", "build/rom")
+    if name == "cardtest":
+        note = ", ROM %d bytes" % assemble("asm/cardtest.asm", "build/cardtest")
+        with open(os.path.join(HERE, "rtl", "tang20k_top.v")) as fp:
+            text = fp.read().replace("build/rom.txt", "build/cardtest.txt")
+        with open(os.path.join(HERE, sources[0]), "w") as fp:
+            fp.write(text)
     if name == "iotest":
         with open(os.path.join(HERE, "build", "iotest.asm"), "w") as fp:
             fp.write(iotest_source())

@@ -247,6 +247,20 @@ def mandelbrot(name, rows, org, count, columns=96):
     return program
 
 
+def card_test():
+    """The test for a real card, asm/cardtest.asm, with random bytes on the card. It must print the
+    lines that tools/card_board.py wants."""
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    import card_board
+    rom, _, labels = assembled(os.path.join(HERE, "asm", "cardtest.asm"), "card_test")
+    image = random.Random(3).randbytes(card_board.SIZE)
+    text = "\r\n".join(card_board.expected(image, 0))
+    program = Program(rom, image, uart=text.encode(), mark=0, first=0x4000, end="0x800b,33", count=627851)
+    program.names = labels
+    program.wait_loop("putc_wait")
+    return program
+
+
 def klaus(name, change):
     """The functional test of Klaus Dormann. -> 64 KB image. It writes the number of each test to
     0x0200, and 0xf0 when all have passed. After an error it stays in one place."""
@@ -304,6 +318,7 @@ PROGRAMS = {
     "card_write": ("ROM code writes to the card area, without effect", lambda: simple(
         "card_write", "sd_write", sd=with_data, out=lambda rom, sd: low_high(sum(words(sd[0x10000:0x10002]) * 32) & 0xFFFF), count=363)),
     "card_mandelbrot": ("test/winbond_lcd.asm from the card, 16 pixels", lambda: mandelbrot("card_mandelbrot", 1, 0xC000, 91744, 16)),
+    "card_test": ("asm/cardtest.asm: 128 loads from all over the card", card_test),
     "card_klaus": ("the first tests of Klaus from the card", klaus_card),
 }
 
