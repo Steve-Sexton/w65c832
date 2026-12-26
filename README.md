@@ -672,7 +672,7 @@ card is the CPU address. The CPU waits while a page loads.
 Build with the define `SD_SECTORS`, for example `-DSD_SECTORS=4`, for a faster reader
 (`src/sd_cache.v`):
 
-* The buffer holds this number of pages (2, 4, 8 ...). A new page takes the place of the
+* The buffer holds this number of pages: 2, 4, 8 and so on. With another number the build stops. A new page takes the place of the
   oldest one. A program that uses a few pages in turn does not load them again.
 * The CPU goes on when its byte is there. It does not wait for the full page.
 * A write to the card area does not load a page.

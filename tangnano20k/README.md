@@ -220,11 +220,22 @@ To run it:
 
 ### Other limits
 
-Limits of `../src/sd_card.v`, not changed here:
+Limits of both SD card readers: `../src/sd_cache.v` (`system` and `iotest`) and
+`../src/sd_card.v` (`monitor`):
 
-- SDHC and SDXC cards do not work: it sends byte addresses.
-- It reads the answer to CMD0 and CMD1 only from the second byte after the
+- SDHC and SDXC cards do not work: the readers send byte addresses.
+- They read the answer to CMD0 and CMD1 only from the second byte after the
   command. With a card that answers later, the CPU waits for ever.
+- If the card reports a read error, or if you take it out, the CPU waits for ever. Press S1.
+- They do not check the CRC of the data.
+
+Limit of `../src/sd_card.v` only:
+
+- It ends a read before the CRC and stops the clock at once. The SD specification wants the CRC
+  read and 8 more clocks. Many cards accept this, but a strict card can stop to answer.
+  `sd_cache.v` does it as the specification says.
+
+No reader was tested with a real card here.
 
 ## Tests
 

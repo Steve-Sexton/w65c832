@@ -61,7 +61,7 @@
 <rect x="800" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <text x="830" y="127" font-size="14" fill="#0f172a" font-weight="bold">5 used (10.9%)</text>
 <text x="830" y="146" font-size="14" fill="#0f172a">41 free (89.1%)</text>
-<text x="125" y="155" font-size="13" fill="#0f172a">RAM 4 KB (2 blocks), ROM 4 KB (2), SD page 512 bytes (1). Data: 68 Kbit.</text>
+<text x="125" y="155" font-size="13" fill="#0f172a">RAM 4 KB (2 blocks), ROM 4 KB (2), SD buffer 2 KB (1). Data: 80 Kbit.</text>
 <text x="30" y="188" font-size="15" fill="#0f172a" font-weight="bold">iotest</text>
 <rect x="125" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="140" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
@@ -111,7 +111,7 @@
 <rect x="800" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <text x="830" y="183" font-size="14" fill="#0f172a" font-weight="bold">5 used (10.9%)</text>
 <text x="830" y="202" font-size="14" fill="#0f172a">41 free (89.1%)</text>
-<text x="125" y="211" font-size="13" fill="#0f172a">Same as system: RAM 4 KB (2), ROM 4 KB (2), SD page (1). Data: 68 Kbit.</text>
+<text x="125" y="211" font-size="13" fill="#0f172a">Same as system: RAM 4 KB (2), ROM 4 KB (2), SD buffer (1). Data: 80 Kbit.</text>
 <text x="30" y="244" font-size="15" fill="#0f172a" font-weight="bold">cputest</text>
 <rect x="125" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="140" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
@@ -250,7 +250,7 @@
 <path d="M290 705 H328" stroke="#0f172a" stroke-width="2" fill="none"/><path d="M338 705 L326 699 L326 711 Z" fill="#0f172a"/>
 <rect x="340" y="682" width="730" height="46" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>
 <text x="354" y="701" font-size="14" fill="#ffffff" font-weight="bold">microSD card, read only</text>
-<text x="354" y="719" font-size="13" fill="#ffffff">Through a 512 byte page buffer (1 block). iotest: a card model in the FPGA.</text>
+<text x="354" y="719" font-size="13" fill="#ffffff">Through a buffer of 4 x 512 bytes (1 block). iotest: a card model in the FPGA.</text>
 <text x="30" y="754" font-size="14" fill="#0f172a" font-weight="bold">Other designs</text>
 <rect x="30" y="764" width="260" height="46" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
 <text x="42" y="783" font-size="14" fill="#0f172a" font-weight="bold">cputest</text>

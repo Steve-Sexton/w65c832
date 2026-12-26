@@ -17,6 +17,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | You changed | Run first | Then on the board |
 |---|---|---|
 | CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
+| `asm/cardtest.asm`, `tools/card_board.py` | `tb/bench/run.py --only card_test` | [A real SD card](#a-real-sd-card) |
 | Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `spi.v`, `sd_card.v`, `sd_cache.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
 | PC tools: `tools/board.py`, `singlestep_board.py`, `make_vectors.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
 | Board top level and clock: `rtl/tang20k_top.v`, `tang20k_system.v`, `cpu_clock.v`, `iotest_top.v`, `ws2812.v`, `tang20k.sdc` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
@@ -129,7 +130,7 @@ are approximate.
 | Suite | Result | Time |
 |---|---|---|
 | `formal/run.py` | PASS, 3940 tasks | 12 to 19 min |
-| `formal/bus/run.py` | PASS, 100 properties, 115 planted defects | 4 to 7 min |
+| `formal/bus/run.py` | PASS, 123 properties, 146 planted defects | 8 to 14 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
@@ -208,7 +209,9 @@ images.
 - Klaus functional, 65C02 extended, decimal and interrupt suites.
 - The programs in `qa/`.
 - UART, SPI, registers, RAM, ROM, memory bus, both SD card readers and reset. `tb_sd_cache` compares
-  each load with a model of the buffer.
+  each load with a model of the buffer. Its card is strict: it wants its CRC read and 8 clocks
+  after each command, as the SD specification says, or it does not answer any more.
+- The build stops when `SD_SECTORS` is not 2, 4, 8 and so on (`sd_sectors`).
 - A new sector of the SD card halts the CPU, and a clock without an access follows each access
   (`tb_sd_miss`).
 
@@ -330,18 +333,22 @@ python tb/bench/run.py --only card --profile    where the clocks go
 
 **Time:** 1 to 3 minutes. The full Klaus test needs most of it.
 
-**Shows:** clocks, instructions, bus accesses, clocks in a bus halt and sector loads of 12 fixed
-programs: Klaus, the Mandelbrot of `test/winbond_lcd.asm`, block moves, serial output, and code and
-data on the SD card. It simulates the real core and the real `memory_bus` with the settings of
+**Shows:** clocks, instructions, bus accesses, clocks in a bus halt and sector loads of 13 fixed
+programs: Klaus, the Mandelbrot of `test/winbond_lcd.asm`, block moves, serial output, code and
+data on the SD card, and the [test for a real card](#a-real-sd-card). It simulates the real core and the real `memory_bus` with the settings of
 `system`. The numbers are simulated clocks, so they are the same on each PC.
 
-Each program must also give the right result and the right number of instructions. If you change
-how the CPU steps, look at the two probe lines at the end of `tb/bench/bench_top.v`.
+Each program must also give the right result and the right number of instructions. The Klaus
+programs check themselves. `serial`, `card_test` and the two Mandelbrot programs wait for a part in
+a loop. How
+often it runs depends on the speed, so the check leaves the instructions of this loop out. If you
+change how the CPU steps, look at the two probe lines at the end of `tb/bench/bench_top.v`.
 
 `--define SD_SECTORS=-` measures the reader with one sector (`src/sd_card.v`). `--wait 400` is a
 card that needs about 0.3 ms before each sector.
 
-**Does not show:** the time of a real SD card. The card model answers at once.
+**Does not show:** the time of a real SD card. The card model answers at once. With `SD_SECTORS` it is
+as strict as the one of `tb_sd_cache`.
 
 ## Self tests: does the test catch a broken core?
 
@@ -350,9 +357,9 @@ These break **copies** of the source on purpose. `src/` does not change.
 | Command | What must happen |
 |---|---|
 | `python formal/run.py` | 55 mutations fail (part of the normal run) |
-| `python formal/bus/run.py` | 142 defects fail (part of the normal run) |
+| `python formal/bus/run.py` | 146 defects fail (part of the normal run) |
 | `python tb/run_board_tb.py <vectors>` | 6 driver defects, 9 clock defects, 20 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
-| `python tb/run_cpu_tests.py --mutants` | 30 broken copies are caught. Runs only the mutants |
+| `python tb/run_cpu_tests.py --mutants` | 32 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
 
@@ -402,6 +409,9 @@ the slower CPU of `6a2378f` and `33fb1b9`. Only the test with `--buttons` was no
 result is from `33fb1b9`. There a person pressed S1 and looked at the color LED: off, blue, then
 green.
 
+The SD card reader with 4 pages (`src/sd_cache.v`) in `system` and `iotest` is newer. **No board has run
+it yet:** run `selftest_board.py` and `iotest_board.py` again.
+
 | Test | Checks | Result at `ce60d77` |
 |---|---|---|
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
@@ -438,6 +448,48 @@ It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
 On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
 `6a2378f`, with the final 1280 x 720 picture, and with the faster CPU of `ce60d77`. In simulation it passes the same 14 tests.
+
+### A real SD card
+
+`tools/card_board.py` compares what the CPU reads with a copy of the card on the PC. It reads 64
+sectors all over the first 16 MB: all bytes, and jumps from sector to sector while a sector still
+loads. **Nobody ran this test yet.** The program and the comparison ran in simulation only.
+
+**The card:** microSD, **2 GB or less** (standard capacity). SDHC and SDXC cards do not work: the CPU
+waits for ever. The test needs no special content, but the first 16 MB must not be empty. A card with
+files of 20 MB or more is good. The test stops on the PC when fewer than 16 of the sectors differ.
+
+**Nothing is written to the card.** The design has only read commands. The steps on the PC read only.
+
+1. Put the card in the card reader of the PC. If Windows asks to format it, say no. Find its number
+   in PowerShell. Look at the size, so that you do not take another disk:
+
+   ```
+   Get-Disk | Format-Table Number, FriendlyName, Size
+   ```
+
+2. Copy the first 16 MB. Open the terminal as administrator. Put the number in place of `N`:
+
+   ```
+   python -c "d = open(r'\\.\PhysicalDriveN', 'rb', buffering=0); open('card.bin', 'wb').write(b''.join(d.read(65536) for _ in range(256)))"
+   ```
+
+   `card.bin` must have 16,777,216 bytes. Take the card out with "Eject". Do not write to it before
+   step 4.
+3. Unplug the board. Unplug all wires from the header pins. Put the card in the slot of the board.
+   Plug the board in.
+4. Build and run, from the `tangnano20k` folder:
+
+   ```
+   python build.py cardtest
+   python tools/card_board.py card.bin
+   ```
+
+   It must print 3 lines with `PASS` and `all passes are right`.
+5. To see that the card did not change, copy it again as in step 2 and compare the two files.
+
+If the design is silent: the card is SDHC or SDXC, or it does not accept this reader. Press S1 to try
+again. Write down the name and the size of the card, and the text that the tool prints.
 
 ## Known limits
 

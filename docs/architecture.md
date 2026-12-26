@@ -108,6 +108,9 @@ With the define `SD_SECTORS`, `memory_bus` uses `src/sd_cache.v` in place of `sr
 - `bus_halt` goes to 0 when the byte of the CPU is there. The other bytes of the page come while
   the CPU runs. If the CPU needs another new page in this time, it waits for the end of the load.
 - A write does not use the reader, so it does not halt.
+- After the last data byte the card gets its 2 CRC bytes, then 8 more clocks with chip select high.
+  The SD specification wants this (part 1, 7.3.3.2 and 4.4). The CPU does not wait for it, if it
+  needs no other new page. `sd_card.v` leaves this out.
 
 The first load also starts the card. Without a card, the CPU waits and does not go on.
 
@@ -140,6 +143,7 @@ With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the 
 | `uart` | `src/uart.v` | Serial port |
 | `spi` | `src/spi.v` | SPI controller, used 2 times |
 | `sd_card` | `src/sd_card.v` | SD card reader with a 512 byte page |
+| `sd_cache` | `src/sd_cache.v` | SD card reader with 2, 4, 8 ... pages. In place of `sd_card` with the define `SD_SECTORS` |
 | `ws2812` | `tangnano20k/rtl/ws2812.v` | Sends `rgb` to the color LED of the board. Not part of the core |
 | `cpu_clock` | `tangnano20k/rtl/cpu_clock.v` | PLL and reset of `system` and `iotest`. Not part of the core |
 

@@ -6,8 +6,8 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 
 - The four designs of `python build.py` are `system`, `cputest`, `sst` and `iotest`. The [HDMI
   designs](#hdmi-designs) have their own section.
-- Three of the four use one third of the LUT4 places or less.
-- `system` uses 30% of LUT4 and 6% of flip-flops.
+- Three of the four use about one third of the LUT4 places or less.
+- `system` uses 31% of LUT4 and 6% of flip-flops.
 - `sst` is the largest of the four: 51% of LUT4.
 - `cputest` uses the most block RAM of the four: 32 of 46 blocks.
 - `system` and `iotest` use one PLL each. `cputest` and `sst` use none. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
@@ -60,10 +60,10 @@ What is inside the LUT4 line:
 
 | Design | Logic LUTs | ALU | LUT RAM (8 each) | LUT4 line |
 |---|---|---|---|---|
-| system | 4,718 | 1,480 | 0 | 6,198 |
+| system | 4,850 | 1,494 | 0 | 6,344 |
 | cputest | 5,225 | 1,524 | 0 | 6,749 |
 | sst | 8,061 | 1,740 | 672 | 10,473 |
-| iotest | 4,986 | 1,884 | 0 | 6,870 |
+| iotest | 5,168 | 1,902 | 0 | 7,070 |
 
 At commit `33fb1b9`, the logic LUT number of all four designs agreed with a separate yosys count.
 
@@ -75,19 +75,19 @@ Percent values are rounded to the nearest whole number. The tool report rounds d
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 6,198 | 30% | 14,538 | 70% |
+| system | 6,344 | 31% | 14,392 | 69% |
 | cputest | 6,749 | 33% | 13,987 | 67% |
 | sst | 10,473 | 51% | 10,263 | 49% |
-| iotest | 6,870 | 33% | 13,866 | 67% |
+| iotest | 7,070 | 34% | 13,666 | 66% |
 
 ### Flip-flops (total 15,552)
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 881 | 6% | 14,671 | 94% |
+| system | 945 | 6% | 14,607 | 94% |
 | cputest | 892 | 6% | 14,660 | 94% |
 | sst | 3,101 | 20% | 12,451 | 80% |
-| iotest | 1,264 | 8% | 14,288 | 92% |
+| iotest | 1,328 | 9% | 14,224 | 91% |
 
 In `sst`, 504 of the 3,101 are places that LUT RAM blocks.
 
@@ -95,10 +95,10 @@ In `sst`, 504 of the 3,101 are places that LUT RAM blocks.
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 1,480 | 10% | 14,072 | 90% |
+| system | 1,494 | 10% | 14,058 | 90% |
 | cputest | 1,524 | 10% | 14,028 | 90% |
 | sst | 1,740 | 11% | 13,812 | 89% |
-| iotest | 1,884 | 12% | 13,668 | 88% |
+| iotest | 1,902 | 12% | 13,650 | 88% |
 
 In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are usable.
 
@@ -124,10 +124,10 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Design | LUT5 of 10,368 | LUT6 of 5,184 | LUT7 of 2,592 | LUT8 of 2,592 |
 |---|---|---|---|---|
-| system | 677 (7%) | 71 (1%) | 26 (1%) | 5 (under 1%) |
+| system | 656 (6%) | 67 (1%) | 27 (1%) | 3 (under 1%) |
 | cputest | 864 (8%) | 183 (4%) | 78 (3%) | 25 (1%) |
 | sst | 1,002 (10%) | 111 (2%) | 18 (1%) | 4 (under 1%) |
-| iotest | 642 (6%) | 56 (1%) | 22 (1%) | 2 (under 1%) |
+| iotest | 725 (7%) | 70 (1%) | 25 (1%) | 4 (under 1%) |
 
 ### Multipliers
 
@@ -170,29 +170,28 @@ The CPU in `monitor` also has a debug port. The CPU in the other designs does no
 
 ## Which module uses how much (`system`)
 
-**The CPU is the large part: 5,288 of 6,923 (76%).**
+**The CPU is the large part: 5,262 of 6,892 (76%).**
 
 | Module | Logic LUTs | ALU | LUT places (sum) | Share | FF | Wide muxes | BSRAM |
 |---|---|---|---|---|---|---|---|
-| CPU (`w65c832`) | 4,109 | 1,179 | 5,288 | 76% | 462 | 728 | 0 |
-| `peripherals` | 642 | 32 | 674 | 10% | 118 | 475 | 0 |
-| SD card reader (`sd_card`) | 382 | 34 | 416 | 6% | 98 | 248 | 1 |
+| CPU (`w65c832`) | 4,066 | 1,196 | 5,262 | 76% | 462 | 713 | 0 |
+| `peripherals` | 655 | 57 | 712 | 10% | 133 | 471 | 0 |
+| SD card reader (`sd_cache`) | 375 | 48 | 423 | 6% | 165 | 108 | 1 |
 | `spi` (2 copies) | 152 | 22 | 174 | 3% | 64 | 86 | 0 |
-| `uart` | 116 | 28 | 144 | 2% | 53 | 62 | 0 |
-| LED driver (`ws2812`) | 72 | 32 | 104 | 2% | 45 | 28 | 0 |
+| `uart` | 76 | 32 | 108 | 2% | 57 | 12 | 0 |
+| LED driver (`ws2812`) | 51 | 37 | 88 | 1% | 47 | 7 | 0 |
+| `memory_bus` | 55 | 0 | 55 | 1% | 0 | 32 | 0 |
 | CPU helper `addressing_mode` | 54 | 0 | 54 | 1% | 0 | 48 | 0 |
-| `memory_bus` | 54 | 0 | 54 | 1% | 0 | 32 | 0 |
-| Top (`tang20k_top`) | 9 | 0 | 9 | under 1% | 10 | 0 | 0 |
+| `tang20k_system` | 9 | 0 | 9 | under 1% | 10 | 0 | 0 |
 | CPU helper `reg_mode` | 6 | 0 | 6 | under 1% | 0 | 0 | 0 |
+| `cpu_clock` | 1 | 0 | 1 | under 1% | 2 | 0 | 0 |
 | `rom` | 0 | 0 | 0 | 0% | 0 | 0 | 2 |
 | `ram` | 0 | 0 | 0 | 0% | 0 | 0 | 2 |
-| **Sum of modules** | **5,596** | **1,327** | **6,923** | | **850** | **1,707** | **5** |
+| **Sum of modules** | **5,500** | **1,392** | **6,892** | | **940** | **1,477** | **5** |
 
 Each row counts the module without its submodules.
 
-This table is from the 27 MHz version (commit `4448525`), before the PLL and before the change to one CPU step for each clock.
-
-**The sum is not equal to the finished design** (6,056 LUT4, 1,472 ALU, 855 FF at that commit). This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
+**The sum is not equal to the finished design** (6,344 LUT4, 1,494 ALU, 945 FF). This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
 
 ## Clock speed
 
@@ -200,17 +199,17 @@ Crystal: **27 MHz**. A PLL makes **67.5 MHz** for `system` and `iotest`.
 
 | Design | Needs | Maximum (nextpnr estimate) | Margin |
 |---|---|---|---|
-| system | 67.5 MHz | 80.80 MHz | 20% |
-| iotest | 67.5 MHz | 82.38 MHz | 22% |
+| system | 67.5 MHz | 79.51 MHz | 18% |
+| iotest | 67.5 MHz | 83.93 MHz | 24% |
 | cputest | 27 MHz | 66.92 MHz | 148% |
 | sst | 27 MHz | 76.84 MHz | 185% |
 
-Why 67.5 MHz: the maximum changes with the placement. So each design was placed 6 times: without a seed, and with seeds 1 to 5.
+Why 67.5 MHz: the maximum changes with the placement. So each design was placed 4 times: without a seed, and with seeds 1 to 3.
 
 | Design | Lowest | Highest | Lowest margin |
 |---|---|---|---|
-| system | 80.80 MHz | 84.25 MHz | 20% |
-| iotest | 80.33 MHz | 84.67 MHz | 19% |
+| system | 79.51 MHz | 85.94 MHz | 18% |
+| iotest | 79.94 MHz | 86.30 MHz | 18% |
 
 - 67.5 MHz leaves a margin of more than 10% in all of them. A faster clock would use up this reserve.
 - nextpnr does not find the clock behind the PLL. `tang20k.sdc` gives it. `build.py` stops when the report does not
@@ -225,8 +224,8 @@ Why 67.5 MHz: the maximum changes with the placement. So each design was placed 
 
 These statements come only from the numbers above.
 
-- `system` has 14,538 free LUT4 places. That is 2.3 times what it uses now.
-- `system` has 14,671 free flip-flops. That is 17 times what it uses now.
+- `system` has 14,392 free LUT4 places. That is 2.3 times what it uses now.
+- `system` has 14,607 free flip-flops. That is 15 times what it uses now.
 - `system` has 41 free block RAM blocks. `cputest` has only 14.
 - One PLL is free in `system` and `iotest`. Both are free in `cputest` and `sst`. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
 - `sst` has the least free logic of the four: 10,263 LUT4 places. `monitor` has 7,369.
@@ -257,8 +256,8 @@ Do the same for `cputest`, `sst` and `iotest`. For the HDMI designs, build them 
 ```bash
 export PATH="/c/oss-cad-suite/bin:/c/oss-cad-suite/lib:$PATH"
 S=../src
-yosys -p "read_verilog -defer -DTANG_NANO -DRGB_LED -DRAW_CLK_HZ=67500000 -I$S rtl/tang20k_top.v rtl/tang20k_system.v rtl/cpu_clock.v rtl/ws2812.v \
- $S/memory_bus.v $S/peripherals.v $S/ram.v $S/rom.v $S/sd_card.v $S/spi.v $S/uart.v \
+yosys -p "read_verilog -defer -DTANG_NANO -DRGB_LED -DRAW_CLK_HZ=67500000 -DSD_SECTORS=4 -I$S rtl/tang20k_top.v rtl/tang20k_system.v rtl/cpu_clock.v rtl/ws2812.v \
+ $S/memory_bus.v $S/peripherals.v $S/ram.v $S/rom.v $S/sd_cache.v $S/spi.v $S/uart.v \
  $S/w65c832.v $S/addressing_mode.v $S/reg_mode.v; \
  synth_gowin -top tang20k_top -family gw2a -noflatten; stat"
 ```

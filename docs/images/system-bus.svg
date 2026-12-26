@@ -62,8 +62,8 @@
 <text x="665" y="246" font-size="13">src/rom.v</text>
 <text x="665" y="600" font-weight="700">sd_card (bank 3 and up)</text>
 <text x="665" y="623">SD card reader, read only</text>
-<text x="665" y="645">512 byte page buffer</text>
-<text x="665" y="668" font-size="13">src/sd_card.v</text>
+<text x="665" y="645">Buffer: 1 page of 512 bytes, or more</text>
+<text x="665" y="668" font-size="13">src/sd_card.v or src/sd_cache.v</text>
 
 <!-- peripherals -->
 <rect x="650" y="285" width="240" height="270" rx="8" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2"/>
