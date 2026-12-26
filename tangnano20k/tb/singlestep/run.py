@@ -56,6 +56,9 @@ MUTATIONS = [
     ('FB also swaps V and E16', 'OP_XCE: exchange(0);', 'OP_XCE: exchange(1);', ['fb.n', 'fb.e']),
     ('42 with any byte is XFE', "if (mem_read == 8'hfb) exchange(1);", 'exchange(1);', ['42.n', '42.e']),
     ('STA abs writes one byte too many', "if (wb_count == size_imm)\n            state_next = STATE_FETCH_OP_0;", "if (wb_count == size_imm + 1)\n            state_next = STATE_FETCH_OP_0;", ['8d.n']),
+    ('each write reaches RAM two times', 'cpu_enable && mem_write_enable_next && !mem_write_enable;', 'cpu_enable && (mem_write_enable_next || mem_write_enable);',
+     ['8d.n', '48.e']),
+    ('RAM gets the address one clock late', 'cpu_enable ? mem_address_next : mem_address;', 'mem_address;', ['a9.n', 'ea.e']),
 ]
 
 

@@ -1,5 +1,5 @@
 // The rest of the proof, on the core as it is: one raw_clk for each CPU step, one
-// more in a bus access, and a memory bus that can stall for any time. Every
+// more in a bus access that is not fast, and a memory bus that can stall for any time. Every
 // statement is about one raw_clk from ANY state of the core, so it holds for runs
 // of any length.
 //
@@ -22,6 +22,10 @@ w65c832 dut (
 (* hierconn *) wire       \dut.cpu_enable ;
 (* hierconn *) wire       \dut.nmi_pending ;
 (* hierconn *) wire       \dut.mem_bus_halted ;
+(* hierconn *) wire       \dut.mem_bus_fast ;
+(* hierconn *) wire [23:0] \dut.early_address ;
+(* hierconn *) wire [7:0] \dut.early_data_in ;
+(* hierconn *) wire       \dut.early_write ;
 
 localparam S_RESET = 6'd0, S_DELAY = 6'd1, S_FETCH = 6'd2, S_FETCH1 = 6'd3, S_DECODE = 6'd4,
            S_PUSH = 6'd33, S_HALTED = 6'd63;
@@ -45,6 +49,9 @@ reg [14:0]  p_delay;
 reg p_ce, p_halted, p_rst, p_halt, p_sel, p_irq, p_nmi, pp_nmi, p_pend, p_bus_reset, p_idle, p_inv, p_dly, p_masked;
 reg p_enable, p_write;
 reg [23:0] p_address;
+reg p_early_write;
+reg [23:0] p_early_address;
+reg [7:0]  p_early_data;
 always @(posedge clk) begin
   if (n != 3) n <= n + 1;
   p_main <= main; p_arch <= arch; p_arch2 <= arch2; p_flags <= \dut.flags ;
@@ -54,6 +61,7 @@ always @(posedge clk) begin
   p_irq <= irq; p_nmi <= nmi; pp_nmi <= p_nmi; p_pend <= \dut.nmi_pending ;
   p_bus_reset <= \dut.mem_bus_reset ; p_idle <= idle; p_inv <= inv; p_dly <= dly_inv; p_masked <= \dut.irq_masked ;
   p_enable <= \dut.mem_bus_enable ; p_write <= \dut.mem_write_enable ; p_address <= \dut.mem_address ;
+  p_early_write <= \dut.early_write ; p_early_address <= \dut.early_address ; p_early_data <= \dut.early_data_in ;
 end
 wire go = p_ce && !p_rst && !p_halt && !p_halted;         // a CPU step was made
 wire kept = main == p_main;
@@ -79,8 +87,8 @@ always @* begin
   case (f_lemma)
     // ---- clock and stall: one CPU step = one enabled clock without a stall ----
     0: begin hyp = !p_ce; con = kept; end
-    // A step on each raw_clk. But a step that started an access waits one raw_clk, not more.
-    1: con = \dut.cpu_enable == (p_rst || !\dut.mem_bus_enable || !p_ce);
+    // A step on each raw_clk. But a step that started a slow access waits one raw_clk, not more.
+    1: con = \dut.cpu_enable == (p_rst || !\dut.mem_bus_enable || !p_ce || \dut.mem_bus_fast );
     2: begin hyp = p_halted && !p_rst && !p_halt; con = kept; end
     // ---- reset ----
     3: begin hyp = p_rst && p_ce; con = \dut.state == S_RESET; end
@@ -111,9 +119,13 @@ always @* begin
               con = \dut.state == S_HALTED && arch_kept && \dut.flags == p_flags && inv; end
     17: begin hyp = p_ce && !p_rst && p_halt; con = \dut.state == S_HALTED && arch_kept; end
     18: begin hyp = p_rst; con = \dut.waited && \dut.cpu_enable ; end  // from any value, also with no power-up value
-    // ---- the wait clock: the memory gets one clock edge with the address of the read ----
-    19: begin hyp = \dut.cpu_enable && \dut.mem_bus_enable ;
+    // ---- the wait clock: a slow part gets one clock edge with the address of the access ----
+    19: begin hyp = \dut.cpu_enable && \dut.mem_bus_enable && !\dut.mem_bus_fast ;
               con = !p_ce && p_enable && \dut.mem_address == p_address && \dut.mem_write_enable == p_write; end
+    // ---- the early signals: RAM and ROM get the access on the edge that starts it ----
+    20: con = \dut.mem_address == p_early_address && \dut.mem_write == p_early_data;
+    21: con = p_early_write == (\dut.mem_write_enable && !p_write) && (!p_early_write || \dut.mem_bus_enable );
+    22: begin hyp = !button_reset || !button_halt; con = !\dut.early_write ; end
     default: con = 0;
   endcase
 end

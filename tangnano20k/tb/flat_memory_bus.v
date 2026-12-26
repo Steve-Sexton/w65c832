@@ -7,11 +7,10 @@
 // harness. Same module name and port list, so the CPU file (w65c832.v) is
 // compiled unchanged and its memory_bus_0 instance binds to this model.
 //
-// Timing mirrors rtl/ram.v: one synchronous read/write port on raw_clk. The
-// CPU changes mem_address on a cpu_ce edge, the RAM registers data_out (or
-// performs the write) on the raw_clk edge in between, and the CPU samples
-// mem_read on the next cpu_ce edge. Like ram.v, a write cycle does not
-// update data_out, and bus_enable does not gate the RAM.
+// Timing: one synchronous read/write port on raw_clk. All addresses are fast
+// (see bus_fast below) unless +slow=<hex mask> makes some of them slow: those
+// with an odd number of 1 bits under the mask. With +slow=1 each second byte
+// is slow. While the bus halts, data_out is a wrong byte too.
 //
 // Address bits [23:16] are ignored for the data (64 KB wrap), but every
 // enabled access with a non-zero bank is counted and the first few are
@@ -40,10 +39,14 @@ module memory_bus
 (
   input [23:0] address,
   input  [7:0] data_in,
-  output reg [7:0] data_out,
+  output [7:0] data_out,
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -125,25 +128,37 @@ always @(posedge raw_clk) begin
 end
 
 integer i;
+reg [23:0] slow = 0;
 reg [8*256-1:0] image;
 initial begin
   for (i = 0; i < 65536; i = i + 1) mem[i] = 8'h00;
-  data_out = 8'h00;
+  if (!$value$plusargs("slow=%h", slow)) slow = 0;
   if ($value$plusargs("image=%s", image)) $readmemh(image, mem);
   else $display("WARNING: flat_memory_bus: no +image=, RAM is all zero");
 end
 
+
+// Fast addresses are as RAM and ROM on the chip: the edge that starts an access has the early
+// address and does the write, and the data is there in the first clock. Slow addresses are as
+// the I/O registers: they see an access in its first clock, and the data is there in the next
+// one. In each other clock data_out is a wrong byte, so a CPU that takes data too early fails.
+reg        second = 0;             // not the first clock of an access
+reg [7:0]  fast_data = 0, slow_data = 0;
+assign bus_fast = !(^(address & slow));
+assign data_out = !bus_enable || write_enable || bus_halt || !(bus_fast || second) ? ~fast_data :
+                  bus_fast ? fast_data : slow_data;
 always @(posedge raw_clk) begin
-  if (write_enable)
-    mem[address[15:0]] <= data_in;
-  else
-    data_out <= mem[address[15:0]];
+  second <= bus_enable;
+  if (early_write && !(^(early_address & slow))) mem[early_address[15:0]] <= early_data_in;
+  else if (bus_enable && write_enable && !bus_fast && !second) mem[address[15:0]] <= data_in;
+  if (!early_write) fast_data <= mem[early_address[15:0]];
+  slow_data <= mem[address[15:0]];
 end
 
 // Bank (address[23:16]) monitor.
 integer high_bank_accesses = 0;
 always @(posedge raw_clk)
-  if ((bus_enable || write_enable) && address[23:16] != 8'h00) begin
+  if ((bus_enable || write_enable) && !second && address[23:16] != 8'h00) begin
     if (high_bank_accesses < 5)
       $display("WARNING: access outside bank 0: address %06x %s data %02x",
                address, write_enable ? "write" : "read", data_in);

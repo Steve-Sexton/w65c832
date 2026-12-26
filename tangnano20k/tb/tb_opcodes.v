@@ -177,17 +177,20 @@ always @(posedge clk) begin
   end
 end
 
-// T46: bus log. One entry per bus cycle the CPU starts: the memory edge (the
-// raw_clk edge between two CPU edges, cpu_ce = 0) with mem_bus_enable set;
+// T46: bus log. One entry per bus cycle the CPU starts: the first clock with
+// mem_bus_enable set (between two accesses it is always 0 for a clock);
 // bl_we = mem_write_enable (0 = a read). Cleared by run after the reset vector
 // fetch, so it holds the program's accesses only. Used by the T46 tests.
 reg [15:0] bl_addr [0:4095];
 reg        bl_we   [0:4095];
 integer bl_n = 0;
-always @(posedge clk)
-  if (cpu_ce === 1'b0 && dut.mem_bus_enable === 1'b1 && bl_n < 4096) begin
+reg bl_before = 0;
+always @(posedge clk) begin
+  if (bl_before === 1'b0 && dut.mem_bus_enable === 1'b1 && bl_n < 4096) begin
     bl_addr[bl_n] = dut.mem_address[15:0]; bl_we[bl_n] = dut.mem_write_enable; bl_n = bl_n + 1;
   end
+  bl_before <= dut.mem_bus_enable;
+end
 // Reads / writes of the w bytes at a.
 function integer bl_reads_in(input [15:0] a, input integer w);
   integer q;

@@ -92,9 +92,12 @@ multiplier dut (.clk(clk), .reset(rst), .write(wr), .address(a), .data_in(d), .d
 // ---- everything below is on the CPU bus ----
 `ifdef SIM_BUS
 reg reset = 1, enable = 0, we = 0, waited = 0;
-wire step = !enable || waited;                          // the clock enable of the CPU
+wire fast;                                              // only RAM and ROM
+wire step = !enable || waited || fast;                  // the clock enable of the CPU
 reg [23:0] addr = 0; reg [7:0] data = 0;
 wire halt; wire [7:0] q;
+// The values after this clock edge. For RAM and ROM they are the early signals.
+reg n_reset, n_enable, n_we; reg [23:0] n_addr; reg [7:0] n_data;
 reg [23:0] next; reg next_we;
 `ifdef SIM_sd_cache
 wire stop = r[18:0] == 5 || (n > 200000 && n < 400000 && r[12:0] == 5 && dut.m_token);
@@ -103,30 +106,42 @@ wire stop = r[17:0] == 5 || (n > 200000 && r[12:0] == 5 && dut.m_token);
 `else
 wire stop = r[17:0] == 5;
 `endif
-always @(posedge clk) begin
-  waited <= dut.f_restart || !step;
+always @* begin
+  { n_reset, n_enable, n_we, n_addr, n_data } = { reset, enable, we, addr, data };
   if (step) begin
-    if (dut.f_restart && !reset) begin enable <= 0; we <= 0; if (enable && halt) reset <= 1; end
-    else if (reset) reset <= n < 6 || r[1:0] != 0;
+    if (dut.f_restart && !reset) begin n_enable = 0; n_we = 0; if (enable && halt) n_reset = 1; end
+    else if (reset) n_reset = n < 6 || r[1:0] != 0;
     else if (enable && halt) begin                      // the reset button, seldom
-      if (stop) begin enable <= 0; we <= 0; reset <= 1; end
+      if (stop) begin n_enable = 0; n_we = 0; n_reset = 1; end
     end
-    else if (enable) begin enable <= 0; we <= 0; end
+    else if (enable) begin n_enable = 0; n_we = 0; end
 `ifdef RGB_LED
-    else if (r[15:0] == 7) reset <= 1;                  // more resets: the LED registers
+    else if (r[15:0] == 7) n_reset = 1;                 // more resets: the LED registers
 `else
-    else if (r[17:0] == 7) reset <= 1;
+    else if (r[17:0] == 7) n_reset = 1;
 `endif
-    else if (r[1:0] != 0) begin enable <= 1; we <= next_we; addr <= next; data <= r[31:24]; end
+    else if (r[1:0] != 0) begin n_enable = 1; n_we = next_we; n_addr = next; n_data = r[31:24]; end
   end
 end
+always @(posedge clk) begin
+  waited <= dut.f_restart || !step;
+  { reset, enable, we, addr, data } <= { n_reset, n_enable, n_we, n_addr, n_data };
+end
+`ifdef SIM_bus_ram
+assign fast = dut.bus_fast;
+`else
+assign fast = 0;
+`endif
 `endif
 
 `ifdef SIM_memory_bus
 reg [23:0] a = 0; reg [7:0] d = 0; reg e = 0, w = 0;
+reg [23:0] ea = 0; reg [7:0] ed = 0; reg ew = 0;              // the early signals: any values
+always @(posedge clk) begin ea <= any(0) & (r[9] ? 24'hffffff : 24'h00ffff); ed <= $random; ew <= r[10]; end
 initial #1 a = 24'h8000;                                      // starts the always @* of the source
 always @(posedge clk) begin a <= any(0) & (r[0] ? 24'hffffff : 24'h00ffff); d <= $random; e <= r[1]; w <= r[1] & r[2]; end
 memory_bus #(.ROM_FILE("fv_rom.hex"), .UART_CLKS_PER_BIT(77), .CLOCK(88)) dut (.address(a), .data_in(d), .bus_enable(e), .write_enable(w),
+  .early_address(ea), .early_data_in(ed), .early_write(ew),
   .clk(1'b0), .raw_clk(clk), .button_0(r[3]), .spi_miso_0(r[4]), .spi_miso_1(r[5]), .uart_rx_0(r[6]), .sd_card_do(r[7]), .reset(r[8]));
 `endif
 
@@ -137,6 +152,7 @@ always @* begin
   next_we = r[16] ^ r[9];
 end
 memory_bus #(.ROM_FILE("fv_rom.hex"), .UART_CLKS_PER_BIT(77), .CLOCK(88)) dut (.address(addr), .data_in(data), .data_out(q), .bus_halt(halt),
+  .early_address(n_addr), .early_data_in(n_data), .early_write(n_enable && n_we && !enable),
   .bus_enable(enable), .write_enable(we), .clk(clk), .raw_clk(clk), .button_0(r[3]), .spi_miso_0(r[4]), .spi_miso_1(r[5]),
   .uart_rx_0(r[6]), .sd_card_do(r[7]), .reset(reset));
 `endif

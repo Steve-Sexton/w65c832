@@ -50,12 +50,14 @@ static bool is_io(uint32_t a) {
 }
 static uint8_t peek(uint32_t a) { bool r; uint8_t* m = mem(a, r); return m ? *m : 0; }
 
-extern "C" int sst_read(int address) {
+extern "C" int sst_peek(int address) {
   uint32_t a = address & 0xffffff; bool r;
   if (uint8_t* m = mem(a, r)) return *m;
-  if (!is_io(a)) unmapped++;
-  else if ((a & 0xffff) == 0x4210) return now & 128 ? 0x80 : 0;
-  return 0;
+  return is_io(a) && (a & 0xffff) == 0x4210 && now & 128 ? 0x80 : 0;
+}
+extern "C" void sst_read(int address) {
+  uint32_t a = address & 0xffffff; bool r;
+  if (!mem(a, r) && !is_io(a)) unmapped++;
 }
 extern "C" void sst_write(int address, int data) {
   uint32_t a = address & 0xffffff; bool r;
@@ -65,7 +67,7 @@ extern "C" void sst_write(int address, int data) {
 
 // ---------------------------------------------------------------- run
 static const int ST_FETCH1 = 3, ST_DECODE = 4, ST_HALTED = 63;
-// Raw clocks (1 or 2 per CPU state) for one test or for the start code. The longest
+// Raw clocks (1 per CPU state) for one test or for the start code. The longest
 // test of the ROM needs about 5100 (line S, "longest").
 static const long LIMIT = 20000, BOOT_LIMIT = 2000000;
 

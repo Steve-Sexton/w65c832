@@ -1,6 +1,6 @@
-// tb_sd_miss: the real CPU with memory_bus.v, sd_card.v and the SD card model. The
-// data and the busy signal of each target come one raw clock after the address.
-// So a CPU that takes its data in the first clock of an access gets old data, and
+// tb_sd_miss: the real CPU with memory_bus.v, sd_card.v and the SD card model. RAM and
+// ROM have their data in the first clock of an access. The data and the busy signal of all
+// other targets come one raw clock after the address. So a CPU that takes its data in the first clock of an access gets old data, and
 // a sector that is not in the buffer does not stop it. The program reads bytes of 2
 // sectors. A new sector must stop the CPU, and each byte must be right.
 //
@@ -55,7 +55,7 @@ always @(negedge clk) if (button_reset && dut.state == 6'd1 && dut.delay_loop > 
 // ---- each access as the bus sees it ----
 reg enable_last = 0, halted = 0, running = 0;
 reg [23:0] address = 0;
-integer rises = 0, ends = 0, reads = 0, clocks = 0, bad_data = 0, bad_halt = 0, moved = 0, too_short = 0;
+integer rises = 0, ends = 0, reads = 0, clocks = 0, bad_data = 0, bad_halt = 0, moved = 0, too_short = 0, too_long = 0;
 wire enable = dut.mem_bus_enable;
 wire ends_now = enable && dut.cpu_enable && !dut.mem_bus_halted;
 wire is_sd = dut.mem_address >= 24'h00c000;
@@ -73,7 +73,8 @@ always @(posedge clk) if (button_reset && !dut.mem_bus_reset) begin
   if (enable && dut.mem_bus_halted) halted = 1;
   if (ends_now) begin
     ends = ends + 1;
-    if (clocks < 2) too_short = too_short + 1;
+    if (clocks < 2 && address >= 24'h008000) too_short = too_short + 1;
+    if (clocks != 1 && address < 24'h008000) too_long = too_long + 1;
     if (is_sd) begin
       if (reads < READS && (halted !== miss[reads] || address !== from[reads])) bad_halt = bad_halt + 1;
       if (dut.mem_read !== sd_b(address)) bad_data = bad_data + 1;
@@ -96,7 +97,8 @@ initial begin
   check(bad_halt == 0, "a new sector halts the CPU, a sector in the buffer does not");
   check(sd.reads == 4, "4 sectors are loaded");
   check(moved == 0, "the address stays in an access, also while the bus halts");
-  check(too_short == 0, "each access lasts 2 raw clocks or more");
+  check(too_short == 0, "each access to the card lasts 2 raw clocks or more");
+  check(too_long == 0 && rises > 5 * READS, "each access to RAM and ROM lasts 1 raw clock");
   check(rises == ends && rises > 5 * READS, "a clock without an access follows each access");
   if (fails == 0) $display("tb_sd_miss: ALL TESTS PASSED (%0d checks)", checks);
   else $display("tb_sd_miss: %0d FAILED (%0d checks)", fails, checks);

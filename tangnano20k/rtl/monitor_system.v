@@ -4,7 +4,7 @@
 //
 // The second port of the CPU memory has one user at a time. The first one that asks gets
 // it: the painter, the opcode breakpoint, the disassembler, the link to the PC. A read gets
-// no grant while the CPU writes memory, because the data would not be valid. A write of the
+// no grant in the clock whose edge writes for the CPU, because the data would not be valid. A write of the
 // link does not need this: hold_cpu stops the CPU before it. With this rule for writes, too,
 // yosys joins the two write ports and makes two blocks from each block of RAM.
 module monitor_system
@@ -137,9 +137,9 @@ buttons #(.CLOCK (CLOCK)) buttons_0(
 
 wire fields_request, control_request, disasm_request;
 wire [15:0] fields_address, control_address, disasm_address;
-// The CPU does not write into the block RAM: it does not write, or it waits for the SD card.
-// Without a card it waits for ever.
-wire port_free     = !dbg[228] || dbg[229];
+// The CPU does not write into the block RAM on this clock edge.
+wire mem_busy;
+wire port_free     = !mem_busy;
 wire fields_grant  = fields_request && port_free;
 wire control_grant = control_request && port_free && !fields_request;
 wire disasm_grant  = disasm_request && port_free && !fields_request && !control_request;
@@ -467,6 +467,7 @@ w65c832 #(
   .dbg_mem_data_in       (link_data),
   .dbg_mem_write         (link_grant && link_write),
   .dbg_mem_data_out      (mem_data),
+  .dbg_mem_busy          (mem_busy),
   .uart_rx_0             (core_rx)
 );
 

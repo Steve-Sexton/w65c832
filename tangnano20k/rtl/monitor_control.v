@@ -199,7 +199,9 @@ reg [3:0] frames = 0;
 // stop_on from the next clock on. At full speed, a copy for the screen takes one clock.
 wire stop_here = breaks || counted || look || (arrive && !running);
 wire want_copy = want && !copy && !paint && !painting;
-assign stop = stop_on || stop_here || (arrive && full && want_copy);
+// The last step of a block move looks at stop in the clock of its write. So a write
+// breakpoint must stop it in this clock: the move ends after this byte.
+assign stop = stop_on || stop_here || at_write != 0 || (arrive && full && want_copy);
 
 wire held = stop && fetch;
 wire busy = want || copy || paint || painting;
@@ -232,8 +234,7 @@ always @(posedge clk) begin
   end
 
   if (full) begin
-    // A write breakpoint must end a block move after this byte.
-    stop_on <= at_write != 0 || (looking && !look_end);
+    stop_on <= looking && !look_end;
     fresh <= 0;
   end else if (start) begin
     stop_on <= 1;

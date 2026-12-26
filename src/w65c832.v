@@ -72,6 +72,9 @@ module w65c832
   input  [7:0]   dbg_mem_data_in,
   input          dbg_mem_write,
   output [7:0]   dbg_mem_data_out,
+  // 1 = the CPU writes RAM or ROM addresses on this clock edge. Then
+  // dbg_mem_data_out is not valid in the next clock.
+  output         dbg_mem_busy,
 `endif
   input  uart_rx_0
 );
@@ -113,15 +116,19 @@ reg [5:0]  wb_state = 0;
 reg waited = 0;
 reg [14:0] delay_loop;
 
-// The CPU makes one step on each raw_clk where this enable is 1. After a step
-// that starts a bus access it waits for one raw_clk (waited = 0): the memory
-// and the I/O registers put their data out on that edge. They need this wait.
+// The CPU makes one step on each raw_clk where this enable is 1. RAM and ROM get
+// the address of an access on the edge that starts it (early_address below), so
+// their data is there in the next clock and the CPU does not wait. memory_bus
+// says so with bus_fast. All other parts (I/O registers, SD card) get the
+// address from mem_address, one clock later. After a step that starts such an
+// access the CPU waits for one raw_clk (waited = 0).
 wire cpu_enable;
+wire mem_bus_fast;
 `ifdef DEBUG_PORT
 wire dbg_hold;
-assign cpu_enable = (!mem_bus_enable || waited) && !dbg_hold;
+assign cpu_enable = (!mem_bus_enable || waited || mem_bus_fast) && !dbg_hold;
 `else
-assign cpu_enable = !mem_bus_enable || waited;
+assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;
 `endif
 
 // Registers and stack.
@@ -486,7 +493,7 @@ parameter OP_TYX = 3'b101; // _110_11;
 parameter OP_STP = 3'b110; // _110_11;
 parameter OP_XCE = 3'b111; // _110_11;
 
-// This block is simply the wait clock of a bus access. Reset gives waited its
+// This block is simply the wait clock of a bus access (see cpu_enable). Reset gives waited its
 // value, so the CPU does not need a power-up value. While button_reset is low
 // cpu_enable stays 1: the CPU is held in STATE_RESET with the bus idle. After the
 // release each raw_clk is a CPU step until the first bus access.
@@ -2492,6 +2499,18 @@ always @(posedge raw_clk) if (cpu_enable) begin
   dec_i <= dec_i_next;
 end
 
+// What the bus registers will be after this clock edge, for RAM and ROM. If the
+// CPU makes no step, or bus_halt is 1, they keep their values. early_write is 1
+// only in the one clock whose edge starts a write, so RAM writes one time. A
+// write always ends (mem_write_enable = 0) before the next one starts. Reset and
+// the halt button start no write: they set mem_write_enable_next to 0.
+wire [23:0] early_address  = cpu_enable ? mem_address_next : mem_address;
+wire [7:0]  early_data_in  = cpu_enable ? mem_write_next : mem_write;
+wire        early_write    = cpu_enable && mem_write_enable_next && !mem_write_enable;
+`ifdef DEBUG_PORT
+assign dbg_mem_busy = early_write;
+`endif
+
 memory_bus #(
   .ROM_FILE          (ROM_FILE),
   .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)
@@ -2502,6 +2521,10 @@ memory_bus #(
   .bus_enable     (mem_bus_enable),
   .write_enable   (mem_write_enable),
   .bus_halt       (mem_bus_halted),
+  .early_address  (early_address),
+  .early_data_in  (early_data_in),
+  .early_write    (early_write),
+  .bus_fast       (mem_bus_fast),
   .clk            (raw_clk),
   .raw_clk        (raw_clk),
   .speaker_p      (speaker_p),

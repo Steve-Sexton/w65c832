@@ -69,7 +69,8 @@ end
 // The CPU step enable from the release on, and in the wait after it, when
 // mem_bus_reset = 1 (the bus parts run on raw_clk and need its edges).
 reg     enable_last = 0;
-wire    first_clock = dut.mem_bus_enable && !enable_last;     // of a bus access
+wire    first_clock = dut.mem_bus_enable && !enable_last &&
+                      dut.mem_address >= 24'h008000;          // of an access that is not RAM or ROM
 integer wrong_step = 0, reset_clocks = 0, reset_steps = 0, waits = 0, steps = 0;
 always @(posedge clk) begin
   if (button_reset && dut.cpu_enable !== !first_clock) wrong_step = wrong_step + 1;
@@ -157,7 +158,7 @@ initial begin
     check("after release the CPU sends the next byte", frames == f0 + 1);
   end
   check("the sweep pressed S1 during the write cycle", n_wr_cycle > 0);
-  check("after each release each clock edge is a CPU step, but for the first clock of an access", wrong_step == 0);
+  check("after each release each clock edge is a CPU step, but for the first clock of an I/O access", wrong_step == 0);
   check("the sweep has accesses, and more steps than accesses", waits > PMAX && steps > 2 * waits);
   if (wrong_step != 0) $display("  %0d clocks with a wrong cpu_enable", wrong_step);
   check("the bus reset lasts some CPU steps, with one raw clock each",

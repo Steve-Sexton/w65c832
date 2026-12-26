@@ -34,7 +34,7 @@ import build  # noqa: E402
 PARTS = ("addressing_mode.v", "reg_mode.v", "addressing_mode.vinc", "reg_mode.vinc")
 # The pins of the port: name -> bits. dbg_stop is not in the list: it is 0.
 INPUTS = {"dbg_mem_address": 24, "dbg_mem_data_in": 8, "dbg_mem_write": 1, "memory_bus_0.dbg_data_out": 8}
-OUTPUTS = ["dbg", "dbg_mem_data_out", "memory_bus_0.dbg_address", "memory_bus_0.dbg_data_in", "memory_bus_0.dbg_write"]
+OUTPUTS = ["dbg", "dbg_mem_data_out", "dbg_mem_busy", "memory_bus_0.dbg_address", "memory_bus_0.dbg_data_in", "memory_bus_0.dbg_write"]
 MOVE = """            if (reg_a == 0)
               state_next = STATE_FETCH_OP_0;
 `ifdef DEBUG_PORT
@@ -42,8 +42,8 @@ MOVE = """            if (reg_a == 0)
 """
 # (what is wrong, text, damaged text, a word that the result must have). Only the core with the port changes.
 DEFECTS = [
-    ("the hold does not look at dbg_stop", "assign dbg_hold = dbg_stop && state ==", "assign dbg_hold = state ==", "state.d"),
-    ("no wait clock in a bus access", "assign cpu_enable = (!mem_bus_enable || waited) && !dbg_hold;",
+    ("the hold does not look at dbg_stop", "assign dbg_hold = dbg_stop && state ==", "assign dbg_hold = state ==", "waited.d"),
+    ("no wait clock in a slow bus access", "assign cpu_enable = (!mem_bus_enable || waited || mem_bus_fast) && !dbg_hold;",
      "assign cpu_enable = !dbg_hold;", "waited.d"),
     ("an interrupt does not cut a block move with a 32 bit count", MOVE % "interrupt_request || dbg_stop", MOVE % "dbg_stop", "pc.d"),
     ("the serial port of the memory bus gets another speed", ".UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)",

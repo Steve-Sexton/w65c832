@@ -1,5 +1,5 @@
 // tb_sd_cache: src/memory_bus.v with sd_cache.v (define SD_SECTORS) and the SD card model.
-// An access lasts two raw clocks and begins at any raw clock. While the bus halts, the bench
+// An access lasts two raw clocks (RAM and ROM: one) and begins at any raw clock. While the bus halts, the bench
 // looks at every second clock, like the CPU. A model in the bench knows which sectors must be
 // in the buffer: the last SD_SECTORS ones that were loaded.
 // The card is strict: it wants its CRC bytes read and 8 pulses after each command, or it does
@@ -15,11 +15,15 @@ always #5 clk = ~clk;
 reg [23:0] addr = 0;
 reg [7:0] din = 0;
 reg bus_enable = 0, we = 0, reset = 1;
+reg [23:0] early_addr = 0;                   // the early signals: in the clock before the access
+reg [7:0] early_din = 0;
+reg early_we = 0;
 wire [7:0] dout;
 wire halt, sd_mosi, sd_sclk, sd_cs, sd_miso, io0;
 
 memory_bus #(.ROM_FILE("bus_rom.txt"), .UART_CLKS_PER_BIT(234)) dut (
   .address(addr), .data_in(din), .data_out(dout), .bus_enable(bus_enable), .write_enable(we),
+  .early_address(early_addr), .early_data_in(early_din), .early_write(early_we), .bus_fast(),
   .bus_halt(halt), .clk(clk), .raw_clk(clk), .ioport_0(io0), .button_0(1'b1), .spi_miso_0(1'b1),
   .spi_miso_1(1'b1), .uart_rx_0(1'b1), .sd_card_di(sd_mosi), .sd_card_do(sd_miso),
   .sd_card_clk(sd_sclk), .sd_card_cs(sd_cs), .reset(reset));
@@ -43,9 +47,10 @@ always @(posedge clk) now = now + 1;
 task bus(input write, input [23:0] a, input [7:0] v, output [7:0] d);
   begin
     repeat ($random(seed) & 3) @(posedge clk);
-    @(posedge clk); addr <= a; din <= v; we <= write; bus_enable <= 1;
+    early_addr <= a; early_din <= v; early_we <= write;
+    @(posedge clk); addr <= a; din <= v; we <= write; bus_enable <= 1; early_we <= 0;
     halted = 0;
-    repeat (2) @(posedge clk);
+    repeat (a <= 24'h007fff ? 1 : 2) @(posedge clk);
     while (halt && halted < 2000000) begin halted = halted + 2; repeat (2) @(posedge clk); end
     d = dout;
     we <= 0; bus_enable <= 0;

@@ -3,7 +3,7 @@
 // there, so the proof covers each byte of each page. All other bytes of the card can change.
 wire f_step, f_first, f_stopped, m_init;     // m_init: first clock after power-up
 `ANYRARE(18, f_restart, clk)               // seldom: the card needs a long time to start
-bus_rules f_rules (.clk(clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(1'b0), .halt(busy),
+bus_rules f_rules (.clk(clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(1'b0), .halt(busy), .fast(1'b0),
                    .address(address), .data(8'h00), .step(f_step), .first(f_first), .stopped(f_stopped),
                    .init(m_init));
 `ANYCONST(24, f_addr)

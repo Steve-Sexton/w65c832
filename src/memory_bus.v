@@ -12,6 +12,14 @@
 // be SPI EEPROM (this may be changed in the future) so there would also
 // need a "ready" signal that would pause the CPU until the data can be
 // clocked in and out of of the SPI chips.
+//
+// RAM and ROM take the address one clock early: early_address is the value that
+// address will have after this clock edge. So their data is there in the first
+// clock of an access, and bus_fast = 1 tells the CPU not to wait. early_write is
+// 1 for one clock only, on the edge that starts a write. The peripherals and the
+// SD card use address, data_in, bus_enable and write_enable, which come from
+// registers. All that selects data_out, and bus_fast, must use address too: it
+// belongs to the data. The early signals here would make a logic loop.
 
 module memory_bus
 #(
@@ -33,6 +41,10 @@ module memory_bus
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -90,9 +102,12 @@ wire peripherals_write_enable;
 //wire block_ram_write_enable;
 wire flash_rom_enable;
 
-assign ram_write_enable         = (bank == 0 && upper_page == 0) && write_enable;
+assign ram_write_enable         = early_address[23:14] == 0 && early_write;
 assign peripherals_write_enable = (bank == 2 && upper_page == 0) && write_enable;
 //assign block_ram_write_enable   = (bank == 3) && write_enable;
+
+// RAM (bank 0) and ROM (bank 1).
+assign bus_fast = upper_page == 0 && bank[1] == 0;
 
 // FIXME: bus_enable really should be true here.
 assign flash_rom_enable = (bank == 3 || upper_page != 0) && bus_enable;
@@ -131,15 +146,15 @@ always @ * begin
 end
 
 ram ram_0(
-  .address      (address[11:0]),
-  .data_in      (data_in),
+  .address      (early_address[11:0]),
+  .data_in      (early_data_in),
   .data_out     (ram_data_out),
   .write_enable (ram_write_enable),
   .clk          (raw_clk)
 );
 
 rom #(.ROM_FILE (ROM_FILE)) rom_0(
-  .address   (address[11:0]),
+  .address   (early_address[11:0]),
   .data_out  (rom_data_out),
   .clk   (raw_clk)
 );

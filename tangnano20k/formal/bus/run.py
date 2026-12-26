@@ -264,9 +264,10 @@ def hashes():
 SCOPE = """
 Proven for runs of any length, from power-up (induction over one clock):
   memory_bus   all 2^24 addresses: the right target gets the access, no other one does, the CPU gets
-               its data, bus_halt only from 0xc000 up. All pins and parameters.
+               its data, bus_halt only from 0xc000 up, bus_fast only for RAM and ROM. All pins and parameters.
   ram, rom     any address and data. A write changes only its own address. Also through memory_bus
-               with the timing of the CPU. All 4096 bytes of a ROM file: simulation of each address.
+               with the timing of the CPU: the byte that the CPU takes in the first clock is the one of its
+               address, and each write access writes RAM one time. All 4096 bytes of a ROM file: simulation of each address.
   CPU side     the core obeys the bus rules (bus_rules.v) that the other proofs use as input rules.
   spi          any byte in both directions, 8 pulses, any divisor and start time, full 8 bit
                div_count. The divisor can change in a transfer: the data stays right.

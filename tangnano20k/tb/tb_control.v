@@ -41,7 +41,7 @@ wire [15:0] mem_address;
 reg vblank = 0, painting = 0;
 
 // Second memory port: another user has it from time to time. The data is right only in
-// the clock after the grant.
+// the clock after the grant, and only if the CPU did not write on the edge between them.
 reg [4:0] grant_wait = 0;
 wire mem_grant = mem_request && grant_wait == 0;
 reg data_valid = 0;
@@ -49,7 +49,7 @@ reg [15:0] other = 0;
 wire [7:0] port_data;
 wire [7:0] mem_data = data_valid ? port_data : 8'hxx;
 always @(posedge clk) begin
-  data_valid <= mem_grant && !cpu.mem_write_enable;
+  data_valid <= mem_grant && !cpu.early_write;
   other <= $random(seed);
   if (grant_wait != 0) grant_wait <= grant_wait - 1;
   else if (other[2:0] == 0) grant_wait <= other[7:3];

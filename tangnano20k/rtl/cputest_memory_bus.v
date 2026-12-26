@@ -1,6 +1,7 @@
 // Takes the place of ../src/memory_bus.v in the CPU test build (same module
 // name and ports). 64 KB of RAM with the timing of ram.v, plus a serial link
-// to the PC (1 Mbaud, 8N1). Address bits 23:16 are ignored for the data, but
+// to the PC (1 Mbaud, 8N1). The RAM takes the address one clock early, as in
+// memory_bus.v, so the CPU never waits (bus_fast = 1). Address bits 23:16 are ignored for the data, but
 // accesses outside bank 0 are counted.
 //
 // Commands (numbers are low byte first; a length of 0 means 65536):
@@ -23,7 +24,7 @@
 //
 // The core starts at 0x4000 after reset. The first three reads there return
 // JMP addr16 in place of the RAM. CPU writes are blocked until the first of
-// those reads, because the core keeps its write enable while it is in reset.
+// those reads.
 module memory_bus
 #(
   parameter ROM_FILE = "",          // not used
@@ -36,6 +37,10 @@ module memory_bus
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -65,6 +70,7 @@ module memory_bus
 
 
 assign bus_halt = 0;
+assign bus_fast = 1;
 assign { speaker_p, speaker_m, ioport_4 } = 0;
 assign { spi_clk_0, spi_mosi_0, spi_cs_1, spi_clk_1, spi_mosi_1 } = 0;
 assign { sd_card_di, sd_card_clk, sd_card_cs } = 0;
@@ -202,12 +208,15 @@ always @(posedge raw_clk) begin
   endcase
 end
 
-// Start address: JMP start in place of the first three bytes at 0x4000.
+// Start address: JMP start in place of the first three bytes at 0x4000. The
+// bytes come in the same clock as those of the RAM, so they use the early
+// address too. The overlay ends in the clock in which the CPU takes the third
+// byte: a program that starts at 0x4000 gets its own bytes after that.
 reg       armed = 0;     // the CPU has started to fetch
 reg       overlay = 1;
 reg       overlay_out = 0;
 reg [7:0] overlay_data = 0;
-wire      in_overlay = overlay && address[23:2] == 22'h001000 && address[1:0] != 3;
+wire      in_overlay = overlay && early_address[23:2] == 22'h001000 && early_address[1:0] != 3;
 
 always @(posedge raw_clk) begin
   if (!run) begin
@@ -216,12 +225,11 @@ always @(posedge raw_clk) begin
   end else begin
     if (bus_enable && !write_enable && address == 24'h004000) armed <= 1;
     if (armed && bus_enable && address != 24'h004000 &&
-        address != 24'h004001 && address != 24'h004002) overlay <= 0;
-    if (armed && !bus_enable && address == 24'h004002) overlay <= 0;
+        address != 24'h004001) overlay <= 0;
   end
 
   overlay_out <= in_overlay;
-  case (address[1:0])
+  case (early_address[1:0])
     0: overlay_data <= 8'h4c;
     1: overlay_data <= start[7:0];
     default: overlay_data <= start[15:8];
@@ -273,9 +281,9 @@ always @(posedge raw_clk) begin
 end
 
 // 64 KB RAM, one port. The PC has it while the CPU is stopped.
-wire [15:0] ram_address = run ? address[15:0] : haddr;
-wire [7:0]  ram_in      = run ? data_in : hdata;
-wire        ram_write   = run ? (write_enable && armed) : hwrite;
+wire [15:0] ram_address = run ? early_address[15:0] : haddr;
+wire [7:0]  ram_in      = run ? early_data_in : hdata;
+wire        ram_write   = run ? (early_write && armed) : hwrite;
 
 cputest_ram ram_0(
   .address      (ram_address),

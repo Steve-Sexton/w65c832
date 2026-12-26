@@ -14,12 +14,13 @@ integer stops = 0, ints = 0, paints = 0, seed = 1, k, errors = 0;
 wire [229:0] dbg;
 wire [7:0] mem_data;
 wire [15:0] mem_address;
-wire paint_here;
+wire paint_here, mem_busy;
 w65c832 cpu(
   .raw_clk(clk), .button_reset(reset_n), .button_halt(1'b1), .button_program_select(1'b1),
   .button_0(1'b1), .sd_card_do(1'b1), .spi_miso_0(1'b1), .spi_miso_1(1'b1), .uart_rx_0(1'b1),
   .irq(irq), .nmi(nmi), .dbg_stop(stop || paint_here), .dbg(dbg),
-  .dbg_mem_address({ 8'd0, mem_address }), .dbg_mem_data_in(8'd0), .dbg_mem_write(1'b0), .dbg_mem_data_out(mem_data)
+  .dbg_mem_address({ 8'd0, mem_address }), .dbg_mem_data_in(8'd0), .dbg_mem_write(1'b0), .dbg_mem_data_out(mem_data),
+  .dbg_mem_busy(mem_busy)
 );
 
 // As in monitor_values.v.
@@ -69,7 +70,7 @@ monitor_lines #(.NEXT_ROW (14), .HISTORY_ROW (18)) painter(.clk(clk), .start(pai
   .char(char), .text_write(text_write), .text_address(text_address), .text_data(text_data));
 monitor_disasm disasm(.clk(clk), .request(request), .kind(kind), .address(line_address), .flags(line_flags),
   .done(done), .length(length), .bytes(bytes), .no_data(no_data), .char_write(char_write), .char_column(char_column),
-  .char(char), .mem_request(mem_request), .mem_address(mem_address), .mem_grant(mem_request && !bus_write), .mem_data(mem_data));
+  .char(char), .mem_request(mem_request), .mem_address(mem_address), .mem_grant(mem_request && !mem_busy), .mem_data(mem_data));
 
 // The bench reads all 8 entries when the painter does not use the port.
 reg [2:0] look = 0;
@@ -163,7 +164,7 @@ initial begin
   k = 0;
   while (ends < 12 && k < 3000000) begin @(posedge clk); k = k + 1; end
   while (painting) @(posedge clk);
-  repeat (4) @(posedge clk);
+  repeat (2) @(posedge clk);               // less than one pass of "bra end" (5 clocks)
   if (ends < 12) begin errors = errors + 1; $display("FAIL: the program does not end"); end
   if (!ints) for (n = 0; n < total && n < 200; n = n + 1) if (log[n][15:0] < 16'hff00) $display("LOG %h", log[n]);
   entries = total;

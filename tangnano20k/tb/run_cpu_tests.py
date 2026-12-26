@@ -147,10 +147,13 @@ def run_65832():
 def run_opcodes():
     vvp = os.path.join(BUILD, "tb_opcodes.vvp")
     iverilog("tb_opcodes", vvp, ["tb_opcodes.v", "flat_memory_bus.v"], CPU)
-    _, out = sh(["vvp", "-n", vvp], log="tb_opcodes")
-    fails = [l for l in out.splitlines() if l.startswith("FAIL")]
-    passes = sum(l.startswith("PASS:") for l in out.splitlines())
-    ok = "tb_opcodes: ALL TESTS PASSED" in out and not fails
+    # The second time each second byte of the memory is slow, as an I/O register.
+    fails, passes, ok = [], 0, True
+    for log, args in (("tb_opcodes", []), ("tb_opcodes_slow", ["+slow=1"])):
+        _, out = sh(["vvp", "-n", vvp, *args], log=log)
+        fails += [l for l in out.splitlines() if l.startswith("FAIL")]
+        passes += sum(l.startswith("PASS:") for l in out.splitlines())
+        ok = ok and "tb_opcodes: ALL TESTS PASSED" in out and not fails
     return ok, "%d tests" % (passes + len(fails)), "" if ok else " | ".join(fails[:5])
 
 
@@ -318,6 +321,9 @@ def run_klaus_int():
 
 # name: (file in build/src, text to find, broken text)
 MUTANTS = {
+    "slow_access_does_not_wait": ("w65c832.v", "assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;", "assign cpu_enable = 1;"),
+    "ram_address_late": ("w65c832.v", "cpu_enable ? mem_address_next : mem_address;", "mem_address;"),
+    "ram_write_late": ("w65c832.v", "cpu_enable && mem_write_enable_next && !mem_write_enable;", "mem_write_enable;"),
     "wrong_vector": ("w65c832.v", "begin_interrupt(1, 16'hfffe, 16'hffee, 16'hffde)",
                      "begin_interrupt(1, 16'hfffe, 16'hffe6, 16'hffde)"),
     "irq_ignores_I": ("w65c832.v", "(irq && !irq_masked);", "irq;"),
@@ -518,6 +524,9 @@ MODULE_MUTANTS = {
                           "memory[address ^ 12'h800] <= data_in;"),
     "bus_io_in_all_banks": ("memory_bus", "memory_bus.v", "(bank == 2 && upper_page == 0) && write_enable",
                             "(bank == 2) && write_enable"),
+    "bus_io_is_fast": ("memory_bus", "memory_bus.v", "bus_fast = upper_page == 0 && bank[1] == 0", "bus_fast = upper_page == 0 && bank != 3"),
+    "bus_ram_in_all_banks": ("memory_bus", "memory_bus.v", "early_address[23:14] == 0 && early_write", "early_address[15:14] == 0 && early_write"),
+    "bus_early_choice": ("memory_bus", "memory_bus.v", "assign bank = address[15:14];", "assign bank = early_address[15:14];"),
     "sd_page_one_short": ("memory_bus", "sd_card.v", "if (mem_count == 511)", "if (mem_count == 510)"),
     "sd_page_bit_23": ("memory_bus", "sd_card.v", "current_page == { 1'b0, page }",
                        "{ current_page[15], current_page[13:0] } == page[13:0]"),
@@ -532,14 +541,18 @@ MODULE_MUTANTS = {
     "sdc_no_rest": ("sd_cache", "sd_cache.v", "state <= STATE_REST;\n            next_state <= STATE_IDLE;", "state <= STATE_IDLE;"),
     "sdc_write_loads": ("sd_cache", "memory_bus.v", "(flash_rom_enable && !write_enable)", "(flash_rom_enable)"),
     "wait_not_reset": ("reset_bus", "w65c832.v", "if (!button_reset) waited <= 1;", "if (0) waited <= 1;"),
-    "sd_miss_no_wait": ("sd_miss", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
+    "sd_miss_no_wait": ("sd_miss", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;",
                         "assign cpu_enable = 1;"),
+    "sd_miss_card_is_fast": ("sd_miss", "memory_bus.v", "bus_fast = upper_page == 0 && bank[1] == 0", "bus_fast = upper_page == 0 && bank != 2"),
+    "sd_miss_ram_waits": ("sd_miss", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;", "assign cpu_enable = !mem_bus_enable || waited;"),
+    "sd_miss_ram_late": ("sd_miss", "memory_bus.v", ".address      (early_address[11:0])", ".address      (address[11:0])"),
     "sd_miss_no_gap": ("sd_miss", "w65c832.v", "STATE_FETCH_OP_1:\n        begin\n          mem_bus_enable_next = 0;",
                        "STATE_FETCH_OP_1:\n        begin"),
-    "no_wait_in_access": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
+    "no_wait_in_access": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;",
                           "assign cpu_enable = 1;"),
-    "wait_after_each_step": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",
-                             "assign cpu_enable = waited;"),
+    "wait_after_each_step": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;",
+                             "assign cpu_enable = waited || mem_bus_fast;"),
+    "ram_waits": ("reset_bus", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;", "assign cpu_enable = !mem_bus_enable || waited;"),
     "reg_mode_a32": ("decoders", "reg_mode.v", "size_m <= m == 0 ? SIZE_32 : SIZE_8;",
                      "size_m <= m == 0 ? SIZE_16 : SIZE_8;"),
     "addressing_mode_sr": ("decoders", "addressing_mode.v", "mode <= MODE_INDIRECT_S_Y;",

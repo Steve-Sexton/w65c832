@@ -60,7 +60,7 @@ reg [3:0] painting_last = 0;
 reg [23:0] was_at [0:63], was_written [0:63];      // of the last instructions
 reg [7:0]  was_opcode [0:63];
 initial for (i = 0; i < 64; i = i + 1) { was_at[i], was_written[i], was_opcode[i] } = 0;
-wire ram_write = dut.cpu.mem_write_enable && dut.cpu.mem_address[23:16] == 0;
+wire ram_write = dut.cpu.early_write && dut.cpu.early_address[23:16] == 0;    // on the next clock edge
 wire demo_stops = dut.cpu.mem_bus_halted || dut.cpu.state >= 62;
 task fail(input [511:0] what);
   begin

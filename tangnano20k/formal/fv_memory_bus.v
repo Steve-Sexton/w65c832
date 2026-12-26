@@ -1,8 +1,9 @@
 // Formal model of memory_bus: same name, parameters and ports.
 // A read returns any value. The harness keeps every value with its address, so
 // a proof over this model covers every memory content (RAM, ROM, I/O).
-//   default        no stall (bus_halt = 0)
-//   FV_STALL       bus_halt is any value on any clock
+//   default        no stall (bus_halt = 0), and all addresses are fast (bus_fast = 1), so
+//                  the core makes a step on each clock
+//   FV_STALL       bus_halt and bus_fast are any value on any clock
 module memory_bus
 #(
   parameter ROM_FILE = "rom.txt",
@@ -15,6 +16,10 @@ module memory_bus
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -64,8 +69,11 @@ assign data_out = any_data;
 `ifdef FV_STALL
 (* anyseq *) wire any_halt;
 assign bus_halt = any_halt;
+(* anyseq *) wire any_fast;
+assign bus_fast = any_fast;
 `else
 assign bus_halt = 1'b0;
+assign bus_fast = 1'b1;
 `endif
 
 assign { speaker_p, speaker_m, ioport_0, ioport_1, ioport_2, ioport_3, ioport_4,

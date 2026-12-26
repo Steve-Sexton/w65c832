@@ -1,6 +1,7 @@
 // Test wrapper for the SingleStepTests 65816 vectors.
 // - Replaces module memory_bus with a model that calls the C++ memory
-//   (synchronous on raw_clk, same as src/ram.v). No bus stalls.
+//   (synchronous on raw_clk with the early address, same as src/ram.v). No bus
+//   stalls and no wait clocks.
 // - On posedge load it writes the CPU registers and puts the state machine at
 //   STATE_FETCH_OP_0. The reset delay is not run.
 // The CPU source is not changed.
@@ -72,10 +73,14 @@ module memory_bus
 (
   input [23:0] address,
   input  [7:0] data_in,
-  output reg [7:0] data_out,
+  output [7:0] data_out,
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p, output speaker_m,
@@ -89,21 +94,28 @@ module memory_bus
   input  reset
 );
 
-import "DPI-C" function int  sst_read(input int address);
+import "DPI-C" function int  sst_peek(input int address);   // the byte
+import "DPI-C" function void sst_read(input int address);   // the CPU has read it
 import "DPI-C" function void sst_write(input int address, input int data);
 
 assign bus_halt = 0;
+assign bus_fast = 1;
 assign { speaker_p, speaker_m, ioport_0, ioport_1, ioport_2, ioport_3,
          ioport_4, spi_clk_0, spi_mosi_0, spi_cs_1, spi_clk_1, spi_mosi_1,
          uart_tx_0, sd_card_di, sd_card_clk, sd_card_cs } = 0;
 
+// The core must not use read data without bus_enable: a wrong byte.
+reg [7:0] read_data;
+assign data_out = bus_enable && !write_enable ? read_data : ~read_data;
+
+// Each write is one call of sst_write, and each clock of a read is one of sst_read.
 always @(posedge raw_clk) begin
-  if (!bus_enable)
-    data_out <= 8'hee; // the core must not use read data without bus_enable
-  else if (write_enable)
-    sst_write({ 8'h00, address }, { 24'h000000, data_in });
+  if (early_write)
+    sst_write({ 8'h00, early_address }, { 24'h000000, early_data_in });
   else
-    data_out <= 8'(sst_read({ 8'h00, address }));
+    read_data <= 8'(sst_peek({ 8'h00, early_address }));
+  if (bus_enable && !write_enable)
+    sst_read({ 8'h00, address });
 end
 
 endmodule

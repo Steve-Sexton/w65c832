@@ -29,10 +29,14 @@ module memory_bus
 (
   input [23:0] address,
   input  [7:0] data_in,
-  output reg [7:0] data_out,
+  output reg [7:0] data_out,        // no register: see "One access of the CPU"
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -65,6 +69,7 @@ localparam LOG = 17;
 localparam TIMEOUT = 16383; // raw clocks for one test
 
 assign bus_halt = 0;
+assign bus_fast = 1;
 assign { speaker_p, speaker_m, ioport_2, ioport_3, ioport_4 } = 0;
 assign { spi_clk_0, spi_mosi_0, spi_cs_1, spi_clk_1, spi_mosi_1 } = 0;
 assign { sd_card_di, sd_card_clk, sd_card_cs } = 0;
@@ -119,8 +124,11 @@ reg [3:0]  reset_count = 15;
 assign ioport_0 = reset_count == 0; // the top level uses this as CPU run
 assign ioport_1 = phase != P_IDLE;
 
-// One access of the CPU: bus_enable goes high for two clocks and low for one or
-// more. The CPU reads data_out at the end of the second clock.
+// One access of the CPU: bus_enable goes high for one clock and low for one or
+// more. The CPU reads data_out at the end of this clock. So data_out comes from
+// registers that are ready at its start: the place in the stream, and the byte of
+// the small memory, which is looked up with the early address as in a RAM. A byte
+// that is written is in entry_data one clock later, before the next look-up.
 reg  enable_before = 0;
 wire access = bus_enable && !enable_before;
 
@@ -151,22 +159,38 @@ endcase
 
 // The 24-bit memory.
 integer i;
-reg       hit;
-reg [5:0] hit_index;
-reg [7:0] hit_data;
+reg       find;
+reg [5:0] find_index;
+reg [7:0] find_data;
 always @* begin
-  hit = 0;
-  hit_index = 0;
-  hit_data = 0;
+  find = 0;
+  find_index = 0;
+  find_data = 0;
   for (i = 0; i < ENTRIES; i = i + 1)
-    if (i < entry_len && entry_address[i] == address) begin
-      hit = 1;
-      hit_index = hit_index | i;
-      hit_data = hit_data | entry_data[i];
+    if (i < entry_len && entry_address[i] == early_address) begin
+      find = 1;
+      find_index = find_index | i;
+      find_data = find_data | entry_data[i];
     end
+end
+reg       hit = 0;          // these belong to address
+reg [5:0] hit_index = 0;
+reg [7:0] hit_data = 0;
+always @(posedge raw_clk) begin
+  hit <= find;
+  hit_index <= find_index;
+  hit_data <= find_data;
 end
 
 wire at_next = phase == P_TEST && fetched && !write_enable && address == next;
+
+// What the CPU reads.
+always @* case (phase)
+  P_IDLE:  data_out = 8'hea;
+  P_SETUP: data_out = setup[index];
+  P_TEST:  data_out = at_next ? capture : hit_data;    // at_next: index is 0
+  default: data_out = capture;
+endcase
 
 always @(posedge raw_clk) begin
   enable_before <= bus_enable;
@@ -187,10 +211,9 @@ always @(posedge raw_clk) begin
       end
     end else begin
       case (phase)
-        P_IDLE: data_out <= 8'hea;
+        P_IDLE: ;
         P_SETUP:
           begin
-            data_out <= setup[index];
             index <= index + 1;
             if (index + 1 == setup_len) begin
               phase <= P_TEST;
@@ -199,18 +222,12 @@ always @(posedge raw_clk) begin
           end
         P_TEST:
           if (at_next) begin
-            data_out <= capture;    // index is 0
             index <= 1;
             phase <= P_CAPTURE;
-          end else begin
-            data_out <= hit_data;
+          end else
             fetched <= 1;
-          end
         P_CAPTURE:
-          begin
-            data_out <= capture;
-            if (index != 18) index <= index + 1;
-          end
+          if (index != 18) index <= index + 1;
       endcase
     end
   end

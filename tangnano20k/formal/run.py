@@ -172,13 +172,13 @@ def build_spec():
 
 
 CORE = ('w65c832.v', 'addressing_mode.v', 'reg_mode.v', 'addressing_mode.vinc', 'reg_mode.vinc')
-CUT = ('assign cpu_enable = !mem_bus_enable || waited;', "assign cpu_enable = 1'b1;")
-CUT_DEBUG = ('assign cpu_enable = (!mem_bus_enable || waited) && !dbg_hold;', CUT[1])
+# With the bus model of these proofs all addresses are fast: cpu_enable is 1 by itself. In the proof of the
+# block moves with dbg_stop, the core must not be held before the first instruction.
+CUT_DEBUG = ('assign cpu_enable = (!mem_bus_enable || waited || mem_bus_fast) && !dbg_hold;', "assign cpu_enable = 1'b1;")
 BOOT_CHECK = ('memory_bus #(', '''always @* a_result: assert (state == STATE_RESET && !mem_bus_enable &&
   !mem_write_enable && mem_bus_reset && !nmi_pending && irq_masked);
 
 memory_bus #(''')
-REAL_CLOCK = ('fv_step', 'fv_boot', 'fv_hold')      # designs with the real clock enable
 DEBUG = {'fv_hold': 'fv_hold', 'fv_move_stop': 'fv_move'}  # designs with DEBUG_PORT -> harness
 NOT_MAIN = {'leds_value', 'column_value', 'count', 'waited', 'nmi_last', 'nmi_pending'}
 
@@ -205,10 +205,9 @@ def build_design(top, out, mutate=None):
             text = text.replace(mutate[1], mutate[2])
         if f == 'w65c832.v':
             main = write_regs(text, out)
-            if top not in REAL_CLOCK:
-                cut = CUT_DEBUG if top in DEBUG else CUT
-                assert text.count(cut[0]) == 1
-                text = text.replace(*cut)
+            if top == 'fv_move_stop':
+                assert text.count(CUT_DEBUG[0]) == 1
+                text = text.replace(*CUT_DEBUG)
             if top == 'fv_boot':
                 assert text.count(BOOT_CHECK[0]) == 1
                 text = text.replace(*BOOT_CHECK)
@@ -234,7 +233,7 @@ def build_design(top, out, mutate=None):
 
 
 LEMMAS = [
-    ('clock and stall', 'registers hold between CPU steps'), ('clock and stall', 'a step on each clock, an access waits one'),
+    ('clock and stall', 'registers hold between CPU steps'), ('clock and stall', 'a step on each clock, a slow access waits one'),
     ('clock and stall', 'registers hold while the bus stalls'),
     ('reset', 'button_reset leads to RESET'), ('reset', 'RESET sets the registers'),
     ('reset', 'DELAY counts down'), ('reset', 'DELAY ends at 4000 or C000'),
@@ -245,14 +244,17 @@ LEMMAS = [
     ('WAI wait', 'waits with no request'), ('WAI wait', 'ends on irq or NMI'),
     ('STP and halt', 'only reset ends it'), ('STP and halt', 'halt button leads to HALTED'),
     ('reset', 'reset ends the wait clock'),
-    ('clock and stall', 'the memory gets the address one clock before the step'),
+    ('clock and stall', 'a slow part gets the address one clock before the step'),
+    ('clock and stall', 'RAM and ROM get the address and the data on the edge that starts the access'),
+    ('clock and stall', 'RAM gets each write one time'),
+    ('reset', 'reset and the halt button start no write'),
 ]
 
 
 HOLD_RULES = [
     'no register of the CPU changes', 'no CPU step', 'the bus stays idle',
     'an NMI edge is kept', 'a waiting NMI is kept', 'the CPU goes on at once after it', 'reset works',
-    'no hold anywhere else', 'dbg shows the registers',
+    'no hold anywhere else', 'dbg shows the registers', 'RAM gets no new access', 'dbg_mem_busy shows a write',
 ]
 
 
@@ -466,9 +468,10 @@ Proven, for ALL values of A X Y S D DBR PBR PC P and of every byte read:
     instruction; after SEI SEP a waiting one is still taken; RTI counts at once; no second
     entry before the handler clears I. No relation of irq_masked and I is assumed.
   - WAI and STP: any waiting time. NMI: an edge on any raw_clk is kept until it is taken, once.
-  - The CPU makes a step on each raw_clk. Only a step that started a bus access waits, for
-    exactly one raw_clk. The memory gets one clock edge with the address before the step
-    that uses mem_read. The data at that step: see bus/run.py.
+  - The CPU makes a step on each raw_clk. Only a step that started a bus access to a part that
+    is not fast waits, for exactly one raw_clk. RAM and ROM get the address on the edge that
+    starts the access, and each write one time. All other parts get one clock edge with the address
+    before the step that uses mem_read. The data at that step: see bus/run.py.
   - A bus stall of any finite length, and the wait clock, change nothing.
   - With DEBUG_PORT: dbg_stop holds the CPU only before an instruction. Then no register
     changes, the bus is idle, an NMI edge is kept and reset works. A block move that is cut
@@ -476,7 +479,7 @@ Proven, for ALL values of A X Y S D DBR PBR PC P and of every byte read:
   - Decimal ADC/SBC: all operands, also invalid BCD. The rules agree with plain arithmetic
     for valid BCD.
 Assumed:
-  - Memory answers within one CPU step or raises bus_halt. irq and nmi are synchronous to
+  - Memory answers in the first clock (bus_fast), in the second one, or raises bus_halt. irq and nmi are synchronous to
     raw_clk. button_halt = 1. The start values of internal registers are free.
 Not proven:
   - memory_bus, RAM, ROM, UART, SPI, SD card, the I/O pins: see bus/run.py.

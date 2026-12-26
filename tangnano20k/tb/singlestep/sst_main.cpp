@@ -49,19 +49,18 @@ static Slot& slot(uint32_t a) {
 }
 static void mem_clear() { gen_++; used_ = 0; order_.clear(); writes_.clear(); stray_.clear(); bus_ops_ = 0; }
 
-extern "C" int sst_read(int address) {
+extern "C" int sst_peek(int address) { return slot((uint32_t)address & 0xffffff).val; }
+extern "C" void sst_read(int address) {
   Slot& s = slot((uint32_t)address & 0xffffff);
   bus_ops_++;
   if (!s.init && !s.written) stray_.push_back(s.addr);
-  return s.val;
 }
 extern "C" void sst_write(int address, int data) {
   Slot& s = slot((uint32_t)address & 0xffffff);
   bus_ops_++;
   s.val = (uint8_t)data;
-  // The model sees each write of the CPU on 2 raw clocks.
-  std::pair<uint32_t, uint8_t> w(s.addr, s.val);
-  if (order_.empty() || order_.back() != w) order_.push_back(w);
+  // A write that comes two times is an error (WRITE_ORDER).
+  order_.emplace_back(s.addr, s.val);
   if (!s.written) { s.written = 1; writes_.push_back(s.addr); }
 }
 
@@ -204,7 +203,7 @@ static Result exec(Vsst_top* top, const State& in, const State& fi) {
     Slot& s = slot((in.pbr << 16) | ((in.pc + 1) & 0xffff)); s.val = 0xea; s.init = 1;
   }
   bool stops = op == 0xdb || op == 0xcb;     // STP, WAI
-  // Limits in raw clocks (1 or 2 per CPU state).
+  // Limits in raw clocks (1 per CPU state).
   long max = 600;
   if (op == 0x44 || op == 0x54) max += 16L * (in.a + 1);
   if (stops) max = 300;

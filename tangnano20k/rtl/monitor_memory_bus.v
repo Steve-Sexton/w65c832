@@ -7,10 +7,13 @@
 //   0x00C000 to 0x00FFFF  program and vectors, 16 KB. The CPU cannot write it
 //   0x010000 to 0xFFFFFF  SD card, as in the system design
 //
+// The block RAM takes the address of the CPU one clock early, as in memory_bus.v, so the
+// CPU does not wait for it (bus_fast).
+//
 // The second port (dbg_*) reaches only the block RAM. It has no wire to the
 // peripherals or the SD card, so it cannot change them. It can also write the program.
-// dbg_data_out comes one clock after the address. It is not valid when the CPU wrote
-// memory in the clock of the address.
+// dbg_data_out comes one clock after the address. It is not valid when early_write was 1
+// in the clock of the address: the CPU wrote memory on the same edge.
 //
 // The memory is 20 blocks of 2 KB, each one byte wide (see the README about 1 bit wide
 // blocks). The files are <ROM_FILE>_<block>.txt, block 08 to 15 and 24 to 31.
@@ -26,6 +29,10 @@ module memory_bus
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -58,11 +65,13 @@ module memory_bus
 );
 
 wire bank_0 = address[23:16] == 0;
+wire early_bank_0 = early_address[23:16] == 0;
 wire is_io  = bank_0 && address[15:14] == 2;
 wire is_sd  = !bank_0;
+assign bus_fast = bank_0 && !is_io;
 
 // Block number of an address: RAM ignores bit 13.
-wire [4:0] block_a = { address[15:14], address[13] && address[15:14] != 0, address[12:11] };
+wire [4:0] block_a = { early_address[15:14], early_address[13] && early_address[15:14] != 0, early_address[12:11] };
 wire [4:0] block_b = { dbg_address[15:14], dbg_address[13] && dbg_address[15:14] != 0, dbg_address[12:11] };
 wire write_b = dbg_write && dbg_address[23:16] == 0;
 
@@ -89,9 +98,9 @@ generate
     if (i < 4)
       monitor_ram ram_0(
         .clk       (raw_clk),
-        .address_a (address[10:0]),
-        .data_a    (data_in),
-        .write_a   (write_enable && bank_0 && block_a == i),
+        .address_a (early_address[10:0]),
+        .data_a    (early_data_in),
+        .write_a   (early_write && early_bank_0 && block_a == i),
         .out_a     (out_a[i]),
         .address_b (dbg_address[10:0]),
         .data_b    (dbg_data_in),
@@ -101,7 +110,7 @@ generate
     else if ((i >= 8 && i < 16) || i >= 24)
       monitor_ram #(.FILE ({ ROM_FILE, "_", 8'd48 + i[7:0] / 8'd10, 8'd48 + i[7:0] % 8'd10, ".txt" })) ram_0(
         .clk       (raw_clk),
-        .address_a (address[10:0]),
+        .address_a (early_address[10:0]),
         .data_a    (8'd0),
         .write_a   (1'b0),
         .out_a     (out_a[i]),

@@ -1277,7 +1277,7 @@ function in_model_writes(input [23:0] a);
 endfunction
 
 task compare_all;
-  integer i, k;
+  integer i;
   begin
     fmask = 0; mem_bad = 0; mem_extra = 0;
     if (go != mo) fmask[F_OUT] = 1;
@@ -1299,20 +1299,15 @@ task compare_all;
           mem_bad = mem_bad + 1;
         end
       for (i = 0; i < dw_n; i = i + 1)
-        // (the bus model sees each CPU write on two raw_clk edges: count once)
-        if (!in_model_writes(dw_a[i]) && (i == 0 || dw_a[i] != dw_a[i-1] || dw_d[i] != dw_d[i-1])) begin
+        if (!in_model_writes(dw_a[i])) begin
           if (mem_extra < 4) mem_extra_i[mem_extra] = i;
           mem_extra = mem_extra + 1;
         end
       if (mem_bad || mem_extra) fmask[F_MEM] = 1;
-      // The order of the writes (each one is in the log on two raw_clk edges).
-      k = 0;
+      // The order and the number of the writes. A byte that is written two times is an error.
       for (i = 0; i < dw_n; i = i + 1)
-        if (i == 0 || dw_a[i] != dw_a[i-1] || dw_d[i] != dw_d[i-1]) begin
-          if (k < mw_n && dw_a[i] != mw_a[k]) fmask[F_ORD] = 1;
-          k = k + 1;
-        end
-      if (k != mw_n) fmask[F_ORD] = 1;
+        if (i < mw_n && dw_a[i] != mw_a[i]) fmask[F_ORD] = 1;
+      if (dw_n != mw_n) fmask[F_ORD] = 1;
     end
   end
 endtask
@@ -1961,8 +1956,8 @@ endmodule
 // ======================================================================
 // Memory bus model: same module name and ports as rtl/memory_bus.v, so
 // rtl/w65c832.v binds to it. Full 24-bit address; data from tb_65832's
-// memory (rd / bus_write). Timing as rtl/ram.v: one synchronous port on
-// raw_clk, a write cycle does not update data_out.
+// memory (rd / bus_write). An address with an odd number of 1 bits is slow, all
+// others are fast, so the bytes of an operand are both.
 // ======================================================================
 module memory_bus
 #(parameter ROM_FILE = "unused",
@@ -1973,10 +1968,14 @@ module memory_bus
 (
   input [23:0] address,
   input  [7:0] data_in,
-  output reg [7:0] data_out,
+  output [7:0] data_out,
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -2031,9 +2030,20 @@ assign sd_card_di = 1, sd_card_clk = 0, sd_card_cs = 1;
 `ifdef SYS_CPU
 assign vid_en = 0, vid_we = 0, vid_addr = 0, vid_wdata = 0;
 `endif
-initial data_out = 8'h00;
+// Fast addresses are as RAM and ROM on the chip: the edge that starts an access has the early
+// address and does the write, and the data is there in the first clock. Slow addresses are as
+// the I/O registers: they see an access in its first clock, and the data is there in the next
+// one. In each other clock data_out is a wrong byte, so a CPU that takes data too early fails.
+reg       second = 0;              // not the first clock of an access
+reg [7:0] fast_data = 0, slow_data = 0;
+assign bus_fast = !(^address);
+assign data_out = !bus_enable || write_enable || !(bus_fast || second) ? ~fast_data :
+                  bus_fast ? fast_data : slow_data;
 always @(posedge raw_clk) begin
-  if (write_enable) tb_65832.bus_write(address, data_in);
-  else data_out <= tb_65832.rd(address);
+  second <= bus_enable;
+  if (early_write && !(^early_address)) tb_65832.bus_write(early_address, early_data_in);
+  else if (bus_enable && write_enable && !bus_fast && !second) tb_65832.bus_write(address, data_in);
+  if (!early_write) fast_data <= tb_65832.rd(early_address);
+  if (bus_enable && !write_enable && !bus_fast) slow_data <= tb_65832.rd(address);
 end
 endmodule

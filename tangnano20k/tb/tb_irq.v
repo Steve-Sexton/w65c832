@@ -294,7 +294,7 @@ always @(negedge clk) begin
 end
 
 // MVN/MVP: count writes into the destination window, raise IRQ at the trigger byte
-always @(posedge clk) if (running && dut.memory_bus_0.write_enable && !`CPU_CE) begin
+always @(posedge clk) if (running && dut.memory_bus_0.write_enable && !dut.memory_bus_0.second) begin   // one time for each access
   if (dut.memory_bus_0.address >= mv_dst_lo && dut.memory_bus_0.address < mv_dst_lo + 32)
     mv_writes[dut.memory_bus_0.address - mv_dst_lo] = mv_writes[dut.memory_bus_0.address - mv_dst_lo] + 1;
   if (dut.memory_bus_0.address == mv_trigger_addr) begin
@@ -983,10 +983,14 @@ module memory_bus
 (
   input [23:0] address,
   input  [7:0] data_in,
-  output reg [7:0] data_out,
+  output [7:0] data_out,
   input  bus_enable,
   input  write_enable,
   output bus_halt,
+  input [23:0] early_address,
+  input  [7:0] early_data_in,
+  input  early_write,
+  output bus_fast,
   input  clk,
   input  raw_clk,
   output speaker_p,
@@ -1045,11 +1049,23 @@ reg hook_irq = 1'b0, hook_nmi = 1'b0;   // bench hook (tb_irq drives them)
 assign irq = mem[17'h000F8][0] | hook_irq;
 assign nmi = mem[17'h000FC][0] | hook_nmi;
 integer bad_bank = 0;
-initial data_out = 8'h00;
+// Fast addresses are as RAM and ROM on the chip: the edge that starts an access has the early
+// address and does the write, and the data is there in the first clock. Slow addresses are as
+// the I/O registers: they see an access in its first clock, and the data is there in the next
+// one. In each other clock data_out is a wrong byte, so a CPU that takes data too early fails.
+// An address with an odd number of 1 bits is slow.
+reg       second = 0;              // not the first clock of an access
+reg [7:0] fast_data = 0, slow_data = 0;
+assign bus_fast = !(^address);
+assign data_out = !bus_enable || write_enable || !(bus_fast || second) ? ~fast_data :
+                  bus_fast ? fast_data : slow_data;
 always @(posedge raw_clk) begin
-  if (write_enable) mem[address[16:0]] <= data_in;
-  else data_out <= mem[address[16:0]];
-  if ((bus_enable || write_enable) && address[23:17] != 0) begin
+  second <= bus_enable;
+  if (early_write && !(^early_address)) mem[early_address[16:0]] <= early_data_in;
+  else if (bus_enable && write_enable && !bus_fast && !second) mem[address[16:0]] <= data_in;
+  if (!early_write) fast_data <= mem[early_address[16:0]];
+  slow_data <= mem[address[16:0]];
+  if ((bus_enable || write_enable) && !second && address[23:17] != 0) begin
     if (bad_bank < 5) $display("FAIL: memory model: access outside banks 0-1 at %06x", address);
     bad_bank = bad_bank + 1;
   end

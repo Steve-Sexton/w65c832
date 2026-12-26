@@ -11,7 +11,7 @@
 //SEE MULTIPLIER: 64 multiplier_0.s_product 64 multiplier_0.s_operands 64 multiplier_0.s_operands_1 64 multiplier_0.s_operands_0 1 multiplier_0.write 4 multiplier_0.address 8 multiplier_0.data_in 1 multiplier_0.reset
 wire f_step, f_first, f_init;
 `ANYRARE(12, f_restart, raw_clk)
-bus_rules #(.HALTS(0)) f_rules (.clk(raw_clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(write_enable), .halt(1'b0),
+bus_rules #(.HALTS(0)) f_rules (.clk(raw_clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(write_enable), .halt(1'b0), .fast(1'b0),
   .address({ 18'd0, address }), .data(data_in), .step(f_step), .first(f_first), .stopped(), .init(f_init));
 wire f_read = enable && !write_enable;
 

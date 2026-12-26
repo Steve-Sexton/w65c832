@@ -1,6 +1,7 @@
 // tb_memory_bus: src/memory_bus.v with sd_card.v and the SD card model.
-// The bus is driven like the CPU does it: data is taken two raw clocks after the
-// access starts, or two, four ... later while bus_halt = 1. The next access can
+// The bus is driven like the CPU does it: the early signals are in the clock before the
+// access. Data of RAM and ROM is taken one raw clock after the access starts. Data of all
+// other parts is taken after two, or two, four ... later while bus_halt = 1. The next access can
 // start after one raw clock. The runner writes bus_rom.txt (byte i = i*37 + (i>>8)) and
 // sd_image.txt (byte i = i*7 + (i>>9)*13 + 1, 256 KB).
 `timescale 1ns/1ps
@@ -11,12 +12,17 @@ always #18.518 clk = ~clk;
 reg [23:0] addr = 0;
 reg [7:0] din = 0;
 reg bus_enable = 0, we = 0, reset = 1, card_in = 1;
+reg [23:0] early_addr = 0;
+reg [7:0] early_din = 0;
+reg early_we = 0;
+wire fast;
 wire [7:0] dout;
 wire halt, sd_mosi, sd_sclk, sd_cs, card_miso;
 wire io0;
 
 memory_bus #(.ROM_FILE("bus_rom.txt"), .UART_CLKS_PER_BIT(234)) dut (
   .address(addr), .data_in(din), .data_out(dout), .bus_enable(bus_enable), .write_enable(we),
+  .early_address(early_addr), .early_data_in(early_din), .early_write(early_we), .bus_fast(fast),
   .bus_halt(halt), .clk(clk), .raw_clk(clk), .ioport_0(io0), .button_0(1'b1), .spi_miso_0(1'b1),
   .spi_miso_1(1'b1), .uart_rx_0(1'b1), .sd_card_di(sd_mosi), .sd_card_do(card_in ? card_miso : 1'b1),
   .sd_card_clk(sd_sclk), .sd_card_cs(sd_cs), .reset(reset));
@@ -36,12 +42,20 @@ function [7:0] rom_b(input [11:0] i); rom_b = i * 37 + (i >> 8); endfunction
 function [7:0] sd_b(input [23:0] i); sd_b = i[17:0] * 7 + i[17:9] * 13 + 1; endfunction
 
 task cpu_edge; @(posedge clk); endtask                    // a CPU step without an access
-task access_edge; repeat (2) @(posedge clk); endtask      // a step in an access
+task access_edge; repeat (addr <= 24'h007fff ? 1 : 2) @(posedge clk); endtask    // a step in an access
+// The edge that starts an access. The early signals are there one clock before it.
+task start(input [23:0] a, input [7:0] v, input write);
+  begin
+    early_addr <= a; early_din <= v; early_we <= write;
+    cpu_edge; addr <= a; din <= v; we <= write; bus_enable <= 1; early_we <= 0;
+    #1;
+  end
+endtask
 
 integer halted;
 task bus_read(input [23:0] a, output [7:0] d);
   begin
-    cpu_edge; addr <= a; we <= 0; bus_enable <= 1;
+    start(a, ~din, 0);
     halted = 0;
     access_edge;
     while (halt && halted < 500000) begin halted = halted + 1; access_edge; end
@@ -52,7 +66,7 @@ endtask
 task bus_write(input [23:0] a, input [7:0] v);
   integer g;
   begin
-    cpu_edge; addr <= a; din <= v; we <= 1; bus_enable <= 1;
+    start(a, v, 1);
     g = 0;
     access_edge;
     while (halt && g < 500000) begin g = g + 1; access_edge; end
@@ -72,7 +86,7 @@ always @(posedge clk) begin
   end
 end
 
-integer i, j, bad, bad_en, bad_halt, reads0, pages;
+integer i, j, bad, bad_en, bad_fast, bad_halt, reads0, pages;
 reg [7:0] v, v2;
 reg [23:0] a;
 
@@ -88,19 +102,28 @@ end
 initial begin
   repeat (10) @(posedge clk);
   // ---- write enables and pager enable: every bank 0 address and the same offsets in upper banks ----
-  we = 1; bus_enable = 1; bad_en = 0;
+  we = 1; bus_enable = 1; early_we = 1; bad_en = 0; bad_fast = 0;
   for (j = 0; j < 4; j = j + 1)
     for (i = 0; i < 65536; i = i + 1) begin
-      addr = { (j == 0) ? 8'h00 : (j == 1) ? 8'h01 : (j == 2) ? 8'h80 : 8'hff, i[15:0] }; #1;
+      addr = { (j == 0) ? 8'h00 : (j == 1) ? 8'h01 : (j == 2) ? 8'h80 : 8'hff, i[15:0] };
+      early_addr = addr; #1;
+      if (fast !== (j == 0 && i < 16'h8000)) bad_fast = bad_fast + 1;
       if (dut.ram_write_enable !== (j == 0 && i < 16'h4000)) bad_en = bad_en + 1;
       if (dut.peripherals_write_enable !== (j == 0 && i >= 16'h8000 && i < 16'hc000)) bad_en = bad_en + 1;
       if (dut.peripherals_enable !== (j == 0 && i >= 16'h8000 && i < 16'hc000)) bad_en = bad_en + 1;
       if (dut.flash_rom_enable !== (j != 0 || i >= 16'hc000)) bad_en = bad_en + 1;
     end
   check(bad_en == 0, "write enables and enables: RAM only 0x0000-0x3FFF, I/O only 0x8000-0xBFFF, SD 0xC000 up");
+  check(bad_fast == 0, "no wait clock only for 0x0000-0x7FFF: RAM and ROM");
+  // the early address chooses only the RAM and ROM byte: the data belongs to the present address
+  bad_fast = 0; early_we = 0; early_addr = 24'h000000; addr = 24'h008008; #1;
+  if (fast !== 1'b0 || dut.data_out !== dut.peripherals_data_out) bad_fast = bad_fast + 1;
+  early_addr = 24'h008008; addr = 24'h000000; #1;
+  if (fast !== 1'b1 || dut.data_out !== dut.ram_data_out) bad_fast = bad_fast + 1;
+  check(bad_fast == 0, "the choice of the read data uses the present address, not the early one");
   we = 0; bad_en = 0;
   for (i = 0; i < 20; i = i + 1) begin
-    addr = edges[i]; #1;
+    addr = edges[i]; early_addr = edges[i]; #1;
     if (dut.ram_write_enable !== 0 || dut.peripherals_write_enable !== 0) bad_en = bad_en + 1;
   end
   bus_enable = 0; #1;
