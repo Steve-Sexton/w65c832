@@ -29,7 +29,7 @@ module memory_bus
 (
   input [23:0] address,
   input  [7:0] data_in,
-  output reg [7:0] data_out,        // no register: see "One access of the CPU"
+  output [7:0] data_out,
   input  bus_enable,
   input  write_enable,
   output bus_halt,
@@ -184,13 +184,11 @@ end
 
 wire at_next = phase == P_TEST && fetched && !write_enable && address == next;
 
-// What the CPU reads.
-always @* case (phase)
-  P_IDLE:  data_out = 8'hea;
-  P_SETUP: data_out = setup[index];
-  P_TEST:  data_out = at_next ? capture : hit_data;    // at_next: index is 0
-  default: data_out = capture;
-endcase
+// What the CPU reads. (An assign: a simulator does not start an always @* before one of
+// its inputs changes, so the first bytes after power-up would have no value.)
+assign data_out = phase == P_IDLE ? 8'hea :
+                  phase == P_SETUP ? setup[index] :
+                  phase == P_TEST && !at_next ? hit_data : capture;    // at_next: index is 0
 
 always @(posedge raw_clk) begin
   enable_before <= bus_enable;
