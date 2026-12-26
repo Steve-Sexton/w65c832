@@ -148,7 +148,7 @@ are approximate.
 | Suite | Result | Time |
 |---|---|---|
 | `formal/run.py` | PASS, 3940 tasks | 12 to 19 min |
-| `formal/bus/run.py` | PASS, 123 properties, 146 planted defects | 8 to 14 min |
+| `formal/bus/run.py` | 136 properties proven, 171 of 173 planted defects caught. The simulation does not find 2 defects of `sd_cache`, also without the send buffer and the multiplier | 8 to 14 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
@@ -195,7 +195,7 @@ python formal/bus/run.py
 
 **Needs:** OSS CAD Suite.
 
-**Checks:** `memory_bus`, RAM, ROM, UART, SPI, the registers, both SD card readers
+**Checks:** `memory_bus`, RAM, ROM, UART and its send buffer, multiplier, SPI, the registers, both SD card readers
 and the bus side of the CPU. It has three parts:
 
 1. A proof for runs of any length (induction).
@@ -390,9 +390,9 @@ Verilator: `tb/fast_build.py` compiles the same testbench to a program, 5 to 20 
 | Command | What must happen |
 |---|---|
 | `python formal/run.py` | 55 mutations fail (part of the normal run) |
-| `python formal/bus/run.py` | 146 defects fail (part of the normal run) |
-| `python tb/run_board_tb.py <vectors>` | 6 driver defects, 9 clock defects, 20 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
-| `python tb/run_cpu_tests.py --mutants` | 32 broken copies are caught. Runs only the mutants |
+| `python formal/bus/run.py` | 173 defects fail (part of the normal run) |
+| `python tb/run_board_tb.py <vectors>` | 6 driver defects, 9 clock defects, 25 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
+| `python tb/run_cpu_tests.py --mutants` | 50 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
 

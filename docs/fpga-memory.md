@@ -1,6 +1,6 @@
 # Tang Nano 20K: memory
 
-**Short answer:** the `system` design uses 5 of 46 block RAMs. 41 are free. The HDMI
+**Short answer:** the `system` design uses 6 of 46 block RAMs. 40 are free. The HDMI
 design `monitor` uses the most: 44. Only 2 are free.
 The SDRAM and the SPI flash are not used.
 
@@ -8,8 +8,8 @@ Units: KB = 1024 bytes. MB = 1024 KB. Kbit = 1024 bits. Mbit = 1024 Kbit.
 
 | Design | Block RAM used | Block RAM free | Distributed RAM used | Distributed RAM free |
 |---|---|---|---|---|
-| `system` | 5 of 46 (10.9%) | 41 (89.1%) | 0 of 648 (0.0%) | 648 (100.0%) |
-| `iotest` | 5 of 46 (10.9%) | 41 (89.1%) | 0 of 648 (0.0%) | 648 (100.0%) |
+| `system` | 6 of 46 (13.0%) | 40 (87.0%) | 0 of 648 (0.0%) | 648 (100.0%) |
+| `iotest` | 6 of 46 (13.0%) | 40 (87.0%) | 0 of 648 (0.0%) | 648 (100.0%) |
 | `cputest` | 32 of 46 (69.6%) | 14 (30.4%) | 0 of 648 (0.0%) | 648 (100.0%) |
 | `sst` | 0 of 46 (0.0%) | 46 (100.0%) | 84 of 648 (13.0%) | 564 (87.0%) |
 | `monitor` | 44 of 46 (95.7%) | 2 (4.3%) | 24 of 648 (3.7%) | 624 (96.3%) |
@@ -53,7 +53,8 @@ are a 9th bit for each byte. A block that is only partly filled is still used.
 | `system`, `iotest` | RAM, 4 KB | 2 | 36 Kbit | 32 Kbit |
 | | ROM, 4 KB | 2 | 36 Kbit | 32 Kbit |
 | | SD card buffer, 4 pages of 512 bytes | 1 | 18 Kbit | 16 Kbit |
-| | **Total** | **5** | **90 Kbit** | **80 Kbit** |
+| | Send buffer of the serial port, 2 KB | 1 | 18 Kbit | 16 Kbit |
+| | **Total** | **6** | **108 Kbit** | **96 Kbit** |
 | `cputest` | RAM, 64 KB (32 parts of 2 KB) | 32 | 576 Kbit | 512 Kbit |
 | `sst` | Nothing | 0 | 0 | 0 |
 | `monitor` | RAM, 8 KB | 4 | 72 Kbit | 64 Kbit |
@@ -121,13 +122,13 @@ still build and meet the timing: 67.5 MHz for `system` and `iotest`, 27 MHz for 
 
 | Design | Free blocks | More block RAM that fits |
 |---|---|---|
-| `system`, `iotest` | 41 | 82 KB |
+| `system`, `iotest` | 40 | 80 KB |
 | `cputest` | 14 | 28 KB (92 KB in total, so 128 KB does not fit) |
 | `sst` | 46 | 92 KB |
 | `monitor` | 2 | 4 KB |
 
 - In `system`, RAM and ROM can each grow from 4 KB to 16 KB and stay in their
-  address windows. This needs 12 more blocks (17 used, 29 free). It also needs
+  address windows. This needs 12 more blocks (18 used, 28 free). It also needs
   changes in `ram.v`, `rom.v`, `memory_bus.v` and `build.py` (ROM size limit).
 - The SDRAM (8 MB) is much larger. It needs a controller. This project does not
   have one.

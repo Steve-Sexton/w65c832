@@ -87,7 +87,8 @@ pin 53, and a screen drives the same wire of the cable.
 | LEDs 1 to 4 | PORT1 bits 0 to 3 (0x800a) |
 | LED 5 | SD card selected |
 | Color LED (WS2812, pin 79) | Registers 0x8014 to 0x8016. See below |
-| USB serial port | 115200 baud, 8N1 |
+| USB serial port | 115200 baud, 8N1. 2048 bytes can wait to be sent: see [the bits of 0x800D](../README.md#peripheral-registers) |
+| Multiplier | 32 x 32 bits at 0x8020, see [the registers](../README.md#peripheral-registers) |
 | Pins 27, 28 | IRQ and NMI, low = request. See below |
 | Pin 53 | Program select. Low at reset = start from the SD card (0xC000), not from ROM (0x4000) |
 

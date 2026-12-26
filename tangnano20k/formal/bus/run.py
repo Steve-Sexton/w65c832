@@ -278,6 +278,9 @@ Proven for runs of any length, from power-up (induction over one clock):
                read back and drive rgb, and a reset sets them to 0.
                All 37 notes: the period is right to 3 clocks at 12 MHz (the default CLOCK), and a new
                note starts within its half period. After reset the tone is off.
+  uart_buffer  2048, 16 and 2 bytes. No byte is lost, doubled or out of order. Also through the registers.
+  multiplier   the product of any two operands. A read of it never begins before it is ready. The proof has the
+               steps "A times 8 bits" and "sum of the four": the simulation also compares with the operator *.
   sd_card      At 12 MHz (default) and 67.5 MHz. 512 byte buffer, real shift register and delays.
                The CPU gets the byte of the card at its address, for any address and card content. Commands, order, 80 clocks before CS.
   sd_cache     The same for the reader with SECTORS sectors: 4 at 67.5 and 12 MHz, and 2 at 12 MHz. Also: the CPU

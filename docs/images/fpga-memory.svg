@@ -18,7 +18,7 @@
 <rect x="155" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="170" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="185" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
-<rect x="200" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="200" y="118" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="215" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="230" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="245" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
@@ -59,16 +59,16 @@
 <rect x="770" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="785" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="800" y="118" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
-<text x="830" y="127" font-size="14" fill="#0f172a" font-weight="bold">5 used (10.9%)</text>
-<text x="830" y="146" font-size="14" fill="#0f172a">41 free (89.1%)</text>
-<text x="125" y="155" font-size="13" fill="#0f172a">RAM 4 KB (2 blocks), ROM 4 KB (2), SD buffer 2 KB (1). Data: 80 Kbit.</text>
+<text x="830" y="127" font-size="14" fill="#0f172a" font-weight="bold">6 used (13.0%)</text>
+<text x="830" y="146" font-size="14" fill="#0f172a">40 free (87.0%)</text>
+<text x="125" y="155" font-size="13" fill="#0f172a">RAM 4 KB (2 blocks), ROM 4 KB (2), SD buffer 2 KB (1), send buffer 2 KB (1). Data: 96 Kbit.</text>
 <text x="30" y="188" font-size="15" fill="#0f172a" font-weight="bold">iotest</text>
 <rect x="125" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="140" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="155" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="170" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="185" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
-<rect x="200" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
+<rect x="200" y="174" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="215" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="230" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="245" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
@@ -109,9 +109,9 @@
 <rect x="770" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="785" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
 <rect x="800" y="174" width="13" height="18" fill="#dcfce7" stroke="#15803d" stroke-width="1"/>
-<text x="830" y="183" font-size="14" fill="#0f172a" font-weight="bold">5 used (10.9%)</text>
-<text x="830" y="202" font-size="14" fill="#0f172a">41 free (89.1%)</text>
-<text x="125" y="211" font-size="13" fill="#0f172a">Same as system: RAM 4 KB (2), ROM 4 KB (2), SD buffer (1). Data: 80 Kbit.</text>
+<text x="830" y="183" font-size="14" fill="#0f172a" font-weight="bold">6 used (13.0%)</text>
+<text x="830" y="202" font-size="14" fill="#0f172a">40 free (87.0%)</text>
+<text x="125" y="211" font-size="13" fill="#0f172a">Same as system: RAM 4 KB (2), ROM 4 KB (2), SD buffer (1), send buffer (1). Data: 96 Kbit.</text>
 <text x="30" y="244" font-size="15" fill="#0f172a" font-weight="bold">cputest</text>
 <rect x="125" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>
 <rect x="140" y="230" width="13" height="18" fill="#15803d" stroke="#14532d" stroke-width="1"/>

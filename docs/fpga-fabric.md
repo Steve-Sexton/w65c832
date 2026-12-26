@@ -6,8 +6,8 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 
 - The four designs of `python build.py` are `system`, `cputest`, `sst` and `iotest`. The [HDMI
   designs](#hdmi-designs) have their own section.
-- Three of the four use about one third of the LUT4 places or less.
-- `system` uses 31% of LUT4 and 6% of flip-flops.
+- Three of the four use less than half of the LUT4 places.
+- `system` uses 42% of LUT4 and 8% of flip-flops. The multiplier and the send buffer need about 2,290 LUT4 of it.
 - `sst` is the largest of the four: 51% of LUT4.
 - `cputest` uses the most block RAM of the four: 32 of 46 blocks.
 - `system` and `iotest` use one PLL each. `cputest` and `sst` use none. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
@@ -60,10 +60,10 @@ What is inside the LUT4 line:
 
 | Design | Logic LUTs | ALU | LUT RAM (8 each) | LUT4 line |
 |---|---|---|---|---|
-| system | 4,850 | 1,494 | 0 | 6,344 |
+| system | 6,262 | 2,368 | 0 | 8,630 |
 | cputest | 5,225 | 1,524 | 0 | 6,749 |
 | sst | 8,061 | 1,740 | 672 | 10,473 |
-| iotest | 5,168 | 1,902 | 0 | 7,070 |
+| iotest | 6,587 | 2,746 | 0 | 9,333 |
 
 At commit `33fb1b9`, the logic LUT number of all four designs agreed with a separate yosys count.
 
@@ -75,19 +75,19 @@ Percent values are rounded to the nearest whole number. The tool report rounds d
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 6,344 | 31% | 14,392 | 69% |
+| system | 8,630 | 42% | 12,106 | 58% |
 | cputest | 6,749 | 33% | 13,987 | 67% |
 | sst | 10,473 | 51% | 10,263 | 49% |
-| iotest | 7,070 | 34% | 13,666 | 66% |
+| iotest | 9,333 | 45% | 11,403 | 55% |
 
 ### Flip-flops (total 15,552)
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 945 | 6% | 14,607 | 94% |
+| system | 1,261 | 8% | 14,291 | 92% |
 | cputest | 892 | 6% | 14,660 | 94% |
 | sst | 3,101 | 20% | 12,451 | 80% |
-| iotest | 1,328 | 9% | 14,224 | 91% |
+| iotest | 1,644 | 11% | 13,908 | 89% |
 
 In `sst`, 504 of the 3,101 are places that LUT RAM blocks.
 
@@ -95,10 +95,10 @@ In `sst`, 504 of the 3,101 are places that LUT RAM blocks.
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 1,494 | 10% | 14,058 | 90% |
+| system | 2,368 | 15% | 13,184 | 85% |
 | cputest | 1,524 | 10% | 14,028 | 90% |
 | sst | 1,740 | 11% | 13,812 | 89% |
-| iotest | 1,902 | 12% | 13,650 | 88% |
+| iotest | 2,746 | 18% | 12,806 | 82% |
 
 In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are usable.
 
@@ -115,19 +115,19 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Design | Used | Used % | Free | Free % |
 |---|---|---|---|---|
-| system | 5 | 11% | 41 | 89% |
+| system | 6 | 13% | 40 | 87% |
 | cputest | 32 | 70% | 14 | 30% |
 | sst | 0 | 0% | 46 | 100% |
-| iotest | 5 | 11% | 41 | 89% |
+| iotest | 6 | 13% | 40 | 87% |
 
 ### Wide muxes (used)
 
 | Design | LUT5 of 10,368 | LUT6 of 5,184 | LUT7 of 2,592 | LUT8 of 2,592 |
 |---|---|---|---|---|
-| system | 656 (6%) | 67 (1%) | 27 (1%) | 3 (under 1%) |
+| system | 590 (6%) | 60 (1%) | 25 (1%) | 3 (under 1%) |
 | cputest | 864 (8%) | 183 (4%) | 78 (3%) | 25 (1%) |
 | sst | 1,002 (10%) | 111 (2%) | 18 (1%) | 4 (under 1%) |
-| iotest | 725 (7%) | 70 (1%) | 25 (1%) | 4 (under 1%) |
+| iotest | 639 (6%) | 48 (1%) | 19 (1%) | 2 (under 1%) |
 
 ### Multipliers
 
@@ -191,7 +191,7 @@ The CPU in `monitor` also has a debug port. The CPU in the other designs does no
 
 Each row counts the module without its submodules.
 
-**The sum is not equal to the finished design** (6,344 LUT4, 1,494 ALU, 945 FF). This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
+**The sum is not equal to the finished design** (6,344 LUT4, 1,494 ALU, 945 FF). The table and these numbers are from before the send buffer and the multiplier. This table comes from yosys with the modules kept apart. The real build joins the modules and removes logic that is not necessary. The real build also adds ALU cells at the ends of carry chains. Use the table to compare modules, not as an exact cost.
 
 ## Clock speed
 
@@ -199,18 +199,19 @@ Crystal: **27 MHz**. A PLL makes **67.5 MHz** for `system` and `iotest`.
 
 | Design | Needs | Maximum (nextpnr estimate) | Margin |
 |---|---|---|---|
-| system | 67.5 MHz | 79.51 MHz | 18% |
-| iotest | 67.5 MHz | 83.93 MHz | 24% |
+| system | 67.5 MHz | 82.76 MHz | 22% |
+| iotest | 67.5 MHz | 81.36 MHz | 20% |
 | cputest | 27 MHz | 66.92 MHz | 148% |
 | sst | 27 MHz | 76.84 MHz | 185% |
 
-Why 67.5 MHz: the maximum changes with the placement. So each design was placed 4 times: without a seed, and with seeds 1 to 3.
+Why 67.5 MHz: the maximum changes with the placement. So each design was placed 3 times: without a seed, and with seeds 2 and 3.
 
 | Design | Lowest | Highest | Lowest margin |
 |---|---|---|---|
-| system | 79.51 MHz | 85.94 MHz | 18% |
-| iotest | 79.94 MHz | 86.30 MHz | 18% |
+| system | 81.63 MHz | 84.26 MHz | 20% |
+| iotest | 78.22 MHz | 81.36 MHz | 15% |
 
+- In all of them the slowest path is in the CPU, not in the multiplier or the send buffer.
 - 67.5 MHz leaves a margin of more than 10% in all of them. A faster clock would use up this reserve.
 - nextpnr does not find the clock behind the PLL. `tang20k.sdc` gives it. `build.py` stops when the report does not
   say `at 67.50 MHz`.
@@ -224,9 +225,9 @@ Why 67.5 MHz: the maximum changes with the placement. So each design was placed 
 
 These statements come only from the numbers above.
 
-- `system` has 14,392 free LUT4 places. That is 2.3 times what it uses now.
-- `system` has 14,607 free flip-flops. That is 15 times what it uses now.
-- `system` has 41 free block RAM blocks. `cputest` has only 14.
+- `system` has 12,106 free LUT4 places. That is 1.4 times what it uses now.
+- `system` has 14,291 free flip-flops. That is 11 times what it uses now.
+- `system` has 40 free block RAM blocks. `cputest` has only 14.
 - One PLL is free in `system` and `iotest`. Both are free in `cputest` and `sst`. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
 - `sst` has the least free logic of the four: 10,263 LUT4 places. `monitor` has 7,369.
 
