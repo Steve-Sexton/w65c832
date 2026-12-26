@@ -6,7 +6,7 @@ together.
 
 The demo passed in simulation. It did not run on the real board yet.
 
-[Up](../../README.md)
+[Up](../README.md)
 
 ## What you see
 
@@ -30,7 +30,8 @@ glider that leaves on one side comes back on the other side.
 
 ## How to start it
 
-The design `monitor` must be on the board. Run this in `tangnano20k`:
+You need a Tang Nano 20K with the design `monitor`. [HDMI monitor](../../docs/hdmi-monitor.md) says how to build and load it.
+Run this in `tangnano20k`:
 
     python tools/monitor.py ../demos/life/life.asm
 
