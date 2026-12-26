@@ -95,6 +95,8 @@ SYSTEM_DEFECTS = [
      ".button_program_select (1'b1)", "reset"),
     ("Q has S1 and S2 exchanged", SYSTEM, "s2_down, s1_down, irq_waits,", "s1_down, s2_down, irq_waits,", "buttons"),
     ("the reset by the buttons needs no time", "rtl/buttons.v", "both_count == CLOCK - 1", "both_count == 5", "buttons"),
+    ("I/O is fast: the CPU does not wait", "rtl/monitor_memory_bus.v", "bus_fast = bank_0 && !is_io;",
+     "bus_fast = bank_0;", "typing"),
     ("the painter copies page 2 without gaps", "rtl/monitor_copy.v", "gap    <= 1;", "gap    <= 0;", "real page"),
 ]
 TOOL_DEFECT = "    if state.status != BREAK:\n        link.run()\n    return state", "    link.run()\n    return state"

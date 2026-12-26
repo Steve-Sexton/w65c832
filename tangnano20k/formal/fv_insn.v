@@ -2,7 +2,9 @@
 // STATE_FETCH_OP_0 to the next STATE_FETCH_OP_0.
 //
 // The bus model says that all addresses are fast, so one clock is one CPU step, as
-// for a program in RAM or ROM (fv_step.v proves that a wait clock changes nothing). For each task it replaces the f_*
+// for a program in RAM or ROM. The result is also right with wait clocks and bus halts:
+// fv_step.v proves that they change no register, and fv_wait.v that the step after them is the
+// same as without them, if it reads the same byte. For each task run.py replaces the f_*
 // constants by numbers, and gives the state and the mode flags as start values.
 module fv_insn (input clk, input irq, input nmi);
 

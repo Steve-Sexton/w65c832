@@ -31,6 +31,7 @@ Subfolder: [bus](bus/README.md) (proof of the memory bus and the parts on it).
 |---|---|
 | [`fv_insn.v`](fv_insn.v) | One instruction, or one interrupt entry, from any legal state |
 | [`fv_step.v`](fv_step.v) | The rest of the core for runs of any length, also with bus stalls |
+| [`fv_wait.v`](fv_wait.v) | Two copies of the core: a step after a wait clock or a bus halt is the same as without it |
 | [`fv_move.v`](fv_move.v) | MVN and MVP for each count, by induction |
 | [`fv_irq.v`](fv_irq.v) | What the I flag does to a waiting IRQ, on the specification |
 | [`fv_bcd.v`](fv_bcd.v) | Decimal rules of the specification against plain arithmetic |

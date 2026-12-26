@@ -183,14 +183,20 @@ DEBUG = {'fv_hold': 'fv_hold', 'fv_move_stop': 'fv_move'}  # designs with DEBUG_
 NOT_MAIN = {'leds_value', 'column_value', 'count', 'waited', 'nmi_last', 'nmi_pending'}
 
 
-def write_regs(rtl, out):
-    """regs.vh: every register of the main state machine, found in the source."""
+COPIES = {'fv_wait': ('a', 'b')}            # harness with two copies of the core -> their names
+
+
+def write_regs(rtl, out, copies):
+    """regs.vh: every register of the main state machine, found in the source. They are the
+    wire "main" for one core (dut), and main_a and main_b for two copies."""
     regs = [(m[2], int(m[1] or 0) + 1) for m in re.finditer(r'^reg +(?:\[(\d+):0\])? *(\w+)', rtl, re.M)]
     # X_next is the input of the register X, not a register.
     regs = [r for r in regs if r[0] not in NOT_MAIN and not r[0].endswith('_next')]
-    lines = [f'(* hierconn *) wire [{w - 1}:0] \\dut.{n} ;' for n, w in regs]
-    lines.append(f'localparam MAIN_BITS = {sum(w for _, w in regs)};')
-    lines.append('wire [MAIN_BITS-1:0] main = { ' + ', '.join(f'\\dut.{n} ' for n, _ in regs) + '};')
+    lines = [f'localparam MAIN_BITS = {sum(w for _, w in regs)};']
+    for c in copies:
+        lines += [f'(* hierconn *) wire [{w - 1}:0] \\{c}.{n} ;' for n, w in regs]
+        lines.append(f'wire [MAIN_BITS-1:0] main{"" if c == "dut" else "_" + c} = {{ '
+                     + ', '.join(f'\\{c}.{n} ' for n, _ in regs) + '};')
     (out / 'regs.vh').write_text('\n'.join(lines) + '\n')
     return {n for n, _ in regs}
 
@@ -204,7 +210,7 @@ def build_design(top, out, mutate=None):
             assert text.count(mutate[1]) == 1, (mutate, text.count(mutate[1]))
             text = text.replace(mutate[1], mutate[2])
         if f == 'w65c832.v':
-            main = write_regs(text, out)
+            main = write_regs(text, out, COPIES.get(top, ('dut',)))
             if top == 'fv_move_stop':
                 assert text.count(CUT_DEBUG[0]) == 1
                 text = text.replace(*CUT_DEBUG)
@@ -213,7 +219,7 @@ def build_design(top, out, mutate=None):
                 text = text.replace(*BOOT_CHECK)
         (out / f).write_text(text)
     spec = f'read_rtlil {q(build_spec())}; ' if top in ('fv_insn', 'fv_bcd', 'fv_irq') else ''
-    stall = {'fv_step': ' -DFV_STALL', 'fv_hold': ' -DFV_STALL', 'fv_insn': ' -DFV_OPCODE'}.get(top, '')
+    stall = {'fv_step': ' -DFV_STALL', 'fv_hold': ' -DFV_STALL', 'fv_wait': ' -DFV_STALL', 'fv_insn': ' -DFV_OPCODE'}.get(top, '')
     stall += ' -DDEBUG_PORT' if top in DEBUG else ''
     harness = DEBUG.get(top, top)
     core = ' '.join(q(out / f) for f in ('w65c832.v', 'addressing_mode.v', 'reg_mode.v'))
@@ -258,6 +264,14 @@ HOLD_RULES = [
 ]
 
 
+# With the number of clocks.
+WAIT_RULES = [
+    ('a step after the wait clock = a step with no wait', 1),
+    ('waited and bus_fast change no step', 1),
+    ('a step after a wait, a bus halt and a wait = a step with no wait', 4),
+]
+
+
 IRQ_RULES = [
     'CLI PLP REP: one more instruction, then the entry',
     'SEI SEP: a waiting IRQ is still taken, I = 1 in the pushed P',
@@ -272,6 +286,8 @@ def step_tasks():
                  {'f_sub': sub, 'f_e16': e16, 'f_e8': e8}, {})
             for sub, n in ((0, 'ADC'), (1, 'SBC')) for d, e16, e8 in ((2, 1, 1), (4, 1, 0), (8, 0, 1))]
     out += [Task('debug hold', f'hold: {n}', 'fv_hold', 'any', 2, {'f_rule': i}, {}) for i, n in enumerate(HOLD_RULES)]
+    out += [Task('wait and halt', f'wait: {n}', 'fv_wait', 'any', depth, {'f_rule': i}, {})
+            for i, (n, depth) in enumerate(WAIT_RULES)]
     out += [Task('IRQ and I flag', n, 'fv_irq', 'any', 2, {'f_rule': i}, {}) for i, n in enumerate(IRQ_RULES)]
     return out + [Task('reset', 'power-up starts in RESET', 'fv_boot', 'any', 0, {}, {})]
 
@@ -472,7 +488,11 @@ Proven, for ALL values of A X Y S D DBR PBR PC P and of every byte read:
     is not fast waits, for exactly one raw_clk. RAM and ROM get the address on the edge that
     starts the access, and each write one time. All other parts get one clock edge with the address
     before the step that uses mem_read. The data at that step: see bus/run.py.
-  - A bus stall of any finite length, and the wait clock, change nothing.
+  - A wait clock and a clock with bus_halt change no register of the main state machine. A wait
+    can have any finite length. The step after it has the same result as the step without a wait:
+    with the same registers, irq, nmi, buttons and byte read, the next value of each register
+    is the same for each value of waited and bus_fast (two copies of the core). Not compared:
+    waited itself, and count, which is only for debug LEDs.
   - With DEBUG_PORT: dbg_stop holds the CPU only before an instruction. Then no register
     changes, the bus is idle, an NMI edge is kept and reset works. A block move that is cut
     goes on with the rest of the same move. The other proofs are for DEBUG_PORT off.

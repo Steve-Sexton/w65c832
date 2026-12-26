@@ -30,8 +30,8 @@ import run_cpu_tests  # noqa: E402
 from slots import Pool  # noqa: E402
 
 CPU = ["w65c832.v", "addressing_mode.v", "reg_mode.v", "peripherals.v", "sd_card.v", "spi.v", "uart.v"]
-OTHER = ["tb/monitor_run.v", "rtl/monitor_values.v", "rtl/monitor_memory_bus.v", "tb/sd_card_model.v"]
-OWN = ["monitor_control.v", "buttons.v"]
+OTHER = ["tb/monitor_run.v", "rtl/monitor_values.v", "tb/sd_card_model.v"]
+OWN = ["monitor_control.v", "buttons.v", "monitor_memory_bus.v"]
 CARD = "@14010\nea\nea\n6b\n"
 KEY, OPCODE, BREAK, IRQ, NMI, COUNT = 1, 6, 7, 8, 9, 10
 
@@ -567,7 +567,7 @@ def buttons_job(folder, change=None):
     return failed or ([] if good else ["no result"]), good[1] if good else ""
 
 
-C, B = "monitor_control.v", "buttons.v"
+C, B, M = OWN
 MAIN, WAIT = "tb_control.asm", "tb_wait.asm"
 few = dict(kinds=(0, 1), step=20)
 # (what is wrong, (file, text, new text), test that must find it)
@@ -601,6 +601,7 @@ DEFECTS = [
     ("the opcode of the SD card is checked", (C, "&& is_new && block_ram", "&& is_new"), waiting),
     ("a reset lets a stopped CPU run", (C, "    counting <= 0;\n    steps <= 0;\n    seen <= 0;", "    running <= 1;\n    counting <= 0;\n    steps <= 0;\n    seen <= 0;"), waiting),
     ("a reset keeps the reason", (C, "      broke <= 0;\n      why <= 0;", ""), waiting),
+    ("the SD card is fast: the CPU does not wait", (M, "bus_fast = bank_0 && !is_io;", "bus_fast = !is_io;"), waiting),
     ("the old reset of the screen is missing", (C, "    first <= 1;\n", ""), same_job),
     ("the copy waits one clock", (C, "held && !fresh && !full && !look", "held && seen && !fresh && !full && !look"), same_job),
     ("no debounce", (B, "count == CLOCK / 100 - 1", "count == 3"), buttons_job),

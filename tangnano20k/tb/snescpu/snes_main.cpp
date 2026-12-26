@@ -10,8 +10,9 @@
 //
 // SNES model: RAM 7E0000-7FFFFF, 0000-1FFF of banks 00-3F/80-BF is its mirror,
 // LoROM at 8000-FFFF. $4210 bit 7 (vblank) changes every 128 raw clocks. It is
-// time based because the memory model sees each CPU read on 2 raw clocks. Other
-// I/O registers read 0 and ignore writes.
+// time based and does not count reads: the model sees each CPU read on 1 raw clock,
+// but it gets an address on each clock, also without a read. Other I/O registers
+// read 0 and ignore writes.
 //
 // The ROM runs its own start code once, up to test 0. Then each test starts from
 // that state (registers and RAM) with a new model, so a failed or hung test
