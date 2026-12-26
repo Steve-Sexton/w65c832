@@ -807,13 +807,13 @@ prints numbers on the serial port.
 
 | Simulated clocks, with the remainder | Shift and subtract | With the multiplier |
 |---|---|---|
-| One division by 10 | about 3610 | about 260 |
-| One division by 7 (33 bit constant) | about 3580 | about 310 |
-| One division by 1000000007 (33 bit constant, 30 shifts) | about 3110 | about 500 |
-| `test/print_decimal.asm` with 111 numbers | 2690429 | 384367 |
+| One division by 10 | about 2650 | about 215 |
+| One division by 7 (33 bit constant), old CPU | about 3580 | about 310 |
+| One division by 1000000007 (33 bit constant, 30 shifts), old CPU | about 3110 | about 500 |
+| `test/print_decimal.asm` with 111 numbers | 1981225 | 304822 |
 
-These clocks were measured before RAM and ROM got the address one clock early. All programs in RAM or
-ROM need fewer clocks now. The table was not measured again.
+Measured on 2026-12-26 with `tangnano20k/tb/bench/run.py`. The two lines with "old CPU" are from before RAM and
+ROM got the address one clock early. They were not measured again and need fewer clocks now.
 
 SPI clock: raw_clk / 2 with divisor 0, raw_clk / 2^(n + 2) with divisor n = 1
 to 7.
