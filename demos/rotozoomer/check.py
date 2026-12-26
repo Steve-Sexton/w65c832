@@ -14,10 +14,14 @@ The real PC tool (tools/monitor.py) loads the program into the complete monitor 
 Each comparison takes the picture for the HDMI encoder, all 6144 pixels, against the class Model
 below: Python numbers of 32 bits, 16.16. Exit code 0 only if all is right.
 
+The RAM of the simulation starts with 0, the RAM of a used board does not. So each job fills the 8 KB
+with other bytes before the reset. The program must set each variable itself.
+
 Needs OSS CAD Suite, g++ (or SST_GXX) and naken_asm (or NAKEN_ASM), as tb/run_lcd_tb.py does. Works in
 tangnano20k/tb/build/rotozoomer and deletes it after a pass.
 """
 import os
+import random
 import shutil
 import sys
 
@@ -39,6 +43,7 @@ MASK = 0xFFFFFFFF
 FRAMES, ANGLE = 0x20, 0x24              # addresses of variables in rotozoomer.asm, up to TURN
 PIXEL_CODE, PIXEL_STORE = 0x0400, 28    # the code of the line, and the STA to the SPI port in it
 CLOCK = 27000000
+OLD_RAM = random.Random(65832).randbytes(0x2000)  # the same bytes in each run
 SINES, ZOOMS, TEXTURE = make_tables.sines(), make_tables.zooms(), make_tables.texture()
 
 
@@ -94,7 +99,9 @@ class Demo:
         self.port = FastLink(os.path.join(folder, "fast.exe"))
         self.link = monitor.Link(self.port, self.text.extend, sleep=self.port.sleep)
         self.link.speed(5)
-        monitor.load(self.link, monitor.assemble(source, [HERE]))
+        self.link.stop()
+        self.link.write(0x0000, OLD_RAM)
+        monitor.load(self.link, monitor.assemble(source, [HERE]))   # with a reset at its end
         self.link.page(1)
         for _ in range(20):             # until page 2 is there, with a black LCD
             if not run_lcd_tb.window_errors(self.port.frame(), [run_lcd_tb.BLACK] * 6144):
@@ -242,7 +249,7 @@ def speed(demo, count):
 
 
 DEFECTS = [
-    ("the SPI clock is too slow: starts are lost", [("  stz SPI_DIV_0  ", "  lda.b #3\n  sta SPI_DIV_0  ")]),
+    ("the SPI clock is too slow: starts are lost", [("  stz SPI_DIV_0  ", "  lda.b #2\n  sta SPI_DIV_0  ")]),
     ("one step has no fraction, only its high 16 bits", [("  sta PIXEL_V            ; 16 SIN", "  and.l #0xffff0000\n  sta PIXEL_V")]),
     ("the store of V comes after the store of U", [
         ("STEP_V  equ 0x0403", "STEP_V  equ 0x040c"), ("STEP_U  equ 0x040f", "STEP_U  equ 0x0403"),
@@ -251,6 +258,7 @@ DEFECTS = [
     ("one pixel of each line has no start", [
         ("  sta CODE+SIZE*96\n", "  sta CODE+SIZE*96\n  lda.b #0xea            ; nop\n" +
          "".join("  sta CODE+SIZE*96-%d\n" % n for n in (1, 2, 3)))]),
+    ("a variable is not set after a reset", [("  stz ANGLE\n", "")]),
 ]
 
 

@@ -3,7 +3,7 @@
 A picture turns and zooms on the color LCD of page 2 (96 x 64 pixels). It shows the text `W65C832` on a
 blue board. It never stops.
 
-**State:** all tests pass in the simulation. It did not run on the real board.
+**State:** the demo passed in simulation and did not run on the real board yet.
 
 ## Start it
 
@@ -45,6 +45,9 @@ Two more tricks:
 - **Stores that overlap.** The top byte of U and the top byte of V make the address in the texture. Two 32 bit
   stores put them side by side. So no shift by 24 bits is necessary.
 
+**Three pixels have a wrong color. This is not a fault.** The program must start at 0x4000, and the texture
+is there too. So the first 3 pixels of the texture, at its top left corner, are the jump to the program.
+
 There is no multiplier and no division. Sine, cosine and zoom come from tables. Two short
 multiplications (10 steps of shift and add) are enough for a frame.
 
@@ -58,10 +61,15 @@ All numbers come from the simulation of the complete monitor design. The clocks 
 | Clocks for one frame | 943,216 (mean of 107 frames without a stop) |
 | Frames each second at 27 MHz | 28.63 |
 
-**No pixel is lost.** A start of the SPI port is lost while a byte is sent. One byte needs about 19 clocks at the
-fastest SPI clock (calculated from `src/spi.v`, not measured). The next start comes 147 clocks later. So the
-program does not wait and does not ask. The test compares complete pictures. With a slower SPI clock the starts
-are lost, and the test finds it.
+**No pixel is lost.** A start of the SPI port is lost while a byte is sent. The next start comes 147 clocks
+later. So the program does not wait and does not ask. The test compares complete pictures.
+
+| SPI divider | Clocks for one byte, measured with `src/spi.v` alone | Result |
+|---|---|---|
+| 0 (the demo uses this) | 19 | No start is lost |
+| 1 | 73 to 76 | No start is lost |
+| 2 | 145 to 152 | Starts are lost, and the test finds it |
+| 3 | 289 to 304 | Starts are lost, and the test finds it |
 
 ## Test
 
@@ -75,6 +83,9 @@ The real PC tool loads the program into the design in Verilator. The test stops 
 compares the picture for the HDMI encoder with a Python model that uses the same 16.16 numbers. All 6144 pixels
 and the variables must be the same.
 
+Before the reset, the test fills the 8 KB RAM with random bytes. So it finds a variable that the program does
+not set.
+
 | Job | What it tests |
 |---|---|
 | tables | The `.inc` files are the output of `make_tables.py` |
@@ -82,7 +93,7 @@ and the variables must be the same.
 | angles (2 jobs) | 12 angles, zoom from 0.50 to 2.50, and the ends of the number range |
 | buttons | S1 and S2 on the pins, in the middle of a frame |
 | speed | More than 100 frames without a stop, then a comparison. Also the serial text and the text LCD |
-| defect (4 jobs) | SPI too slow, a step with no fraction, stores in the wrong order, a missing start. Each one must be found |
+| defect (5 jobs) | SPI too slow (divider 2), a step with no fraction, stores in the wrong order, a missing start, a variable that is not set. Each one must be found |
 
 **Not tested:** the real board, a real SSD1331 LCD, and how the picture looks while it changes. The LCD shows
 each pixel at once, so a frame on the screen can have a part of the frame before it.
