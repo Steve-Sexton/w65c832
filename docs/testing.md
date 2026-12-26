@@ -75,7 +75,7 @@ Set a variable when your tool or data is not in the default place.
 
 | Variable | For | Default |
 |---|---|---|
-| `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu` | `C:\oss-cad-suite` |
+| `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu`, `tb/check_debug_port.py` | `C:\oss-cad-suite` |
 | `OSS_CAD` | `tb/run_cpu_tests.py`, `tb/run_board_tb.py`, `tools/make_vectors.py` | `C:\oss-cad-suite` |
 | `NAKEN_ASM` | naken_asm | PATH. But `run_cpu_tests.py` does not look on the PATH: set this variable for it, unless naken_asm is in its default folder (see the script) |
 | `SST_GXX` | g++ for the four Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
@@ -323,7 +323,7 @@ Verilator and g++.
 | `run_lcd_tb.py` | Page 2: each dot of the characters and of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 13 min |
 | `run_control_tb.py` | Breakpoints, steps, speeds, buttons, and interrupts at each clock | 3 min |
 | `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
-| `check_debug_port.py` | Without the debug port, `src/w65c832.v` is the text from before it, plus the changes in the list `LATER` | 1 s |
+| `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 3 planted defects | 1 min |
 
 The runners can run side by side, but do not start the same one two times: each has its own
 folder in `tb/build`. All 5 runners also test planted defects: 51, 28, 33, 36 and 24.

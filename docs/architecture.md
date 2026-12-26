@@ -54,6 +54,23 @@ Not every instruction uses every step. Some have their own states:
 - `HALTED` for STP and for the halt input. Only reset starts the CPU again.
 - `ERROR` for a decode that has no path. Only reset leaves it.
 
+### The two blocks of the state machine
+
+The state machine has two blocks in `src/w65c832.v`:
+
+1. The first block (`always @*`) calculates the next value of each register. It stores nothing.
+2. The second block (`always @(posedge raw_clk) if (cpu_enable)`) stores all next values at the same time.
+   This is one CPU step.
+
+The next value of a register `X` has the name `X_next`. If a state gives no new value to a register, the
+register keeps its value.
+
+`next_state` is a register of its own: the state after an operand fetch. It is not the next value of `state`.
+That is `state_next`.
+
+`waited` and `nmi_pending` are not in these two blocks. They can change on each `raw_clk`, also when the CPU
+makes no step.
+
 ### Interrupts
 
 - The core takes an interrupt between two instructions, in `FETCH_OP_0`. NMI comes first.

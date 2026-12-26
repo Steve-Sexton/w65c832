@@ -20,7 +20,7 @@ Subfolders: [bench](bench/README.md) (speed), [singlestep](singlestep/README.md)
 | [`run_lcd_tb.py`](run_lcd_tb.py) | Page 2 of the monitor, LCD models and the 4 LCD programs |
 | [`run_control_tb.py`](run_control_tb.py) | Run control and buttons |
 | [`run_disasm_tb.py`](run_disasm_tb.py) | Disassembler and history |
-| [`check_debug_port.py`](check_debug_port.py) | The `DEBUG_PORT` blocks do not change the core of the other designs |
+| [`check_debug_port.py`](check_debug_port.py) | Proof: while it is not used, the debug port does not change the CPU |
 | [`check_netlist.py`](check_netlist.py) | Block RAM checks of an HDMI netlist. `build.py` runs it |
 | [`test_led.py`](test_led.py) | Color LED logic of the board tools, with a fake link |
 | [`test_monitor.py`](test_monitor.py) | `tools/monitor.py` with a fake link |

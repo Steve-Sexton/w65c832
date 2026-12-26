@@ -10,7 +10,7 @@ Verilog source of the W65C832 core and of the parts around it. The top module fo
 
 | File | What it is |
 |---|---|
-| [`w65c832.v`](w65c832.v) | The CPU core: state machine, registers, ALU. Also the top module with `memory_bus`. The define `DEBUG_PORT` adds the port of the monitor |
+| [`w65c832.v`](w65c832.v) | The CPU core: state machine (one block calculates the next values, one stores them), registers, ALU. Also the top module with `memory_bus`. The define `DEBUG_PORT` adds the port of the monitor |
 | [`addressing_mode.v`](addressing_mode.v) | Decoder: opcode bits to addressing mode and number of operand bytes |
 | [`addressing_mode.vinc`](addressing_mode.vinc) | `MODE_*` constants, included by the core and the decoder |
 | [`reg_mode.v`](reg_mode.v) | Decoder: E16, E8, M and X to the size of A and of X and Y |

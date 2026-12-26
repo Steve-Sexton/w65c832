@@ -403,9 +403,10 @@ not all changes since the stop before.
   in all other designs.
 - The port shows the registers, flags, state and bus signals. It has one input that
   holds the CPU.
-- Proof that the other designs do not change: without the `DEBUG_PORT` blocks, the
-  file is equal to the old file, byte for byte. `python tb/check_debug_port.py` checks
-  this.
+- Proof that the port does not change the CPU: while `dbg_stop` is 0, the core with
+  the port and the core without it are equal, for each register at each clock.
+  `python tb/check_debug_port.py` proves this. (Before the CPU rewrite it compared the
+  text of the file with the text from before the port.)
 - The `.fs` files can still change, because yosys makes names from line numbers. So
   the board tests of the other designs ran again on 2026-12-25. All passed, see
   [testing.md](testing.md#board-tests).
