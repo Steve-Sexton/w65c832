@@ -455,6 +455,8 @@ MODULE_MUTANTS = {
     "sdc_newest_goes": ("sd_cache", "sd_cache.v", "oldest <= oldest + 1;", ""),
     "sdc_page_bit_23": ("sd_cache", "sd_cache.v", "pages[i*15 +: 15] == page", "pages[i*15 +: 14] == page[13:0]"),
     "sdc_places_mixed": ("sd_cache", "sd_cache.v", "place = place | n;", "place = n >> 1;"),
+    "sdc_no_crc": ("sd_cache", "sd_cache.v", "if (bytes == 1) begin", "if (bytes == 0) begin"),
+    "sdc_no_rest": ("sd_cache", "sd_cache.v", "state <= STATE_REST;\n            next_state <= STATE_IDLE;", "state <= STATE_IDLE;"),
     "sdc_write_loads": ("sd_cache", "memory_bus.v", "(flash_rom_enable && !write_enable)", "(flash_rom_enable)"),
     "wait_not_reset": ("reset_bus", "w65c832.v", "if (!button_reset) waited <= 1;", "if (0) waited <= 1;"),
     "sd_miss_no_wait": ("sd_miss", "w65c832.v", "assign cpu_enable = !mem_bus_enable || waited;",

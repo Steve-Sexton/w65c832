@@ -9,7 +9,11 @@ module sd_card_model
 #(parameter IMAGE_FILE = "build/sd_image.txt",
   parameter BLOCKS     = 512,
   parameter INIT_BUSY  = 2,
-  parameter WAIT       = 2)         // 0xFF bytes between R1 and the token
+  parameter WAIT       = 2,         // 0xFF bytes between R1 and the token
+  // 1: a card that looks at chip select only when SCLK rises, and that needs the 8 clocks
+  // of the SD specification (part 1, 4.4) after each command. Without 8 pulses with chip
+  // select high since the last command it does not see the next one and never answers.
+  parameter STRICT     = 0)
 (
   input  sclk,
   input  mosi,
@@ -31,7 +35,19 @@ integer q_head = 0, q_tail = 0;
 reg [7:0] tx_byte = 8'hff;
 reg [2:0] tx_bit = 7;
 reg miso_r = 1'b1;
-assign miso = cs_n ? 1'b1 : miso_r;
+reg deaf = 0;
+assign miso = cs_n || deaf ? 1'b1 : miso_r;
+
+// For STRICT and for test benches.
+integer pulses = 0;             // SCLK pulses with chip select high, since it went high
+integer too_early = 0;          // commands without 8 pulses before them
+integer cut = 0;                // commands that ended before the last bit of the answer (with CRC)
+reg sending = 0;                // a byte of the answer is on the way
+always @(posedge sclk) if (cs_n) pulses = pulses + 1;
+always @(negedge cs_n) begin
+  if (pulses < 8) too_early = too_early + 1;
+  deaf = STRICT && pulses < 8;
+end
 
 integer init_left = INIT_BUSY;
 integer reads = 0;              // number of CMD17s served (for testbenches)
@@ -44,14 +60,17 @@ task push(input [7:0] b);
 endtask
 
 always @(posedge cs_n) begin
-  rx_bits = 0; cmd_len = 0; q_head = 0; q_tail = 0; tx_byte = 8'hff; tx_bit = 7; miso_r = 1'b1;
+  pulses = 0;
+  if (cmd_len != 0 || rx_bits != 0 || q_head < q_tail || sending) cut = cut + 1;
+  sending = 0; rx_bits = 0; cmd_len = 0; q_head = 0; q_tail = 0; tx_byte = 8'hff; tx_bit = 7; miso_r = 1'b1;
 end
 
-always @(posedge sclk) if (!cs_n) begin
+always @(posedge sclk) if (!cs_n && !deaf) begin
   rx_shift = { rx_shift[6:0], mosi };
   rx_bits = rx_bits + 1;
   if (rx_bits == 0) begin
     // A whole byte arrived.
+    sending = 0;
     if (cmd_len == 0 && rx_shift[7:6] == 2'b01) begin
       cmd[0] = rx_shift; cmd_len = 1;
     end else if (cmd_len > 0) begin
@@ -87,7 +106,7 @@ end
 // byte and presents its MSB. Kept aligned to the host's byte boundaries.
 always @(negedge sclk) if (!cs_n) begin
   if (rx_bits == 0) begin
-    if (q_head < q_tail) begin tx_byte = q[q_head % 1024]; q_head = q_head + 1; end
+    if (q_head < q_tail) begin tx_byte = q[q_head % 1024]; q_head = q_head + 1; sending = 1; end
     else tx_byte = 8'hff;
     miso_r = tx_byte[7];
   end else begin

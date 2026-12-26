@@ -103,11 +103,16 @@ DEFECTS = [
     ('sd_cache', 'sd_cache.v', "{ 16'h5100, page", "{ 16'h5100, page ^ 15'h4000", ['P_sdc_read_address']),
     ('sd_cache', 'sd_cache.v', "{ tx_buffer[46:0], 1'b1 }", "{ tx_buffer[46:0], 1'b0 }", ['P_sdc_sends_ff']),
     ('sd_cache', 'sd_cache.v', 'if (bytes == 9)', 'if (bytes == 8)', ['P_sdc_80_clocks_before_cs']),
-    ('sd_cache', 'sd_cache.v', 'release_card <= 1;\n            bytes <= 0;', 'spi_cs <= 1;\n            bytes <= 0;', ['P_sdc_cs_changes_with_clock_low']),
+    ('sd_cache', 'sd_cache.v', 'state <= STATE_REST;\n            release_card <= 1;', 'state <= STATE_REST;\n            spi_cs <= 1;', ['P_sdc_cs_changes_with_clock_low']),
     ('sd_cache', 'sd_cache.v', 'wire is_fast = ', 'wire is_fast = state == STATE_INIT || ', ['P_sdc_slow_init']),
     ('sd_cache', 'sd_cache.v', 'FAST - 1 : SLOW - 1', 'FAST - 2 : SLOW - 1', ['P_sdc_clock_at_most_25_mhz']),
     ('sd_cache', 'sd_cache.v', 'spi_clk <= !spi_clk;', "spi_clk <= !spi_clk && (bits != 3 || rx_buffer != 0);", ['P_sdc_clock_goes_on']),
     ('sd_cache', 'sd_cache.v', 'if (filled == 511)', 'if (filled == 511 && rx_buffer != 0)', ['P_sdc_load_ends']),
+    # the end of a command: the CRC of the block, then 8 pulses with chip select high
+    ('sd_cache', 'sd_cache.v', 'if (bytes == 1) begin', 'if (bytes == 0) begin', ['P_sdc_crc_is_read']),
+    ('sd_cache', 'sd_cache.v', 'if (bytes == 7) begin\n            next_state', 'if (bytes == 6) begin\n            next_state', ['P_sdc_no_cut_command']),
+    ('sd_cache', 'sd_cache.v', 'state <= STATE_REST;\n            next_state <= STATE_IDLE;', 'state <= STATE_IDLE;', ['P_sdc_8_clocks_between', 'P_sdc_8_clocks_follow']),
+    ('sd_cache', 'sd_cache.v', 'state == STATE_WAKE || state == STATE_REST || spi_cs == 0', 'state == STATE_WAKE || spi_cs == 0', ['P_sdc_8_clocks_between']),
     # ---- peripherals: registers ----
     ('peripherals', 'peripherals.v', '~button_0 }', 'button_0 }', ['P_read_8000_button']),
     ('peripherals', 'peripherals.v', "6'h1: data_out <= spi_tx_buffer_0", "6'h1: data_out <= spi_tx_buffer_1", ['P_read_8001_spi_tx0']),

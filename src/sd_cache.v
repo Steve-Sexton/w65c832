@@ -12,7 +12,14 @@
 //    the sector come while the CPU runs, also when it uses other memory.
 //
 // As in sd_card.v: the card is read only, the block size is 512 bytes, the CRC
-// is not read, there is no SDHC, and without a card the CPU waits for ever.
+// is not checked, there is no SDHC, and without a card the CPU waits for ever.
+//
+// The end of each transfer follows the SD Physical Layer Simplified
+// Specification: a data block ends with 2 CRC bytes (7.3.3.2), and the card gets
+// 8 more clocks before SCLK stops (4.4). Chip select is high in these 8 clocks.
+// A card can look at chip select only when SCLK rises, so it needs them to see
+// the end of a command. The CPU does not wait for this part, if it needs no
+// other new sector.
 
 module sd_cache
 #(
@@ -45,6 +52,8 @@ localparam STATE_INIT  = 3;         // CMD1
 localparam STATE_IDLE  = 4;
 localparam STATE_READ  = 5;         // CMD17, then the wait for the data token
 localparam STATE_DATA  = 6;
+localparam STATE_CRC   = 7;         // the last 2 bytes of the block
+localparam STATE_REST  = 8;         // 8 pulses with chip select high, then next_state
 
 // ---- the buffer ----
 localparam PLACE = $clog2(SECTORS);
@@ -55,7 +64,8 @@ reg [SECTORS-1:0] valid;            // the sector is complete
 reg [PLACE-1:0] oldest;             // the place of the next load, or of the present one
 reg [8:0] filled;                   // bytes of the present load that are in the buffer
 
-reg [2:0] state;
+reg [3:0] state;
+reg [3:0] next_state;               // after STATE_REST
 
 wire [14:0] page = address[23:9];
 wire [SECTORS-1:0] same;            // this place has, or gets, the page of the address
@@ -92,9 +102,10 @@ reg [2:0] bits;                     // bits of this byte that are done
 reg [3:0] bytes;                    // bytes that are done: to 9 in WAKE, to 7 in a command
 reg [47:0] tx_buffer;               // after the command it sends ones
 reg [7:0] rx_buffer;
-reg release_card;                   // the last byte is done: chip select goes high
+reg release_card;                   // the command is done: chip select goes high
 
-wire is_fast = state == STATE_IDLE || state == STATE_READ || state == STATE_DATA;
+wire is_fast = state == STATE_IDLE || state == STATE_READ || state == STATE_DATA ||
+               state == STATE_CRC || (state == STATE_REST && next_state == STATE_IDLE);
 wire step = timer == 0;             // SCLK can change
 wire byte_done = step && spi_clk && bits == 7;
 assign spi_do = tx_buffer[47];
@@ -120,7 +131,7 @@ always @(posedge clk) begin
   end else if (state == STATE_OFF) begin
     if (miss) state <= STATE_WAKE;
   end else if (step) begin
-    if (state == STATE_WAKE || spi_cs == 0) begin
+    if (state == STATE_WAKE || state == STATE_REST || spi_cs == 0) begin
       // One half of an SCLK pulse. The card takes a bit when SCLK rises, and
       // puts out its next one when SCLK falls.
       spi_clk <= !spi_clk;
@@ -163,8 +174,9 @@ always @(posedge clk) begin
           // The answer is the second byte after the command. Without the right
           // answer the command goes out again.
           if (bytes == 7) begin
-            if (state == STATE_RESET && rx_buffer == 8'h01) state <= STATE_INIT;
-            if (state == STATE_INIT && rx_buffer[0] == 0) state <= STATE_IDLE;
+            next_state <= state == STATE_RESET ? (rx_buffer == 8'h01 ? STATE_INIT : STATE_RESET) :
+                                                 (rx_buffer[0] == 0 ? STATE_IDLE : STATE_INIT);
+            state <= STATE_REST;
             release_card <= 1;
             bytes <= 0;
           end
@@ -180,11 +192,22 @@ always @(posedge clk) begin
             filled <= filled + 1;
 
             if (filled == 511) begin
-              state <= STATE_IDLE;
-              release_card <= 1;
+              state <= STATE_CRC;
               valid[oldest] <= 1;
               oldest <= oldest + 1;
             end
+          end
+        STATE_CRC:
+          if (bytes == 1) begin
+            state <= STATE_REST;
+            next_state <= STATE_IDLE;
+            release_card <= 1;
+            bytes <= 0;
+          end
+        STATE_REST:
+          begin
+            state <= next_state;
+            bytes <= 0;
           end
       endcase
     end

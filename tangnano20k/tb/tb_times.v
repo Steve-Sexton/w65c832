@@ -35,7 +35,7 @@ tang20k_top #(.ROM_FILE (ROM)) dut(
   .speaker_p(spk_p), .speaker_m(spk_m), .spi_clk_0(sclk_0), .spi_mosi_0(mosi_0), .spi_miso_0(loop_0),
   .spi_cs_1(), .spi_clk_1(sclk_1), .spi_mosi_1(mosi_1), .spi_miso_1(loop_1), .irq_n(1'b1), .nmi_n(1'b1),
   .rgb_led(led));
-sd_card_model #(.IMAGE_FILE("times_sd.txt"), .BLOCKS(97)) card(
+sd_card_model #(.IMAGE_FILE("times_sd.txt"), .BLOCKS(97), .STRICT(1)) card(
   .sclk(card_clk), .mosi(card_cmd), .cs_n(card_cs), .miso(miso));
 
 // Cells without a start value are 0 in the FPGA.

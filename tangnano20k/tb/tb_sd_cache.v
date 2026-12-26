@@ -2,6 +2,8 @@
 // An access lasts two raw clocks and begins at any raw clock. While the bus halts, the bench
 // looks at every second clock, like the CPU. A model in the bench knows which sectors must be
 // in the buffer: the last SD_SECTORS ones that were loaded.
+// The card is strict: it wants its CRC bytes read and 8 pulses after each command, or it does
+// not answer any more.
 // The runner writes bus_rom.txt and sd_image.txt as for tb_memory_bus.
 `timescale 1ns/1ps
 module tb_sd_cache;
@@ -22,7 +24,7 @@ memory_bus #(.ROM_FILE("bus_rom.txt"), .UART_CLKS_PER_BIT(234)) dut (
   .spi_miso_1(1'b1), .uart_rx_0(1'b1), .sd_card_di(sd_mosi), .sd_card_do(sd_miso),
   .sd_card_clk(sd_sclk), .sd_card_cs(sd_cs), .reset(reset));
 
-sd_card_model #(.IMAGE_FILE("sd_image.txt"), .WAIT(WAIT)) sd (.sclk(sd_sclk), .mosi(sd_mosi), .cs_n(sd_cs), .miso(sd_miso));
+sd_card_model #(.IMAGE_FILE("sd_image.txt"), .WAIT(WAIT), .STRICT(1)) sd (.sclk(sd_sclk), .mosi(sd_mosi), .cs_n(sd_cs), .miso(sd_miso));
 
 integer errors = 0, checks = 0;
 task check(input cond, input [8*100-1:0] what);
@@ -74,7 +76,15 @@ task read_card(input [23:0] at);
   end
 endtask
 task clear; begin bad = 0; bad_halt = 0; bad_loads = 0; end endtask
-task card_rests; begin repeat (4) @(posedge clk); while (sd_cs === 1'b0) @(posedge clk); repeat (4) @(posedge clk); end endtask
+integer rest;
+task card_rests;                             // until the last load has ended
+  begin
+    repeat (4) @(posedge clk);
+    rest = 0;
+    while ((sd_cs === 1'b0 || sd.pulses < 8) && rest < 200000) begin @(posedge clk); rest = rest + 1; end
+    repeat (4) @(posedge clk);
+  end
+endtask
 
 initial begin
   repeat (10) @(posedge clk); reset <= 0; repeat (4) @(posedge clk);
@@ -115,6 +125,12 @@ initial begin
   check(bad == 0 && halted == 0, "a byte in the middle, then one before it without halt");
   read_card(24'h030010);
   check(bad == 0 && halted > 512 * 8 && sd.reads == 4, "a new sector waits for the end of the load");
+  card_rests;
+
+  check(sd.pulses == 8, "the card gets 8 pulses after a load, also when the CPU does not need it");
+  clear;
+  for (i = 0; i < 6; i = i + 1) read_card(24'h070000 + i * 24'h000600 + i);
+  check(bad == 0, "from sector to sector while each one still comes");
   card_rests;
 
   // ---- which sectors stay ----
@@ -166,6 +182,8 @@ initial begin
   check(sd.reads == loads, "loads exactly when the model says so");
   $display("INFO: %0d loads, first byte after %0d clocks, last byte after %0d clocks", loads, first, whole);
 
+  check(sd.too_early == 0 && sd.cut == 0, "each command has its full answer with the CRC, then 8 pulses with CS high");
+
   // ---- reset in a load ----
   @(posedge clk); addr <= 24'h02e000; bus_enable <= 1;
   repeat (3000) @(posedge clk);
@@ -179,6 +197,10 @@ initial begin
   card_rests;
   bus(0, 24'h008013, 0, v);
   check(bad == 0 && sd.reads == i + 2 && v === 8'd2, "after that reset the buffer is empty and the card is set up again");
+
+  check(sd.too_early == 0 && sd.cut == 1, "also after the reset: 8 pulses or more, and only the reset cut a block");
+  start = sd.pulses; repeat (5000) @(posedge clk);
+  check(sd.pulses == 8 && start == 8, "then SCLK rests");
 
   if (errors == 0) $display("tb_sd_cache: ALL TESTS PASSED (%0d checks)", checks);
   else $display("tb_sd_cache: %0d FAILED (%0d checks)", errors, checks);
