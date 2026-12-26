@@ -8,7 +8,8 @@
   python run.py --json new.json     write the numbers to a file
   python run.py --compare old.json  print the numbers next to those of an earlier run
   python run.py --repo <folder>     the sources (src) of another checkout of this repo
-  python run.py --define SD_SECTORS=1   another setting of the sources (more than once is possible)
+  python run.py --define SD_SECTORS=8   another setting of the sources (more than once is possible)
+  python run.py --define SD_SECTORS=-   without this setting: the card reader with one sector
   python run.py --wait 400          a card that needs 400 bytes more for each sector
 
 The design is the one of build.py system: same defines, clock and baud rate. All numbers are
@@ -22,7 +23,13 @@ counts of simulated clocks: they are the same on each PC and in each run.
   loads         sectors read from the card
 
 Each program must give the right result, or the benchmark fails. The result comes from a model
-in Python, not from the CPU. The number of instructions must also be right.
+in Python, not from the CPU. The Klaus programs check themselves: they stop at the first error.
+The number of instructions must also be right. serial and the Mandelbrot programs wait for a part in
+a loop of 3 instructions. How often it runs depends on the speed, so the check leaves it out.
+
+With SD_SECTORS the card model is strict: each command must end as the SD specification wants, or
+the card does not answer any more. The reader with one sector does not do that, so it gets a card
+that forgives it.
 
 Needs Verilator (OSS CAD Suite), g++ (or SST_GXX), naken_asm (or NAKEN_ASM) and the Klaus
 sources (or KLAUS_SRC). Works in tb/build/bench and deletes it after a pass.
@@ -80,14 +87,19 @@ def add(value, data):
 
 class Program:
     """rom, sd: memory images. more: arguments of bench_main.cpp. Expected: out, uart and spi are the
-    bytes at 0x803e, on the serial port and on SPI 0. count: instructions, None if the program
-    waits in a loop for a part, because then a faster part needs fewer."""
+    bytes at 0x803e, on the serial port and on SPI 0. count: instructions, without
+    those of a wait loop (see wait_loop). A CPU that is right needs the same number."""
 
     def __init__(self, rom, sd=b"", exe="system", out=b"", uart=b"", spi=b"", count=None, limit=200, **more):
         self.rom, self.sd, self.exe, self.count = rom, sd, exe, count
         self.want = {"out": out, "uart": uart, "spi": spi}
         self.more = {"mark": 1, "end": "0x803f,2", "max": limit * 1000000, **more}
         self.names = {}
+
+    def wait_loop(self, label):
+        """The 3 instructions (7 bytes) at this label wait for a part."""
+        start = next(address for address, name in self.names.items() if name == label)
+        self.more["skip"] = "%d,%d" % (start, start + 7)
 
 
 def assembled(source, name, change=()):
@@ -209,13 +221,14 @@ def lines_of_serial(rom, sd):
 
 
 def serial():
-    program = simple("serial", drain=400)
+    program = simple("serial", drain=400, count=17777)
+    program.wait_loop("wait")
     crc, text = lines_of_serial(program.rom, b"")
     program.want.update(out=low_high(crc), uart=text)
     return program
 
 
-def mandelbrot(name, rows, org, columns=96):
+def mandelbrot(name, rows, org, count, columns=96):
     """The middle of the picture of test/winbond_lcd.asm. The LCD gets its pixels."""
     first, left = 32 - rows // 2, 48 - columns // 2
     rom, sd, labels = assembled(os.path.join(REPO, "test", "winbond_lcd.asm"), name, [
@@ -228,8 +241,9 @@ def mandelbrot(name, rows, org, columns=96):
         ("  lda.w #0xf800\n  sta curr_r", "  lda.w #0x%x\n  sta curr_r" % (0xF800 + 32 * left & 0xFFFF))])
     colors = [c for n, c in enumerate(lcd_models.mandelbrot(96 * (first + rows), REPO))
               if n >= 96 * first and left <= n % 96 < left + columns]
-    program = Program(rom, sd, spi=b"".join(c.to_bytes(2, "big") for c in colors), limit=1000, select=int(org < 0xC000))
+    program = Program(rom, sd, spi=b"".join(c.to_bytes(2, "big") for c in colors), limit=1000, select=int(org < 0xC000), count=count)
     program.names = labels
+    program.wait_loop("lcd_send_data_wait")
     return program
 
 
@@ -265,18 +279,18 @@ def klaus_ram():
 
 
 def klaus_card():
-    """The same test, all of its code on the card, up to test 9 (page boundaries and branches)."""
+    """The same test, all of its code on the card, until test 20 (KLAUS_TEST) begins."""
     image = klaus("klaus_card", [("code_segment", "$c000"), ("disable_selfmod", "1"), ("load_data_direct", "0")])
     return Program(b"\xea", bytes(0xC000) + image[0xC000:], select=0, mark=0, first=0xC000, end="0x200,%d" % KLAUS_TEST,
-                   limit=2000)
+                   limit=2000, count=3688)
 
 
 KLAUS_TEST = 20
 PROGRAMS = {
     # name: (what it shows, a function that makes it)
     "klaus": ("8 bit code, all in RAM", klaus_ram),
-    "mandelbrot": ("16 and 32 bit code in ROM, 2 rows", lambda: mandelbrot("mandelbrot", 2, 0x4000)),
-    "move": ("block moves in RAM", lambda: simple("move", out=move)),
+    "mandelbrot": ("16 and 32 bit code in ROM, 2 rows", lambda: mandelbrot("mandelbrot", 2, 0x4000, 870628)),
+    "move": ("block moves in RAM", lambda: simple("move", out=move, count=3197)),
     "serial": ("a short computation, then a line of text", serial),
     "card_near": ("code and data in one sector of the card", lambda: simple(
         "card_near", "sd_near", sd=with_table, out=table(0xC100), count=861)),
@@ -289,7 +303,7 @@ PROGRAMS = {
         out=lambda rom, sd: low_high(add(0, sd[0x10000:0x12000]), add(0, sd[0x13800:0x14000])), count=30767)),
     "card_write": ("ROM code writes to the card area, without effect", lambda: simple(
         "card_write", "sd_write", sd=with_data, out=lambda rom, sd: low_high(sum(words(sd[0x10000:0x10002]) * 32) & 0xFFFF), count=363)),
-    "card_mandelbrot": ("test/winbond_lcd.asm from the card, 16 pixels", lambda: mandelbrot("card_mandelbrot", 1, 0xC000, 16)),
+    "card_mandelbrot": ("test/winbond_lcd.asm from the card, 16 pixels", lambda: mandelbrot("card_mandelbrot", 1, 0xC000, 91744, 16)),
     "card_klaus": ("the first tests of Klaus from the card", klaus_card),
 }
 
@@ -361,7 +375,7 @@ def run(name, program, exe, options, wait, profile):
         run_cpu_tests.write(os.path.join(work, file), "".join("%02x\n" % b for b in data))
     with open(os.path.join(work, "sd.bin"), "wb") as fp:
         fp.write(program.sd)
-    more = dict(program.more, bit=options["BENCH_CLKS_PER_BIT"], wait=2 + wait, trace=int(profile))
+    more = dict(program.more, bit=options["BENCH_CLKS_PER_BIT"], wait=2 + wait, trace=int(profile), strict=int("SD_SECTORS" in options))
     began = time.time()
     result = subprocess.run([exe] + ["%s=%s" % item for item in more.items()], cwd=work, capture_output=True, text=True)
     lines = [line.split() for line in result.stdout.splitlines()]
@@ -376,8 +390,11 @@ def run(name, program, exe, options, wait, profile):
         value = binascii.unhexlify("".join(got[part]))
         if value != want:
             bad.append("%s is %s, not %s" % (part, value[:40].hex(), want[:40].hex()))
-    if program.count not in (None, numbers["instructions"]):
-        bad.append("%d instructions, not %d" % (numbers["instructions"], program.count))
+    counted = numbers["instructions"] - int(got["waiting"][0])
+    if counted != program.count:
+        bad.append("%d instructions, not %d" % (counted, program.count))
+    if more["strict"] and got["too_early"] != ["0"]:
+        bad.append("%s commands to the SD card without 8 clocks before them" % got["too_early"][0])
     numbers["seconds"] = time.time() - began
     if profile:
         numbers["phase"] = list(map(int, got["phase"]))

@@ -7,6 +7,9 @@
 //   max=N       clocks before the program has failed
 //   bit=N       clocks for a bit of the UART
 //   wait=N      bytes that the card sends between the answer and the data token
+//   skip=A,B    instructions from A to B - 1 are a wait loop: it counts them alone
+//   strict=1    a card that needs its CRC read and 8 pulses with chip select high after each
+//               command (SD specification part 1, 7.3.3.2 and 4.4). Without them it is silent
 //   trace=1     with the profile: clocks for each instruction address, loads for other caches
 // The SD card on the pins works like tb/sd_card_model.v. sd.bin is its content.
 #include "Vbench_top.h"
@@ -30,6 +33,9 @@ struct Card {
   int wait = 2, bits = 0, shift = 255, out = 255, have = 0, idle = 2;
   unsigned char command[6];
   int clk = 0, cs = 1, miso = 1;
+  bool strict = false, deaf = false;
+  int pulses = 0;                         // with chip select high
+  u64 too_early = 0;                      // commands without 8 pulses before them
   u64 reads = 0;
 
   void byte(int value) {
@@ -54,7 +60,11 @@ struct Card {
   // The pins after a clock.
   void pins(int new_clk, int mosi, int new_cs) {
     if (new_cs) {
-      if (!cs) { bits = have = 0; answer.clear(); out = 255; miso = 1; }
+      if (!cs) { bits = have = pulses = 0; answer.clear(); out = 255; miso = 1; }
+      if (new_clk && !clk) pulses++;
+    } else if (cs) {
+      if (pulses < 8) { too_early++; deaf = strict; } else deaf = false;
+    } else if (deaf) {
     } else if (new_clk && !clk) {
       shift = (shift << 1 | mosi) & 255;
       if (++bits == 8) { bits = 0; byte(shift); }
@@ -88,7 +98,7 @@ struct Cache {
 
 int main(int argc, char **argv) {
   std::unordered_map<std::string, u64> arg;
-  int end_address = 0, end_value = 0;
+  int end_address = 0, end_value = 0, skip_from = 0, skip_to = 0;
   for (int i = 1; i < argc; i++) {
     char *value = strchr(argv[i], '=');
     if (!value) return 2;
@@ -97,10 +107,15 @@ int main(int argc, char **argv) {
       char *comma;
       end_address = strtol(value, &comma, 0);
       end_value = strtol(comma + 1, 0, 0);
+    } else if (!strcmp(argv[i], "skip")) {
+      char *comma;
+      skip_from = strtol(value, &comma, 0);
+      skip_to = strtol(comma + 1, 0, 0);
     } else arg[argv[i]] = strtoull(value, 0, 0);
   }
   bool trace = arg["trace"];
   Card card;
+  card.strict = arg["strict"];
   card.wait = arg.count("wait") ? arg["wait"] : 2;
   if (FILE *file = fopen("sd.bin", "rb")) {
     unsigned char block[4096];
@@ -112,7 +127,7 @@ int main(int argc, char **argv) {
 
   enum { RAM, ROM, IO, SD };
   bool on = false, ended = false, fetch = false;
-  u64 clocks = 0, instructions = 0, used = 0, halt = 0, reads[4] = {}, writes[4] = {}, halts[4] = {}, before = 0;
+  u64 clocks = 0, instructions = 0, waiting = 0, used = 0, halt = 0, reads[4] = {}, writes[4] = {}, halts[4] = {}, before = 0;
   u64 started = 0, max = arg["max"], n = 0, spent[3] = {};
   std::vector<int> out, uart, spi;
   std::unordered_map<int, std::pair<u64, u64>> at;
@@ -147,6 +162,7 @@ int main(int argc, char **argv) {
             if (fetch) { here = &at[address]; here->first += first.first; here->second += first.second; first = {}; }
             if (to == SD && !write) for (Cache &c : caches) c.read(address >> 9);
           }
+          if (fetch && address >= skip_from && address < skip_to) waiting++;
           fetch = false;
           if (write && address == 0x803e) out.push_back(top->p_data);
           if (write && address == end_address && top->p_data == end_value) ended = true;
@@ -184,6 +200,7 @@ clock:
          ended, started, clocks, instructions, used, halt, halts[0], halts[1], card.reads - before);
   printf("reads %llu %llu %llu %llu\nwrites %llu %llu %llu %llu\n", reads[0], reads[1], reads[2], reads[3],
          writes[0], writes[1], writes[2], writes[3]);
+  printf("waiting %llu\ntoo_early %llu\n", waiting, card.too_early);
   printf("phase %llu %llu %llu\n", spent[0], spent[1], spent[2]);
   for (auto part : { std::make_pair("out", &out), std::make_pair("uart", &uart), std::make_pair("spi", &spi) }) {
     printf("%s ", part.first);
