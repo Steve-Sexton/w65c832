@@ -191,7 +191,7 @@ def compile_bench(work, bench, files, flags=(), parameters=(), change=None):
     """Compile a bench. Returns the command that runs it in the folder work. A design with a
     defect runs in Verilator: it is 5 to 10 times faster than vvp. But a signal that nobody set
     is 0 there, not x. So the design as it is runs in vvp."""
-    if change and change != READ_AND_WRITE and fast_build.has_msvc():
+    if change and change not in IN_VVP and fast_build.has_msvc():
         return [fast_build.compile_bench(work, bench, files, [*flags, *("-G" + p for p in parameters)], WORK)]
     build.tool("iverilog", "-g2012", *flags, "-s", bench, *("-P%s.%s" % (bench, p) for p in parameters),
                "-o", os.path.join(work, "bench.vvp"), *files)
@@ -274,9 +274,10 @@ STOPS = [(16, 1, 1), (32, 1, 0), (56, 0, 1), (79, 0, 0)]
 CPU_FILE = "src/w65c832.v"
 CONTROL, VALUES, PAINT, LINES, JOIN = (
     "rtl/monitor_%s.v" % n for n in ("control", "values", "paint", "lines", "system"))
-# Two clocks at the same place of a memory: the order inside one step of the time decides. So
-# this defect runs in vvp.
 READ_AND_WRITE = TEXT, "vb0 ? 12'd4095 : place0", "place0"
+# These defects run in vvp. The first: two clocks at the same place of a memory, so the order
+# inside one step of the time decides. The second: a part of the frame has no value, x.
+IN_VVP = READ_AND_WRITE, V_POLARITY
 # (what is wrong, (file, text, new text), number in RUNS, or kind and stops of tb_hold, or
 # an item of STOPS for tb_monitor_pins)
 MONITOR_DEFECTS = [
