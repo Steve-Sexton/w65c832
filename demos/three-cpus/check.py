@@ -7,7 +7,8 @@
   cpu      the CPU of src/ in Verilator with flat memory (bench.cpp). The bench compares all
            registers, the direct page and the stack of a task before and after each time that the
            kernel had the CPU. A Python model of the program gives the text, the text LCD, all
-           6,144 dots of the color LCD, the color LED and the order of the tasks
+           6,144 dots of the color LCD, the color LED and the order of the tasks. Also S1 in the
+           pause, S1 when one CPU is left, and a changed number, which must give the ERROR line
   sweep    the same, with S1 at each clock of a window: the start and the end of the kernel, and
            one step of each task. Then before each instruction of the tasks, and with S1 and S2 (NMI)
            at random clocks
@@ -66,36 +67,43 @@ TITLE = ["One chip, three CPUs: the W65C832 is a 6502, a 65816 and a 65832.",
          "One kernel serves all three. S1 stops a task, the next one goes on."]
 
 
-def done_line(task):
-    return "%-6s E16=%d E8=%d  A = %2d bits  %d x ADC  F(47) = %d = 0x%08X" % (
-        NAMES[task], E16[task], E8[task], WIDTHS[task], ADCS[task], FIBONACCI[47], FIBONACCI[47])
+def done_line(task, last=47):
+    return "%-6s E16=%d E8=%d  A = %2d bits  %d x ADC  F(47) = %10d = 0x%08X" % (
+        NAMES[task], E16[task], E8[task], WIDTHS[task], ADCS[task], FIBONACCI[last], FIBONACCI[last])
 
 
-def irq_line(task):
-    return "S1: IRQ in %s mode. This task waits, the next CPU goes on." % NAMES[task]
+def irq_line(task, alone):
+    return "S1: IRQ in %s mode. %s" % (NAMES[task], "The other two are done, so this task goes on." if alone else
+                                       "This task waits, the next CPU goes on.")
+
+
+ERROR_LINE = "ERROR: a number or a register is not right."
 
 
 def end_line(pressed):
     return "3 CPUs, the same number. S1 came %04d times, and nothing is lost." % pressed
 
 
-def script():
+def script(last):
     """The calls of a task, in an endless loop."""
     while True:
         yield NEW, 0
-        for n in range(1, 48):
+        for n in range(1, last + 1):
             yield SHOW, n
-            if n == 47:
+            if n == last:
                 yield DONE, n
             elif n % 8 == 0:
                 yield NEXT, n
 
 
 class Model:
-    """What the program must do. Only the time of each interrupt comes from the bench."""
+    """What the program must do. Only the time of each interrupt comes from the bench. What S1 does
+    is the table in README.md. last: a copy with shorter rounds. equal = False: a copy in which a
+    number is changed, so its last line must be the ERROR line."""
 
-    def __init__(self):
-        self.calls = [script() for _ in range(3)]
+    def __init__(self, last=47, equal=True):
+        self.last, self.equal, self.s1 = last, equal, []       # s1: (moment, task, a line came) of each press
+        self.calls = [script(last) for _ in range(3)]
         self.n, self.done, self.now = [0] * 3, [False] * 3, 0
         self.open, self.pressed, self.lines, self.rounds = False, 0, 0, 0
         self.text = ""
@@ -115,10 +123,16 @@ class Model:
             return None
         if kind == IRQ:
             self.pressed += 1
+            if not self.open:           # the pause: only the counter
+                self.s1.append(("pause", task, False))
+                return None
+            alone = self.done.count(False) == 1
             self.lines += 1
             if self.lines <= 3:
-                self.text += irq_line(task) + "\r\n"
-            self.next()
+                self.text += irq_line(task, alone) + "\r\n"
+            self.s1.append(("alone" if alone else "waits", task, self.lines <= 3))
+            if not alone:
+                self.next()
             return None
         want, n = next(self.calls[task])
         if kind not in (want, None):
@@ -132,9 +146,9 @@ class Model:
             self.next()
         elif want == DONE:
             self.done[task] = True
-            self.text += done_line(task) + "\r\n"
+            self.text += done_line(task, self.last) + "\r\n"
             if all(self.done):
-                self.text += end_line(self.pressed) + "\r\n"
+                self.text += (end_line(self.pressed) if self.equal else ERROR_LINE) + "\r\n"
                 self.done, self.now, self.open = [False] * 3, 0, False
                 self.rounds += 1
             else:
@@ -230,7 +244,7 @@ def compile_cpu():
     fast_build.compile_model(lambda command, _: tool(*command), GXX, FLAGS, work, "bench.cpp", "bench.exe", WORK)
 
 
-def run_cpu(number, plan, rounds, limit, lcd, constants=SHORT, change=None):
+def run_cpu(number, plan, rounds, limit, lcd, constants=SHORT, change=None, equal=True):
     """Run the program and follow its log with the model. Returns (errors, facts)."""
     work = os.path.join(WORK, str(number))
     os.makedirs(work)
@@ -238,14 +252,14 @@ def run_cpu(number, plan, rounds, limit, lcd, constants=SHORT, change=None):
     with open(os.path.join(work, "memory.txt"), "w") as fp:
         fp.write("".join("%x %x\n" % item for item in p.memory.items()))
     with open(os.path.join(work, "plan.txt"), "w") as fp:
-        fp.write("".join("%d %d %d\n" % item for item in plan))
+        fp.write("".join("%d %d %d\n" % (what, p.labels.get(place, place), wait) for what, place, wait in plan))
     a = p.labels
     subprocess.run([os.path.join(WORK, "bench", "bench.exe"), "memory.txt", "plan.txt", "log.txt",
                     "%x,%x,%x" % (a["task_6502"], a["task_65816"], a["task_65832"]), "%x" % a["tasks_end"],
                     "%x" % a["leave"], "%x" % a["round_end"], str(rounds), str(limit), str(int(lcd))], cwd=work, check=True)
-    model, color, text_lcd, got = Model(), Ssd1331(), TextLcd(), bytearray()
+    model, color, text_lcd, got = Model(dict(constants).get("LAST", 47), equal), Ssd1331(), TextLcd(), bytearray()
     facts = {"program": p, "points": set(), "irqs": 0, "nmis": 0, "switches": 0, "screens": 0, "shows": [[], [], []],
-             "kernel": {}, "frames": {}, "clocks": 0, "taken": 0, "turn": [0, 0, 0]}
+             "kernel": {}, "frames": {}, "clocks": 0, "taken": 0, "turn": [0, 0, 0], "s1": model.s1}
     want_frames = {0: "65023c96 0000005c 000000a7 01ff 0000 65 330", 1: "6581c3a5 00005a3c 00008165 03ff 0300 81 200",
                    2: "c3965aa5 83265cab 65832bad 04ff 0400 83 100"}
     entered, left, led = None, 0, [None] * 3
@@ -322,6 +336,56 @@ def round_job(number):
     failed, f = run_cpu(number, [], 1, 10 ** 9, True, constants={})
     return failed, "%d screens right, %.1f s at 27 MHz with its pause (LCDs and serial port take no time here)" % (
         f["screens"], f["clocks"] / 27e6)
+
+
+# Rounds with 3 numbers for each CPU, so that a test can have many of them. The text still says F(47).
+SMALL = dict(SHORT, WAIT_6502_X=1, PAUSE=1, LAST=3)
+
+
+def pause_job(number):
+    """S1 at each clock of the pause, one clock for each round, and a second press after it. The clocks
+    go past the end of the pause: there the new round must get the S1. Before that, S1 while the kernel
+    ends a round."""
+    ends, clocks = (0, 1, 100, 1000, 10000), 180
+    plan = [(6, 2, wait) for wait in ends]
+    plan += [item for wait in range(clocks) for item in ((5, 0, wait), (2, 0, wait // 2))]
+    failed, f = run_cpu(number, plan, 1, 2 * 10 ** 9, True, constants=SMALL)
+    moments = [moment for moment, _, _ in f["s1"]]
+    first = moments[len(ends)::2]
+    pause = first.count("pause")
+    if not failed and (moments[:len(ends)] != ["pause"] * len(ends) or pause < 50 or clocks - pause < 20
+                       or first != ["pause"] * pause + ["waits"] * (clocks - pause)):
+        failed.append("S1 did not come at each clock of the pause: %s" % moments)
+    return failed, "%d S1 in the pause, the results stay and the counter goes up. %d S1 in the rounds, %d screens right" % (
+        moments.count("pause"), len(moments) - moments.count("pause"), f["screens"])
+
+
+def alone_job(number):
+    """S1 when one or two CPUs are done. A task that S1 stops one time is the last one of the round."""
+    plan, rnd = [], random.Random(number)
+    for wait in range(0, 100, 5):
+        for task in range(3):
+            address = {0: "add_6502", 1: "add_65816"}.get(task)
+            plan += [(4, address, 0)] if address else [(6, 1, rnd.randrange(3000))]      # 2: while task 1 ends its run
+            plan += [(2, task, wait), (2, task, rnd.randrange(100))]
+    failed, f = run_cpu(number, plan, 1, 2 * 10 ** 9, True, constants=SMALL)
+    lines = [sum(item == ("alone", task, True) for item in f["s1"]) for task in range(3)]
+    if not failed and min(lines) < 20:
+        failed.append("only %s lines of S1 with one CPU left" % lines)
+    return failed, "%d, %d and %d lines of S1 when only the 6502, 65816 or 65832 has work, %d screens right" % (*lines, f["screens"])
+
+
+def error_job(number):
+    """One changed bit in the number of one CPU: the last line of the round must be the ERROR line."""
+    notes = []
+    for task, bit in enumerate((0, 31, 16)):
+        old = "round_end:\n"
+        new = old + "  lda.l #0x%08x\n  eor K_NUMBER + %d\n  sta K_NUMBER + %d\n" % (1 << bit, 4 * task, 4 * task)
+        failed, _ = run_cpu("%d_%d" % (number, task), [], 1, 10 ** 8, True, change=[(old, new)], equal=False)
+        if failed:
+            return ["bit %d of the %s: %s" % (bit, NAMES[task], failed[0])], ""
+        notes.append("bit %d of the %s" % (bit, NAMES[task]))
+    return [], "%s: ERROR each time" % ", ".join(notes)
 
 
 STEP = 400, 300, 270        # more clocks than a task has the CPU between two calls, with SHORT
@@ -520,10 +584,17 @@ def design_job(number):
             failed.append("the text of the round with 5 S1: %s" % lines)
         model.text = d.text.decode("latin-1")
         failed += ["after 6 S1: " + e for e in d.errors(model)]
-        if link.state().irqs != 6 or link.read(0x0238, 4) != bytes(4):
+        # The CPU is in the pause now. One more S1 on its pin: the results stay, and the pause goes on.
+        port.buttons(1, 0)
+        port.sleep(0.35)
+        port.buttons(0, 0)
+        d.run_to(a["pause"])
+        model.call(0, IRQ)
+        failed += ["S1 in the pause: " + e for e in d.errors(model)]
+        if link.state().irqs != 7 or link.read(0x0238, 4) != bytes(4):
             failed.append("%d IRQ, errors %s" % (link.state().irqs, link.read(0x0238, 4)))
         save(d.frame, "end")
-        return failed, "MODE box %s. S1 stopped the %s, and its registers came back. 6 S1, 5 screens of page 2 right" % (
+        return failed, "MODE box %s. S1 stopped the %s, and its registers came back. 7 S1, 6 screens of page 2 right" % (
             ", ".join(notes), NAMES[task])
     finally:
         port.end()
@@ -578,7 +649,10 @@ def main():
     jobs = [("design   page 1 and page 2, S1 on its pin", design_job, (), False),
             ("design   the times of the program as it is", time_job, (), False),
             ("cpu      the program as it is, one round", round_job, (), False),
-            ("cpu      two rounds without S1, short waits", cpu_job, (), False)]
+            ("cpu      two rounds without S1, short waits", cpu_job, (), False),
+            ("cpu      S1 at each clock of the pause", pause_job, (), False),
+            ("cpu      S1 when one CPU is left", alone_job, (), False),
+            ("cpu      one changed number gives the ERROR line", error_job, (), False)]
     jobs += [("sweep    %s in the %s task and in the kernel" % ("S2" if nmi else "S1", NAMES[task]), sweep_job, (task, nmi), False)
              for nmi in (False, True) for task in range(3)]
     jobs += [("sweep    S1 and S2 at random clocks", random_job, (), False),

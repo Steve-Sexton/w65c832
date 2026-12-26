@@ -208,13 +208,17 @@ line_equal_end:
 line_bad:
   .db "ERROR: a number or a register is not right.", 13, 10, 0
 irq_6502:
-  .db "S1: IRQ in 6502 mode. This task waits, the next CPU goes on.", 13, 10, 0
+  .db "S1: IRQ in 6502 mode. ", 0
 irq_65816:
-  .db "S1: IRQ in 65816 mode. This task waits, the next CPU goes on.", 13, 10, 0
+  .db "S1: IRQ in 65816 mode. ", 0
 irq_65832:
-  .db "S1: IRQ in 65832 mode. This task waits, the next CPU goes on.", 13, 10, 0
+  .db "S1: IRQ in 65832 mode. ", 0
 lines_irq:
   .dc32 irq_6502, irq_65816, irq_65832
+line_waits:
+  .db "This task waits, the next CPU goes on.", 13, 10, 0
+line_alone:
+  .db "The other two are done, so this task goes on.", 13, 10, 0
 
 ;; ---- Task 0: a 6502. Only instructions of the 6502, and COP ----
 task_6502:
@@ -404,7 +408,8 @@ guard_good:
   tax
   jmp (services,x)
 
-;; S1: count it, say it, and give the CPU to the next task.
+;; S1: count it, say it, and give the CPU to the next task. In the pause between two rounds only
+;; count it: the results stay on the screen, and the 6502 task goes on with the pause.
 pressed:
   sed
   clc
@@ -413,6 +418,8 @@ pressed:
   sta K_PRESSED
   cld
   jsr show_pressed
+  lda K_OPEN
+  beq same_task
   lda K_LINES
   cmp.l #3               ; more lines do not fit on page 2
   bcs call_next
@@ -421,21 +428,18 @@ pressed:
   lda lines_irq,x
   tax
   jsr puts
+  jsr find_next
+  cpx K_NOW
+  beq alone
+  ldx.l #line_waits
+  bra say_who
+alone:
+  ldx.l #line_alone
+say_who:
+  jsr puts
 
-;; The next task that is not at the end of its run.
 call_next:
-  ldx K_NOW
-find:
-  inx
-  inx
-  inx
-  inx
-  cpx.l #12
-  bne in_table
-  ldx.l #0
-in_table:
-  lda K_DONE,x
-  bne find
+  jsr find_next
 switch_to:               ; X = the task
   lda K_NOW
   stx K_NOW
@@ -463,6 +467,22 @@ leave:
   plp
   XFE
   rti
+
+;; X = the next task that is not at the end of its run. It is K_NOW if the other two are done.
+find_next:
+  ldx K_NOW
+find:
+  inx
+  inx
+  inx
+  inx
+  cpx.l #12
+  bne in_table
+  ldx.l #0
+in_table:
+  lda K_DONE,x
+  bne find
+  rts
 
 ;; A task starts a new run. The first one of a round clears the screen.
 call_new:

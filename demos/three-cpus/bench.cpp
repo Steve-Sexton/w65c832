@@ -5,8 +5,9 @@
 //   bench memory.txt plan.txt log.txt tasks tasks_end leave round_end rounds limit lcd
 //
 // plan.txt: one line for each interrupt, "what task clocks". It waits for an event of the task
-// (0 its COP, 1 the kernel is at leave: it goes back to it, 2 it has the CPU again, 3 now), then
-// for the clocks, and then the request comes. what + 10 = NMI. "4 address 0": the request comes in
+// (0 its COP, 1 the kernel is at leave: it goes back to it, 2 it has the CPU again, 3 now, 5 it has
+// the CPU for the first time after the end of a round, 6 its COP with the byte 3: its run is
+// complete), then for the clocks, and then the request comes. what + 10 = NMI. "4 address 0": the request comes in
 // the clock in which the CPU is before the instruction there. The request of the IRQ ends when
 // the CPU takes it, as in rtl/buttons.v. The run ends "rounds" rounds after the end of the plan.
 //
@@ -79,6 +80,7 @@ int main(int argc, char **argv) {
   static State saved[3];
   bool kernel = true;
   int now = -1, bad = 0, nmi_left = 0;
+  bool round_ended = false;
   size_t next = 0;
   bool armed = false, waits = false;                // the event came; a request waits for the CPU
   long long left = 0;
@@ -87,7 +89,7 @@ int main(int argc, char **argv) {
     if (clock == 20) top->button_reset = 1;
     top->raw_clk = 0; top->eval();
     // The CPU is before the edge of this clock. Requests come from flip-flops: they change after it.
-    int event = -1, event_task = -1;
+    int event = -1, event_task = -1, second = -1;     // second: 5 or 6, together with 2 or 0
     bool taken = false;
     if (clock > 20 && bits(223, 218) == 2 && bits(226, 226)) {
       unsigned pc = bits(143, 128);
@@ -119,6 +121,8 @@ int main(int argc, char **argv) {
                     bits(111, 96), bits(127, 112), bits(159, 152), bits(169, 160));
           kernel = false;
           event = 2; event_task = task;
+          if (round_ended) second = 5;
+          round_ended = false;
           now = task;
         } else if (task != now) {
           bad++;
@@ -132,6 +136,7 @@ int main(int argc, char **argv) {
           fprintf(log, "E %llu %d %d %x\n", clock, task, nmi ? 5 : taken ? 4 : MEMORY[pc + 1], pc);
           kernel = true;
           if (cop) { event = 0; event_task = task; }
+          if (cop && MEMORY[pc + 1] == 3) second = 6;
         }
       } else {
         if (!kernel) {
@@ -139,6 +144,7 @@ int main(int argc, char **argv) {
           fprintf(log, "BAD task %d jumps to %04x at clock %llu\n", now, pc, clock);
         }
         if (pc == leave) { event = 1; event_task = MEMORY[0x0230] >> 2; }
+        if (pc == round_end) round_ended = true;
         if (pc == round_end && next == plan.size() && !waits) rounds--;
       }
     }
@@ -159,7 +165,8 @@ int main(int argc, char **argv) {
     if (nmi_left && !--nmi_left) { top->nmi = 0; waits = false; }
     // The next interrupt of the plan.
     if (!waits && next < plan.size()) {
-      if (!armed && (plan[next].what % 10 == 3 || (plan[next].what % 10 == event && plan[next].task == event_task))) {
+      if (!armed && (plan[next].what % 10 == 3 || (plan[next].task == event_task &&
+                     (plan[next].what % 10 == event || plan[next].what % 10 == second)))) {
         armed = true;
         left = plan[next].wait;
       }
