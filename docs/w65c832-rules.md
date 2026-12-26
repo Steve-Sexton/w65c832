@@ -410,7 +410,7 @@ The core waits about 12000 CPU steps before it starts (project rule).
 | JSL | Pushes PBR before it reads the last operand byte (Table 6-5 row 3c) | Reads all operand bytes, then pushes |
 | JSR (a,X) | Pushes before it reads the last operand byte and the pointer (row 20b) | Reads the operand and the pointer, then pushes |
 | BRK, COP | Read the signature byte (row 21b) | Skip it, no read |
-| Time | Own cycle table (Tables 3-2 and 6-5). `lda #` with 8 bits: 2 cycles | Own steps: 1 clock each, and 1 more for each byte read or written. `lda #` with 8 bits: 8 steps, 10 clocks |
+| Time | Own cycle table (Tables 3-2 and 6-5). `lda #` with 8 bits: 2 cycles | Own steps: 1 clock each, and 1 more for each byte of an I/O register or the SD card. `lda #` with 8 bits: 8 steps, 8 clocks from RAM or ROM |
 
 A program sees the first two lines only if the stack is on top of the code or of the pointer.
 

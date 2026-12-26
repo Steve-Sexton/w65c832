@@ -683,7 +683,7 @@ Differences from the WDC data sheet
 |---|---|---|
 | mvn and mvp with 8 bit X/Y in a W65C832 mode | 1 byte | 3 bytes, as with 16 bit X/Y |
 | Reset | Reads the start address at 0xfffc | Starts at 0x4000 or 0xc000. Reads no vector |
-| Cycle counts | Its own table | Different. One CPU step takes 1 clock, and each byte read or written 1 more |
+| Cycle counts | Its own table | Different. One CPU step takes 1 clock. Each byte read from or written to an I/O register or the SD card takes 1 more. RAM and ROM take no more |
 | ABORT | Input and vectors | None |
 | dbr after an interrupt, brk or cop in W65C02 emulation | 0 | Does not change. The SingleStepTests vectors for the 65816 have the same result for brk and cop |
 | jsl and jsr (abs, x) | Push before the last operand byte is read | Read all operand bytes, then push |
@@ -811,6 +811,9 @@ prints numbers on the serial port.
 | One division by 7 (33 bit constant) | about 3580 | about 310 |
 | One division by 1000000007 (33 bit constant, 30 shifts) | about 3110 | about 500 |
 | `test/print_decimal.asm` with 111 numbers | 2690429 | 384367 |
+
+These clocks were measured before RAM and ROM got the address one clock early. All programs in RAM or
+ROM need fewer clocks now. The table was not measured again.
 
 SPI clock: raw_clk / 2 with divisor 0, raw_clk / 2^(n + 2) with divisor n = 1
 to 7.

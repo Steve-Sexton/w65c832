@@ -148,13 +148,13 @@ are approximate.
 
 | Suite | Result | Time |
 |---|---|---|
-| `formal/run.py` | PASS, 3945 tasks | 12 to 19 min |
+| `formal/run.py` | PASS, 3948 tasks | 12 to 19 min |
 | `formal/bus/run.py` | 141 properties proven, 187 of 187 planted defects caught | 8 to 14 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
 | `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
-| `tb/compare/run.py` | 1,000,000 cases with 10,676,895 instructions, 0 differences (2026-12-26, old and new CPU have the same source) | 1 to 1.5 min |
+| `tb/compare/run.py` | 1,000,000 cases with 10,689,325 instructions, 0 differences (2026-12-26, seed 11, the new CPU with the early address) | 1 to 1.5 min |
 | Board tests | All automatic tests passed (see below) | About 6 min |
 
 ## Formal proof
@@ -173,8 +173,10 @@ python formal/run.py
 - The CPU makes a step on each clock. Only an access that is not to RAM or ROM has one clock more. RAM and
   ROM get the address on the edge that starts the access, and each write one time. All other parts get the
   address one clock before the step that takes the data.
+- A wait clock and a clock with `bus_halt` change no register of the CPU. The step after them gives the same
+  registers as the step without them, if it reads the same byte (`fv_wait.v`, two copies of the CPU).
 - Reset, block moves of any length, WAI, STP, bus stalls and decimal mode.
-- 62 planted mutations of the core. Each must fail.
+- 64 planted mutations of the core. Each must fail.
 - The specification itself (`spec65832.v`) against SingleStepTests.
 
 **Does not check:**
@@ -349,7 +351,7 @@ Verilator and g++. `check_debug_port.py` needs only yosys.
 | `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 4 planted defects | 1 min |
 
 The runners can run side by side, but do not start the same one two times: each has its own
-folder in `tb/build`. All 5 runners also test planted defects: 53, 28, 33, 37 and 24.
+folder in `tb/build`. All 5 runners also test planted defects: 53, 29, 33, 38 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27
@@ -419,11 +421,11 @@ Verilator: `tb/fast_build.py` compiles the same testbench to a program, 5 to 20 
 
 | Command | What must happen |
 |---|---|
-| `python formal/run.py` | 55 mutations fail (part of the normal run) |
-| `python formal/bus/run.py` | 173 defects fail (part of the normal run) |
+| `python formal/run.py` | 64 mutations fail (part of the normal run) |
+| `python formal/bus/run.py` | 187 defects fail (part of the normal run) |
 | `python tb/run_board_tb.py <vectors>` | 6 driver defects, 9 clock defects, 25 design defects, 16 CPU defects and the damaged vectors are found (part of the normal run) |
-| `python tb/run_cpu_tests.py --mutants` | 50 broken copies are caught. Runs only the mutants |
-| `python tb/singlestep/run.py --vectors <vectors> --selftest` | 13 broken copies are caught |
+| `python tb/run_cpu_tests.py --mutants` | 60 broken copies are caught. Runs only the mutants |
+| `python tb/singlestep/run.py --vectors <vectors> --selftest` | 15 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
 | `python tb/compare/run.py --selftest` | 32 broken copies are caught, 5 of them with early memory ports. 2 CPUs without a defect show no difference. About 2 min |
 
@@ -572,6 +574,9 @@ again. Write down the name and the size of the card, and the text that the tool 
 - The proofs and the simulations do not check synthesis or FPGA timing.
 - The model of the PLL does not show jitter or the time to lock of a real PLL.
 - nextpnr does not report the delay of the pins. `tb_times` and `tb_iotest` use 6 ns out and 4 ns in.
+- **Buttons without synchronizers:** in the iceFUN build and in the old target `make tang_nano` (it does not build
+  now), the buttons go directly to the core and to the inputs of the RAM. A press at a clock edge can change one byte of RAM.
+  The Tang Nano 20K designs have synchronizers.
 - The full `tb/run_cpu_tests.py` needs Klaus images that the repo cannot make.
 - No published trace of a real W65C816S shows the `(dp,X)` exception case.
 
