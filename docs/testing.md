@@ -30,6 +30,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
 | `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
+| `test/print_decimal.asm`, `divide.inc`, `tools/divide_constant.py` | `tb/bench/run.py --only divide_`, then `--only print_` | Load it with `monitor.py`. Look at the serial port |
 | `test/lcd.asm`, `winbond_lcd.asm`, `serlcd.asm`, `serlcd_tang_nano.asm` | `tb/run_lcd_tb.py` | Load it with `monitor.py`. Look at page 2 |
 
 `src/sd_card_sdhc.v`, `src/eeprom.v` and `src/flash_rom.v` have no test. No
@@ -351,9 +352,10 @@ python tb/bench/run.py --only card --profile    where the clocks go
 
 **Time:** 1 to 3 minutes. The full Klaus test needs most of it.
 
-**Shows:** clocks, instructions, bus accesses, clocks in a bus halt and sector loads of 15 fixed
+**Shows:** clocks, instructions, bus accesses, clocks in a bus halt and sector loads of 21 fixed
 programs: Klaus, the Mandelbrot of `test/winbond_lcd.asm`, the same with the multiplier (2 rows and
-the whole picture), block moves, serial output, code and
+the whole picture), block moves, serial output, division by a
+fixed number, code and
 data on the SD card, and the [test for a real card](#a-real-sd-card). It simulates the real core and the real `memory_bus` with the settings of
 `system`. The numbers are simulated clocks, so they are the same on each PC.
 
@@ -365,6 +367,12 @@ change how the CPU steps, look at the two probe lines at the end of `tb/bench/be
 
 `mandelbrot_mul` and `mandelbrot_whole` run `test/lcd_multiplier.asm`. All pixels must be equal to those of the
 Python model of the program without the multiplier. They need the define `MULTIPLIER`, which `build.py` sets.
+
+`divide_none`, `divide_soft` and `divide_mul` divide the same numbers by 10: not at all, with shift and
+subtract, and with `test/divide.inc`. The difference to `divide_none` is the time of the division.
+`divide_all` checks each quotient and remainder of 13 divisors against Python. `print_soft` and `print_mul`
+run `test/print_decimal.asm` without and with the multiplier. `divide_all`, `divide_mul` and `print_mul`
+need the define `MULTIPLIER`.
 
 `--define UART_BUFFER=-` measures without the send buffer. `--define SD_SECTORS=-` measures the reader with one sector (`src/sd_card.v`). `--wait 400` is a
 card that needs about 0.3 ms before each sector.

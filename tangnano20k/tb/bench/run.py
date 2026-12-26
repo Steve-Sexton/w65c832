@@ -55,8 +55,9 @@ TB = os.path.dirname(BENCH)
 HERE = os.path.dirname(TB)
 REPO = os.path.dirname(HERE)
 WORK = os.path.join(TB, "build", "bench")
-sys.path[:0] = [HERE, TB]
+sys.path[:0] = [HERE, TB, os.path.join(REPO, "tools")]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
+import divide_constant  # noqa: E402
 import lcd_models  # noqa: E402
 import run_cpu_tests  # noqa: E402
 
@@ -112,7 +113,7 @@ def assembled(source, name, change=()):
     base = os.path.join(WORK, name)
     run_cpu_tests.write(base + ".asm", text)
     shutil.copy(os.path.join(BENCH, "bench.inc"), WORK)
-    result = subprocess.run([run_cpu_tests.NAKEN, "-l", "-type", "bin", "-o", name + ".bin", name + ".asm"],
+    result = subprocess.run([run_cpu_tests.NAKEN, "-l", "-type", "bin", "-I", REPO, "-o", name + ".bin", name + ".asm"],
                             cwd=WORK, capture_output=True, text=True)
     if result.returncode or "rror" in result.stdout:
         raise RuntimeError(name + ": " + result.stdout[-1500:] + result.stderr)
@@ -229,6 +230,74 @@ def serial():
     return program
 
 
+def dc32(values):
+    return "".join("  .dc32 0x%08x\n" % v for v in values)
+
+
+def numbers_for(divisors, count):
+    """Numbers to divide: the ends, about the powers of 2, about multiples of each divisor, and random ones."""
+    rnd, top = random.Random(4), 2**32 - 1
+    found = [0, 1, 9, 10, 11, top]
+    found += [2**k + n for k in range(1, 32) for n in (-1, 0, 1)]
+    for d in divisors:
+        for multiple in (d, rnd.randrange(1, top // d + 1) * d, top // d * d):
+            found += [multiple - 1, multiple, multiple + 1]
+    found = list(dict.fromkeys(n for n in found if 0 <= n <= top))
+    return found + [rnd.randrange(2**32) >> rnd.choice((0, 0, 8, 16, 24)) for _ in range(count)]
+
+
+def divide(name, divisors, how, count, instructions):
+    """tb/bench/divide.asm. how: mul (test/divide.inc), soft (shift and subtract) or none (no division,
+    OUT gets the number two times)."""
+    numbers = numbers_for(divisors, count)
+    code = ""
+    for d in divisors:
+        if how == "mul":
+            code += ("  lda NUMBER\n  %s\n  sta QUOTIENT\n  jsr out\n  lda QUOTIENT\n  remainder(NUMBER, 0x%x)\n"
+                     "  jsr out\n" % (divide_constant.macro(d), d))
+        elif how == "soft":
+            code += ("  lda.l #0x%x\n  sta DIVISOR\n  lda NUMBER\n  jsr divide_soft\n  sta TEMP\n  lda QUOTIENT\n"
+                     "  jsr out\n  lda TEMP\n  jsr out\n" % d)
+        else:
+            code += "  lda NUMBER\n  jsr out\n  lda NUMBER\n  jsr out\n"
+    results = [(n, n) if how == "none" else divmod(n, d) for n in numbers for d in divisors]
+    out = b"".join(v.to_bytes(4, "little") for pair in results for v in pair)
+    return simple(name, "divide", [(";NUMBERS\n", dc32(numbers)), (";DIVISIONS\n", code)], out=lambda rom, sd: out,
+                  count=instructions)
+
+
+# Divisors with constants of 32 and of 33 bits (7, 19, 641 ...), powers of 2 and large ones.
+DIVISORS = [2, 3, 7, 10, 19, 641, 1000, 0x10000, 1000000007, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFFFF]
+
+
+def print_decimal(name, soft, instructions):
+    """test/print_decimal.asm with more numbers. soft: the shift and subtract routine of divide.asm in
+    place of the multiplier."""
+    numbers = numbers_for([10], 0)[:6] + [99, 100, 12345, 999999999, 1000000000] + numbers_for([], 100)[-100:]
+    text = run_cpu_tests.read(os.path.join(REPO, "test", "print_decimal.asm"))
+    table = text[text.index("numbers:\n") + 9:text.index("numbers_end:")]
+    changes = [(table, dc32(numbers)), ("start:\n", "start:\n  lda.b #1\n  sta 0x803f\n"),
+               ("forever:\n", "  sep #0x20\n  lda.b #2\n  sta 0x803f\nforever:\n")]
+    if soft:
+        routine = run_cpu_tests.read(os.path.join(BENCH, "divide.asm"))
+        routine = routine[routine.index("divide_soft:\n"):]
+        changes += [
+            ("QUOTIENT   equ 0x14\n", "QUOTIENT   equ 0x14\nDIVISOR    equ 0x18\n"),
+            ("  divide_short(0xcccccccd, 3)          ; A = NUMBER / 10\n  sta QUOTIENT\n  remainder(NUMBER, 10)\n",
+             "  jsr divide_soft\n"),
+            ("  ldy.l #0\nsplit:", "  ldx.l #10\n  stx DIVISOR\n  ldy.l #0\nsplit:"),
+            # Y counts the digits.
+            (";; Sends the byte in A.", routine.replace("ldy", "ldx").replace("dey", "dex")
+             .replace("Changes Y", "Changes X") + "\n;; Sends the byte in A."),
+            ("  jsr print_decimal\n", "  phx\n  jsr print_decimal\n  plx\n")]
+    rom, _, labels = assembled(os.path.join(REPO, "test", "print_decimal.asm"), name, changes)
+    lines = "".join("%d\r\n" % n for n in numbers).encode()
+    program = Program(rom, uart=lines, count=instructions, drain=len(lines))
+    program.names = labels
+    program.wait_loop("wait")
+    return program
+
+
 def mandelbrot(name, rows, org, count, columns=96, source="winbond_lcd.asm"):
     """The middle of the picture of a program in test/. The LCD gets its pixels."""
     first, left = 32 - rows // 2, 48 - columns // 2
@@ -313,6 +382,13 @@ PROGRAMS = {
         "mandelbrot_whole", 64, 0x4000, 3117012, source="lcd_multiplier.asm")),
     "move": ("block moves in RAM", lambda: simple("move", out=move, count=3197)),
     "serial": ("a short computation, then a line of text", serial),
+    # The three need the define MULTIPLIER or compare with one that does.
+    "divide_none": ("302 numbers, the loop with no division", lambda: divide("divide_none", [10], "none", 200, 11181)),
+    "divide_soft": ("the same, divided by 10 with shift and subtract", lambda: divide("divide_soft", [10], "soft", 200, 86993)),
+    "divide_mul": ("the same with test/divide.inc", lambda: divide("divide_mul", [10], "mul", 200, 15409)),
+    "divide_all": ("test/divide.inc with 13 divisors", lambda: divide("divide_all", DIVISORS, "mul", 100, 169264)),
+    "print_soft": ("test/print_decimal.asm, but shift and subtract", lambda: print_decimal("print_soft", True, 194856)),
+    "print_mul": ("test/print_decimal.asm, 111 numbers", lambda: print_decimal("print_mul", False, 25114)),
     "card_near": ("code and data in one sector of the card", lambda: simple(
         "card_near", "sd_near", sd=with_table, out=table(0xC100), count=861)),
     "card_far": ("code in one sector, data in another, in turn", lambda: simple(
