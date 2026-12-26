@@ -7,7 +7,8 @@ digit to 8 full lines. One ADC adds 8 decimal digits.
 
 ## Start it
 
-The design `monitor` must be on the board. Run this in the folder `tangnano20k`:
+You need a Tang Nano 20K with the design `monitor`. [HDMI monitor](../../docs/hdmi-monitor.md) says how to build and load it.
+Run this in the folder `tangnano20k`:
 
     python tools/monitor.py ../demos/fibonacci/fibonacci.asm
 
@@ -75,7 +76,7 @@ All numbers come from the simulation of the complete monitor design. The clocks 
 | 32 bit ADC, 8 digits | 72 | 6,514 | 2.39 |
 
 **32 bits are 2.4 times faster here, not 4 times.** The bus has 8 bits, so 8 digits still need 4 accesses.
-The gain comes from fewer instructions.
+The gain comes from fewer instructions. With loops that have less overhead, the factor is a little smaller, 2.2 to 2.3.
 
 - The clocks are for the loop with SED, CLC and the start values of X and Y. The call and the change of the size of A
   are not in them.

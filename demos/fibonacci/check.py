@@ -503,6 +503,7 @@ def main():
             if demo:
                 demo.port.end()
 
+    run_monitor_tb.glyph(32)    # load the font now: two jobs must not load it at the same time
     failures = 0
     with Pool(2) as pool:
         results = [pool.submit(run, n, *job[1:]) for n, job in enumerate(jobs)]
