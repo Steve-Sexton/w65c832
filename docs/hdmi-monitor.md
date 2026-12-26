@@ -89,6 +89,7 @@ busy CPU was `asm/monitor_busy.asm` at full speed.
 After that, the CPU changed (one step for each clock), and the build got a new placement. This build
 (`2e2ca0956f71...`) was seen on 2026-12-25 too, with the busy CPU: clean, also page 2.
 The build of `0ca8d28`, the CPU in its new form (`52c322651107...`), was seen on 2026-12-26 with the busy CPU: clean.
+The build of `df61fea`, the CPU with the early address (`38fcb87429a1...`), was seen on the same day, also with the busy CPU: clean.
 
 So 1280 x 720 has a reserve: the same clock parts were also clean with a 33% higher bit rate.
 The two sizes without a picture had the old start and a phase detector of 9 MHz and 27 MHz. So

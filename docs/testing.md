@@ -482,6 +482,9 @@ and `monitor` are the same, byte for byte, as those of `ce60d77`. So their resul
 **The CPU with its new form** (the next values have their own block, commit `0ca8d28`) also ran on 2026-12-26. All tests of the
 table passed again with the same numbers, and the 14 tests of `monitor_board.py`. Only `--buttons` was not repeated.
 
+**The CPU with the early address** (RAM and ROM need no wait clock, commit `df61fea`) ran on 2026-12-26 too. All tests of the
+table passed again with the same numbers, and the 14 tests of `monitor_board.py`. Only `--buttons` was not repeated.
+
 | Test | Checks | Result |
 |---|---|---|
 | `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass, at `01f05cb` |
@@ -517,7 +520,7 @@ python tools/monitor_board.py
 It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
 On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
-`6a2378f`, with the final 1280 x 720 picture, with the faster CPU of `ce60d77`, and on 2026-12-26 with `0ca8d28`. In simulation it passes the same 14 tests.
+`6a2378f`, with the final 1280 x 720 picture, with the faster CPU of `ce60d77`, and on 2026-12-26 with `0ca8d28` and `df61fea`. In simulation it passes the same 14 tests.
 
 ### A real SD card
 
