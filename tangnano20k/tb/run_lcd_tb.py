@@ -6,6 +6,7 @@
 
   lcd        the two LCDs on the pins of the real peripherals.v and spi.v, against the Python
              models in lcd_models.py. All 8 clock dividers. Both color sizes
+             With the mode of two pictures: vertical blanks at each time, random operations
   text       the text of the program (monitor_text.v) against its Python model
   page       tb_monitor.v with tb_page2.asm, page 2 and page 1 in turn. Each character of
              each screen must be the one of the model in run_monitor_tb.py
@@ -16,6 +17,8 @@
              Verilator. The real PC tool loads them. The bench reads the picture for the
              HDMI encoder: the lines of the text LCD, and all 6144 pixels of the color LCD
              against a Python model of the Mandelbrot program
+  tearing    tb_two_pictures.asm sends pictures as fast as it can, on the whole design as for
+             program. No screen may have pixels of two pictures
   defect     a planted defect must fail
 
 Needs Icarus Verilog and Verilator (OSS CAD Suite), g++ (or SST_GXX) and naken_asm (or
@@ -43,7 +46,7 @@ import run_cpu_tests  # noqa: E402
 import run_monitor_tb  # noqa: E402
 from sim_link import FastLink, verilate  # noqa: E402
 from slots import Pool  # noqa: E402
-from lcd_models import Ssd1331, TextArea, TextLcd, mandelbrot, rgb  # noqa: E402
+from lcd_models import Ssd1331, TextArea, TextLcd, mandelbrot, rgb, wide  # noqa: E402
 
 
 
@@ -54,7 +57,7 @@ class Stimulus:
 
     def __init__(self):
         self.ops, self.want, self.marks = [], [], []
-        self.ssd, self.text = Ssd1331(), TextLcd()
+        self.ssd, self.ssd_8, self.text = Ssd1331(), Ssd1331(8), TextLcd()
 
     def op(self, code, value=0):
         self.ops.append(code << 8 | value)
@@ -62,12 +65,35 @@ class Stimulus:
     def command(self, *values, held=False):
         for v in values:
             self.op(12 if held else 0, v)
-            self.ssd.send(False, v)
+            self.send(False, v)
 
     def data(self, *values, held=False):
         for v in values:
             self.op(6 if held else 1, v)
-            self.ssd.send(True, v)
+            self.send(True, v)
+
+    def send(self, dc, value):
+        self.ssd.send(dc, value)
+        self.ssd_8.send(dc, value)
+
+    def blank(self):
+        """A vertical blank."""
+        self.op(16)
+        self.ssd.vblank()
+
+    def received(self, name, value=0):
+        """What a program receives for a byte with CS = 1. All ones: no picture waits."""
+        self.op(17, value)
+        self.line(name, "00" if self.ssd.waiting else "ff")
+
+    def peek(self, name):
+        """The place 0, 0 and the two ready signals."""
+        self.op(19)
+        self.line(name, "%04x %04x %d 1" % (self.ssd.color(0, 0), self.ssd_8.color(0, 0), not self.ssd.waiting))
+
+    def line(self, name, text):
+        self.marks.append((name, len(self.want)))
+        self.want.append(text)
 
     def pixels(self, *colors):
         for c in colors:
@@ -76,10 +102,12 @@ class Stimulus:
     def reset_pin(self):
         self.op(3)
         self.ssd.reset()
+        self.ssd_8.reset()
 
     def reset(self):
         self.op(11)
         self.ssd.reset()
+        self.ssd_8.reset()
         self.text.reset()
 
     def lcd(self, *values):
@@ -93,7 +121,8 @@ class Stimulus:
     def check(self, name):
         self.op(5)
         self.marks.append((name, len(self.want)))
-        self.want += self.ssd.screen() + self.text.screen()
+        self.want += ["%04x %04x" % (self.ssd.color(x, y), self.ssd_8.color(x, y)) for y in range(64) for x in range(128)]
+        self.want += self.text.screen()
 
 
 def commands_of_lcd_asm():
@@ -245,8 +274,116 @@ def lcd_stimulus():
         s.op(10, 0x5A)
         s.lcd("|", "+", "!")
         s.check("divider %d" % divisor)
+    two_pictures_stimulus(s)
     s.op(15)
     return s
+
+
+def two_pictures_stimulus(s):
+    """Remap bits 7:6 = 11."""
+    rnd = random.Random(3)
+
+    def picture(n):
+        s.data(*(rnd.randrange(256) for _ in range(n)))
+
+    s.op(4, 0)
+    s.reset()
+    s.command(0xA0, 0xF2)
+    s.check("two pictures: only the mode changes")
+    s.received("no picture waits")
+    picture(6143)
+    s.blank()
+    s.received("a picture without its last pixel does not wait")
+    s.check("the first picture is not complete")
+    picture(1)
+    s.received("the first picture waits")
+    s.check("the first picture is not on the screen before the vertical blank")
+    s.received("a byte with CS = 1 changes nothing", 0xA0)
+    s.blank()
+    s.received("the first picture does not wait any more")
+    s.check("the first picture")
+    s.blank()
+    s.check("a vertical blank without a new picture")
+    picture(6144)
+    s.check("the second picture waits")
+    s.blank()
+    s.check("the second picture")
+
+    # Pixels that come too early move the pointer, but they are not written.
+    picture(6144 + 100)
+    s.check("pixels while a picture waits")
+    s.blank()
+    s.check("the third picture has no pixel of the fourth")
+    picture(6144 - 100)
+    s.blank()
+    s.check("the fourth picture without its start")
+    picture(6144 * 2)
+    s.received("two pictures without a vertical blank")
+    s.blank()
+    s.received("only one of them waits")
+    s.check("the second one is lost")
+
+    # A window is a picture too. Both directions, mirrored, red and blue, columns past 95.
+    for remap, columns in ((0xF3, (3, 9)), (0xE0, (0, 5)), (0xF6, (90, 100)), (0xF1, (93, 93)), (0xF2, (0, 95))):
+        s.command(0xA0, remap, 0x15, *columns, 0x75, 7, 9)
+        for _ in range(2):
+            picture((columns[1] - columns[0] + 1) * 3)
+            s.received("window, remap %02x" % remap)
+            s.blank()
+        s.check("two windows, remap %02x" % remap)
+
+    # A reset or a new remap value drops a picture that waits.
+    s.command(0x15, 0, 1, 0x75, 0, 0)
+    for name, drop in (("reset pin", s.reset_pin), ("reset input", s.reset), ("new remap value", lambda: s.command(0xA0, 0xF2)),
+                       ("mode with one picture", lambda: s.command(0xA0, 0x72))):
+        s.command(0xA0, 0xF2, 0x15, 0, 1, 0x75, 0, 0)
+        picture(2)
+        s.received(name + ": the picture waits")
+        drop()
+        s.received(name + ": no picture waits")
+        s.blank()
+        s.check(name + ": the picture on the screen stays")
+
+    # The other modes after this one: the pixels are on the screen at once, and nothing waits.
+    for remap in (0x72, 0x32, 0xB2):
+        s.command(0xA0, 0xF2, 0x15, 0, 1, 0x75, 0, 0)
+        picture(2)
+        s.blank()
+        s.command(0xA0, remap, 0x15, 0, 95, 0x75, 0, 63)
+        picture(6144 * (2 if remap >> 6 else 1))
+        s.received("no picture waits with remap %02x" % remap)
+        s.check("remap %02x after two pictures" % remap)
+
+    # The vertical blank starts at each clock around the last pixel.
+    s.command(0xA0, 0xF2, 0x15, 0, 0, 0x75, 0, 0)
+    for clocks in range(1, 40):
+        value = rnd.randrange(256)
+        s.op(18, clocks)
+        s.op(1, value)
+        s.send(True, value)
+        s.blank()
+        s.peek("the vertical blank starts %d clocks after the start of the last byte" % clocks)
+
+    # Random operations.
+    for n in range(30):
+        for _ in range(60):
+            action = rnd.random()
+            if action < 0.55:
+                picture(rnd.randrange(1, 12))
+            elif action < 0.75:
+                s.blank()
+            elif action < 0.90:
+                s.received("random %d" % n, rnd.randrange(256))
+            elif action < 0.94:
+                s.command(0x15, *sorted(rnd.randrange(97) for _ in range(2)) if rnd.random() < 0.2 else (rnd.randrange(4), rnd.randrange(4, 7)))
+                s.command(0x75, rnd.randrange(3), rnd.randrange(3, 5))
+            elif action < 0.98:
+                s.command(0xA0, rnd.choice((0xC0, 0xC0, 0xC0, 0, 0x40, 0x80)) | rnd.randrange(64))
+            elif action < 0.99:
+                s.reset_pin()
+            else:
+                s.reset()
+        s.check("random %d" % n)
 
 
 def text_stimulus():
@@ -517,6 +654,64 @@ def color_lcd_program(port, link):
         "" if failed else " right", (port.clocks() - start) / 27e6, len(set(picture)))
 
 
+TWO_PICTURES = os.path.join(TB, "tb_two_pictures.asm")
+FRAMES = 12
+
+
+def tearing(number, change=None):
+    """A program sends pictures of one color each, as fast as it can. Each screen must show one
+    complete picture. change: (file or "program", old text, new text)."""
+    in_program = change and change[0] == "program"
+    work = run_monitor_tb.monitor_folder(number, run_monitor_tb.DEMO, None if in_program else change)
+    text = run_cpu_tests.read(TWO_PICTURES)
+    if in_program:
+        assert text.count(change[1]) == 1
+        text = text.replace(*change[1:])
+    source = os.path.join(work, "two_pictures.asm")
+    run_cpu_tests.write(source, text)
+    port = FastLink(verilate(work))
+    try:
+        link = monitor.Link(port, sleep=port.sleep)
+        link.speed(5)
+        monitor.load(link, monitor.assemble(source, []))
+        link.page(1)
+        link.run()
+        for _ in range(20):                     # until page 2 is on the screen
+            port.sleep(1)
+            if page_number(port.frame()) == "2":
+                break
+        else:
+            return ["page 2 does not come"], ""
+        shown = [lcd_colors(port.frame()) for _ in range(FRAMES)]
+    finally:
+        port.end()
+    torn = [n for n, colors in enumerate(shown) if len(colors) > 1]
+    failed = ["%d of %d screens have pixels of two pictures" % (len(torn), FRAMES)] if torn else []
+    pictures = {rgb(wide(n)) for n in range(256)}
+    if any(not colors <= pictures for colors in shown):
+        failed.append("a color that no picture has")
+    different = len(set(map(frozenset, shown)))
+    if different < FRAMES - 1:
+        failed.append("only %d different pictures" % different)
+    return failed, "%d screens, each with one picture, %d different" % (FRAMES, different)
+
+
+def page_number(frame):
+    """The digit after PAGE in the first line of the screen, or None."""
+    starts = [y * run_monitor_tb.WIDTH + 76 * CELL_W for y in range(CELL_H)]
+    lines = [frame[at:at + CELL_W] for at in starts]
+    dots = [[int(c != lines[0][0]) for c in line] for line in lines]
+    return next((digit for digit in "12" if dots == [list(line) for line in run_monitor_tb.glyph(ord(digit))]), None)
+
+
+def lcd_colors(frame):
+    """The colors in the picture of the color LCD."""
+    left = layout.LCD_COLUMN * CELL_W + (WINDOW_W - 96 * SCALE) // 2
+    top = layout.LCD_ROW * CELL_H + (WINDOW_H - 64 * SCALE) // 2
+    return {c for y in range(top, top + 64 * SCALE)
+            for c in frame[y * run_monitor_tb.WIDTH + left:y * run_monitor_tb.WIDTH + left + 96 * SCALE]}
+
+
 SSD, LCD, TEXT = "lcd_ssd1331.v", "lcd_text.v", "monitor_text.v"
 # The check "power up" finds this defect: the picture memory has no value yet. Only vvp knows x.
 EARLY = SSD, "visible <= visible_1;", "visible <= x < 96;"
@@ -534,6 +729,16 @@ DEFECTS = [
     ("CS high not used", lcd, (SSD, "rise && !cs && !restart", "rise && !restart",
                                    "if (restart || cs) count <= 0;", "if (restart) count <= 0;")),
     ("CS high keeps the bits", lcd, (SSD, "if (restart || cs) count <= 0;", "if (restart) count <= 0;")),
+    ("two pictures: the change does not wait for the vertical blank", lcd, (SSD, "if (waiting && frame) begin", "if (waiting) begin")),
+    ("two pictures: the pixels go to the picture on the screen", lcd, (SSD, "half ? 2'b10 : 2'b01;", "half ? 2'b01 : 2'b10;")),
+    ("two pictures: no wait signal", lcd, (SSD, "assign ready = !waiting;", "assign ready = 1;")),
+    ("two pictures: a reset leaves a picture that waits", lcd, (SSD, "if (restart || new_remap) waiting", "if (new_remap) waiting")),
+    ("two pictures: a new remap value leaves a picture that waits", lcd, (SSD, "if (restart || new_remap) waiting", "if (restart) waiting")),
+    ("two pictures: pixels that come too early are written", lcd, (SSD, "wire draw = pixel_done && !waiting;", "wire draw = pixel_done;")),
+    ("two pictures: the end of a row completes the picture", lcd, (SSD, "&& col_last && row_last) waiting", "&& col_last) waiting")),
+    ("two pictures: a picture that ends at the start of the blank is lost", lcd,
+     (SSD, "  if (restart || new_remap) waiting", "  if (restart || new_remap || frame) waiting")),
+    ("two pictures: also with the remap value 01", lcd, (SSD, "&& remap[7:6] == 3;", "&& remap[6];")),
     ("text LCD: CS not used", lcd, (LCD, "rise && !spi_cs && count", "rise && count",
                                         "if (reset || spi_cs) count <= 0;", "if (reset) count <= 0;")),
     ("text LCD: CS high keeps the bits", lcd, (LCD, "if (reset || spi_cs) count <= 0;", "if (reset) count <= 0;")),
@@ -565,6 +770,12 @@ DEFECTS = [
     ("the page changes in the middle of a frame", pins, (
         (SYSTEM, "if (copy_last && !copy_painting) page_shown <= text_page;", "page_shown <= page;"),
         ("rtl/video/text_core.v", "if (vb0 && !vblank) page_shown <= page_meta;", "page_shown <= page_meta;"))),
+    ("two pictures: the change comes in the middle of a screen", tearing, (SSD_FILE, "if (waiting && frame) begin", "if (waiting) begin")),
+    ("two pictures: the pixels go to the shown picture, on the screen", tearing,
+     (SSD_FILE, "half ? 2'b10 : 2'b01;", "half ? 2'b01 : 2'b10;")),
+    ("two pictures: the wait signal does not come to the CPU", tearing, (SYSTEM, "(lcd_miso),", "(1'b1),")),
+    ("two pictures: the program does not wait", tearing, ("program", "  jsr show\n", "")),
+    ("one picture store: the screen has pixels of two pictures", tearing, ("program", "lda.b #0xf2", "lda.b #0x32")),
     ("serlcd_tang_nano.asm without its repair", program, "serlcd_tang_nano.asm",
      ("  sep #0x20\n  sta SPI_TX_1", "  sep #0x30\n  sta SPI_TX_1")),
     ("lcd.asm without its repair", program, "lcd.asm", ("  sep #0x20\n  lda.b #LCD_DC", "  sep #0x30\n  lda.b #LCD_DC")),
@@ -586,6 +797,7 @@ def main():
             ("page     pages 1 and 2, stops from full speed", page, (2,), False),
             ("pins     page 2 on the HDMI pins", pins, (), False)]
     jobs += [("program  " + name, program, (name,), False) for name in PROGRAMS]
+    jobs.append(("tearing  two pictures in turn, on the whole design", tearing, (), False))
     jobs += [("defect   " + name, function, arguments, True) for name, function, *arguments in DEFECTS]
     jobs = [job for job in jobs if wanted in job[0]]
     failures = 0

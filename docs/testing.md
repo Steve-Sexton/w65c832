@@ -346,14 +346,14 @@ Verilator and g++. `check_debug_port.py` needs only yosys.
 |---|---|---|
 | `run_monitor_tb.py` | Each character of page 1 is right after each instruction, and each of its dots on the HDMI pins. The sync times. The CPU gives the same results with and without stops | 15 min |
 | `run_link_tb.py` | The serial link, each key of `monitor.py`, all tests of `monitor_board.py`, the buttons and the demo work on the simulated design. Also with an SD card that does not answer | 13 min |
-| `run_lcd_tb.py` | Page 2: each dot of the characters and of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 13 min |
+| `run_lcd_tb.py` | Page 2: each dot of the characters and of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture. The mode with [two pictures](hdmi-monitor.md#pictures-without-tearing): no screen has pixels of two pictures | 15 min |
 | `run_control_tb.py` | Breakpoints, steps, speeds, buttons, and interrupts at each clock | 3 min |
 | `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
 | `test_netlist.py` | `check_netlist.py` finds a dual port block RAM with the wrong write mode. Needs only yosys | 10 s |
 | `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 4 planted defects | 1 min |
 
 The runners can run side by side, but do not start the same one two times: each has its own
-folder in `tb/build`. All 5 runners also test planted defects: 53, 29, 33, 38 and 24.
+folder in `tb/build`. All 5 runners also test planted defects: 53, 29, 47, 38 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27

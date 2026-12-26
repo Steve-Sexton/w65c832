@@ -21,19 +21,28 @@ def rgb(c):
     return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | b << 3 | b >> 2
 
 
-def narrow(c):
-    """RGB 5 6 5 to what the 8 bit picture shows."""
-    return wide((c >> 13) << 5 | ((c >> 8) & 7) << 2 | ((c >> 3) & 3))
-
-
 class Ssd1331:
-    def __init__(self):
-        self.ram = [0] * (96 * 64)
+    """bits: COLOR_BITS of the design. The memory has one or two halves of one byte for each place."""
+
+    def __init__(self, bits=16):
+        self.bits = bits
+        self.halves = [[0] * (96 * 64) for _ in range(bits // 8)]       # high bytes, low bytes
+        self.shown, self.view_half, self.waiting = 0, False, False
         self.reset()
 
     def reset(self):
         self.remap, self.window, self.pointer = 0x72, [[0, 95], [0, 63]], [0, 0]
         self.command, self.need, self.taken, self.high = None, 0, 0, None
+        self.waiting = False
+
+    def two_pictures(self):
+        return self.bits == 16 and self.remap >> 6 == 3
+
+    def vblank(self):
+        """The start of a vertical blank."""
+        if self.waiting:
+            self.shown ^= 1
+            self.waiting = False
 
     def send(self, dc, value):
         if not dc:
@@ -52,7 +61,8 @@ class Ssd1331:
                     self.window[axis][1] = value
             elif self.command == 0xA0:
                 self.remap = value
-        elif self.remap >> 6 == 0:
+                self.waiting = False
+        elif self.remap >> 6 in (0, 3):
             self.pixel(wide(value))
         elif self.high is None:
             self.high = value
@@ -64,10 +74,14 @@ class Ssd1331:
         col, row = self.pointer
         if self.remap & 4:
             color = (color & 0x1F) << 11 | (color & 0x07E0) | color >> 11
-        if col < 96:
-            x = col if self.remap & 2 else 95 - col
-            y = row if self.remap & 16 else 63 - row
-            self.ram[y * 96 + x] = color
+        if not self.waiting:
+            self.view_half = self.two_pictures()
+            if col < 96:
+                x = col if self.remap & 2 else 95 - col
+                y = row if self.remap & 16 else 63 - row
+                self.write(y * 96 + x, color)
+            if self.view_half and self.pointer == [self.window[0][1], self.window[1][1]]:
+                self.waiting = True
         first, second = (1, 0) if self.remap & 1 else (0, 1)
         limit = (128, 64)
         for axis in (first, second):
@@ -77,14 +91,23 @@ class Ssd1331:
                 self.pointer[axis] = (self.pointer[axis] + 1) % limit[axis]
                 break
 
-    def screen(self):
-        """The lines of the bench: 128 x 64 places, 16 and 8 bit."""
-        out = []
-        for y in range(64):
-            for x in range(128):
-                c = self.ram[y * 96 + x] if x < 96 else 0
-                out.append("%04x %04x" % (c, narrow(c) if x < 96 else 0))
-        return out
+    def write(self, place, color):
+        short = (color >> 13) << 5 | ((color >> 8) & 7) << 2 | ((color >> 3) & 3)
+        if self.bits == 8:
+            self.halves[0][place] = short
+        elif self.two_pictures():
+            self.halves[1 - self.shown][place] = short
+        else:
+            self.halves[0][place], self.halves[1][place] = color >> 8, color & 255
+
+    def color(self, x, y):
+        """What the screen shows at a place."""
+        if x > 95:
+            return 0
+        place = y * 96 + x
+        if self.bits == 8 or self.view_half:
+            return wide(self.halves[self.shown][place])
+        return self.halves[0][place] << 8 | self.halves[1][place]
 
 
 class TextLcd:

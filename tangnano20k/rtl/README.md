@@ -42,7 +42,7 @@ Verilog of the Tang Nano 20K designs: top modules and board parts. The CPU and i
 | [`monitor_text.v`](monitor_text.v) | Text area: the last 9 lines that the program sent |
 | [`monitor_window.v`](monitor_window.v) | Puts the color LCD picture into page 2 |
 | [`screen_place.v`](screen_place.v) | Memory place of each character of the 2 pages |
-| [`lcd_ssd1331.v`](lcd_ssd1331.v) | Model in hardware of a 96 x 64 color LCD on SPI port 0 |
+| [`lcd_ssd1331.v`](lcd_ssd1331.v) | Model in hardware of a 96 x 64 color LCD on SPI port 0. Has a mode with two pictures, without tearing |
 | [`lcd_text.v`](lcd_text.v) | Model in hardware of a 20 x 4 text LCD on SPI port 1 |
 | [`buttons.v`](buttons.v) | Buttons S1 and S2: IRQ, NMI, reset, also from the PC |
 | [`hdmi_test_top.v`](hdmi_test_top.v) | HDMI test picture, no CPU (`hdmitest`) |

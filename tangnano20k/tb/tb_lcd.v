@@ -12,13 +12,15 @@ reg       enable = 0, write_enable = 0;
 reg [5:0] address = 0;
 reg [7:0] data_in = 0;
 wire [7:0] data_out;
+wire ready16, ready8;
+reg vblank = 0;                   // the bench makes it: operation 10
 wire reset_n, dc, cs, spi_clk_0, spi_mosi_0, spi_cs_1, spi_clk_1, spi_mosi_1;
 
 peripherals bus(
   .enable(enable), .address(address), .data_in(data_in), .data_out(data_out),
   .write_enable(write_enable), .clk(clk), .raw_clk(clk), .speaker_p(), .speaker_m(),
   .ioport_0(), .ioport_1(reset_n), .ioport_2(dc), .ioport_3(cs), .ioport_4(), .button_0(1'b1),
-  .spi_clk_0(spi_clk_0), .spi_mosi_0(spi_mosi_0), .spi_miso_0(1'b1), .spi_cs_1(spi_cs_1),
+  .spi_clk_0(spi_clk_0), .spi_mosi_0(spi_mosi_0), .spi_miso_0(ready16), .spi_cs_1(spi_cs_1),
   .spi_clk_1(spi_clk_1), .spi_mosi_1(spi_mosi_1), .spi_miso_1(1'b1),
   .uart_tx_0(), .uart_rx_0(1'b1), .load_count(8'd0), .reset(reset));
 
@@ -27,10 +29,10 @@ reg [5:0] y = 0;
 wire [15:0] color16, color8;
 lcd_ssd1331 ssd16(
   .clk(clk), .reset(reset), .spi_clk(spi_clk_0), .spi_mosi(spi_mosi_0), .dc(dc), .cs(cs),
-  .reset_n(reset_n), .pix_clk(pix_clk), .x(x), .y(y), .color(color16));
+  .reset_n(reset_n), .ready(ready16), .pix_clk(pix_clk), .vblank(vblank), .x(x), .y(y), .color(color16));
 lcd_ssd1331 #(.COLOR_BITS (8)) ssd8(
   .clk(clk), .reset(reset), .spi_clk(spi_clk_0), .spi_mosi(spi_mosi_0), .dc(dc), .cs(cs),
-  .reset_n(reset_n), .pix_clk(pix_clk), .x(x), .y(y), .color(color8));
+  .reset_n(reset_n), .ready(ready8), .pix_clk(pix_clk), .vblank(vblank), .x(x), .y(y), .color(color8));
 
 reg [1:0] row = 0;
 reg [4:0] col = 0;
@@ -104,6 +106,26 @@ task checkpoint;
       @(negedge clk);
       $fdisplay(out, "%02x", char);
     end
+  end
+endtask
+
+// The color of the place 0, 0, and the two ready signals.
+task peek;
+  begin
+    repeat (4) @(negedge clk);
+    { y, x } = 0;
+    repeat (4) @(negedge pix_clk);
+    $fdisplay(out, "%04x %04x %b %b", color16, color8, ready16, ready8);
+  end
+endtask
+
+// The start of a vertical blank, and its end.
+task blank;
+  begin
+    @(negedge pix_clk) vblank = 1;
+    repeat (6) @(negedge clk);
+    @(negedge pix_clk) vblank = 0;
+    repeat (6) @(negedge clk);
   end
 endtask
 
@@ -186,6 +208,31 @@ initial begin
         wait_spi(6'h10);
         put(6'h11, 1);
       end
+      8'h10: blank;
+      8'h11: begin                             // CS high: what does the program receive?
+        pin_cs = 1; pins;
+        send0(op[7:0]);
+        put(6'h04, 0);                         // a write to this address does nothing
+        @(negedge clk) enable = 1;
+        address = 6'h04;
+        @(negedge clk);
+        @(negedge clk);
+        $fdisplay(out, "%02x", data_out);
+        enable = 0;
+      end
+      8'h12: begin                             // the next byte is data, and the vertical blank
+        pin_dc = 1; pin_cs = 0; pins;          // starts op[7:0] clocks after its start
+        i = i + 1;
+        fork
+          send0(ops[i][7:0]);
+          begin
+            repeat (op[7:0]) @(negedge clk);
+            blank;
+          end
+        join
+        pin_cs = 1; pins;
+      end
+      8'h13: peek;
       default: begin $display("FAIL bad operation %h", op); $finish; end
     endcase
     i = i + 1;

@@ -228,7 +228,7 @@ the SPI ports of the CPU. So you need no wires.
 | LCD | Where | What it understands |
 |---|---|---|
 | Text, 20 x 4 | SPI port 1 | Characters. The bytes 0x7C 0x2D (a bar and `-`) clear it. Other commands (0x7C or 0xFE and one more byte) do nothing |
-| Color, 96 x 64 | SPI port 0. PORT1 bit 0 = reset, bit 1 = D/C, bit 2 = CS | SSD1331: column and row window, remap, pixels with 8 or 16 bits. The commands that draw lines, copy and scroll do nothing |
+| Color, 96 x 64 | SPI port 0. PORT1 bit 0 = reset, bit 1 = D/C, bit 2 = CS | SSD1331: column and row window, remap, pixels with 8 or 16 bits. The commands that draw lines, copy and scroll do nothing. One more mode: [two pictures](#pictures-without-tearing) |
 
 Run these commands in `tangnano20k`. The design `monitor` must be on the board. After the
 first command, press these keys in the PC window: **+ three times** (until it says `full
@@ -250,6 +250,61 @@ ends the tool.
 - After U, S1 is the reset. Press U again to get IRQ and NMI back.
 - The color picture stays after a reset. The text LCD and the text of the program are cleared.
 
+### Pictures without tearing
+
+**The fault:** a program that moves the whole picture needs about 35 ms to send it. The screen
+reads the picture each 16.5 ms. So the screen shows a part of the new picture and a part of the
+old one.
+
+**The new mode:** the LCD has two pictures. One is on the screen. The pixels go to the other one.
+When it is complete, the two change places in the vertical blank.
+
+**Not seen on the board yet.** It passed only in simulation.
+
+| Bits 7:6 of the remap value (command A0) | Mode |
+|---|---|
+| 00, for example 0x32 | One picture, one byte for each pixel (RRRGGGBB) |
+| 01 and 10, for example 0x72 | One picture, two bytes for each pixel |
+| **11, for example 0xF2** | **Two pictures**, one byte for each pixel. The real SSD1331 does not have this mode |
+
+What a program must do:
+
+1. Send A0 and 0xF2 one time, at the start.
+2. Send **all** pixels of the picture. The last pixel of the window (last column and last row)
+   completes it.
+3. Set CS to 1. Now the LCD takes no bytes.
+4. Send a byte (its value has no effect) and read the receive register 0x8004. Do this again until
+   it is 0xFF. Then the new picture is on the screen.
+5. Set CS to 0 and D/C to 1, and send the next picture.
+
+This code waits for the screen. It is from `tb/tb_two_pictures.asm`, a complete small program. A
+has 8 bits. `send` sends A on SPI port 0 and waits for the end of the byte.
+
+```
+show:
+  lda.b #LCD_RES | LCD_CS
+  sta PORT1              ; 0x800a. CS = 1: the LCD does not take the next bytes
+show_wait:
+  lda.b #0
+  jsr send
+  lda SPI_RX             ; 0x8004
+  cmp.b #0xff
+  bne show_wait          ; a bit is 0: the picture still waits
+  rts
+```
+
+| Case | What happens |
+|---|---|
+| The program draws only parts of the picture | Do not use this mode: the parts flicker, because each of the two pictures gets only some of them. Use 0x32 or 0x72 |
+| The program does not wait | Nothing hangs. While a picture waits, new pixels move the pointer, but they are lost. So the next picture can have old lines |
+| Reset, LCD reset, or a new A0 command | A picture that waits is lost. The picture on the screen stays |
+| Another mode after this one | From its first pixel on, places without a new pixel have wrong colors. Clear the whole picture first |
+| Red and blue exchanged (bit 2) | Red gets only the 2 bits of blue, and blue the upper 2 bits of red |
+| `COLOR_BITS` = 8 in `lcd_ssd1331.v` | There is only one picture: 11 is the same as 00 |
+
+**Speed:** each picture stays for a whole number of screens of 16.5 ms. A program that needs 35 ms
+for a picture then shows one each 49 ms: about 20 each second, not 28.
+
 ## Files
 
 | File in `rtl/` | What it does |
@@ -266,7 +321,7 @@ ends the tool.
 | `monitor_history.v` | The last 8 instructions and interrupts |
 | `monitor_text.v` | The last 9 lines that the program sent |
 | `lcd_text.v` | The text LCD |
-| `lcd_ssd1331.v` | The color LCD |
+| `lcd_ssd1331.v` | The color LCD, with one or two pictures |
 | `monitor_copy.v` | Writes the text of the program and of the text LCD to the text memory |
 | `monitor_window.v` | Puts the color LCD into the picture |
 | `screen_place.v` | The place of each character of the two pages in one memory |
@@ -287,7 +342,7 @@ Run these commands in `tangnano20k`. They need no board. Together they take abou
 |---|---|---|
 | `python tb/run_monitor_tb.py` | The whole screen: each character after each instruction, each dot on the HDMI pins, and stops at each instruction | 15 minutes |
 | `python tb/run_link_tb.py` | The link, the PC tool with each key, `monitor_board.py`, the buttons and the demo, all on the simulated design. The most important ones also with the real times of the board | 13 minutes |
-| `python tb/run_lcd_tb.py` | Page 2: text, both LCDs, the change of the page, and the 4 programs with an LCD | 13 minutes |
+| `python tb/run_lcd_tb.py` | Page 2: text, both LCDs, the change of the page, two pictures without tearing, and the 4 programs with an LCD | 15 minutes |
 | `python tb/run_control_tb.py` | Run control and buttons: breakpoints, steps, interrupts at each clock | 3 minutes |
 | `python tb/run_disasm_tb.py` | Disassembler and history: all opcodes in all modes, against naken_asm and the CPU | 1 minute |
 
@@ -518,8 +573,9 @@ have no place in it. After key P, the painter first writes all of the new page. 
 picture changes to it at the next vertical blank. So a page never shows old values, and it
 never changes in the middle of a picture.
 
-**Two clocks:** the CPU part runs at 27 MHz, the picture at 64.8 MHz. Two signals go from
-one to the other through two flip-flops: the vertical blank, and the number of the page. The
+**Two clocks:** the CPU part runs at 27 MHz, the picture at 64.8 MHz. Three signals go from
+one to the other through two flip-flops: the vertical blank, the number of the page, and which
+picture of the color LCD is shown (2 bits). The
 text, the colors and the LCD picture go through block RAM with two clocks. `tb/check_netlist.py` finds each other path between the
 clocks. `build.py` runs it and stops if there is one.
 
@@ -546,7 +602,7 @@ makes two blocks from one, with an enable. The rule for the writes of the link i
 | Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
 |---|---|---|---|---|---|
 | `hdmitest`, 1280 x 720 | 567 of 20,736 | 383 | 8 of 46 | No CPU | 190 MHz (needs 64.8) |
-| **`monitor`, 1280 x 720** | **13,367 of 20,736** | **3,966** | **44 of 46** | **67 MHz (needs 27)** | **159 MHz (needs 64.8)** |
+| **`monitor`, 1280 x 720** | **13,046 of 20,736** | **3,979** | **44 of 46** | **61 MHz (needs 27)** | **153 MHz (needs 64.8)** |
 | Before: `monitor`, stage 2, 640 x 480 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
 | Before: `monitor`, stages 3 to 6, 640 x 480 | 12,298 of 20,736 | 3,702 | 38 of 46 | 64 MHz (needs 27) | 84 MHz (needs 25.2) |
 
@@ -554,5 +610,6 @@ The maximum pixel clock is only the result inside of the picture part. nextpnr g
 result for the serial clock of 324 MHz, and it does not check any pin of the serializers
 (data, reset, pixel clock against serial clock). See [the start of the serializers](#start-of-the-serializers).
 
-Only 2 blocks are free. The font uses 8. The LCD picture has 16 bits for each pixel (6 blocks). With
-`COLOR_BITS` = 8 in `lcd_ssd1331.v` it needs 3 blocks less.
+Only 2 blocks are free. The font uses 8. The LCD picture has 16 bits for each pixel (6 blocks). The
+mode with two pictures uses the same 6 blocks: 8 bits for each picture. With
+`COLOR_BITS` = 8 in `lcd_ssd1331.v` it needs 3 blocks less, but then there is only one picture.

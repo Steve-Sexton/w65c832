@@ -27,7 +27,7 @@ integer line = 0;
 monitor_system #(.ROM_FILE (ROM_FILE), .TABLE_FILE ("monitor_table"), .DISASM_FILE ("disasm_table.hex"),
                  .CLOCK (SECOND), .UART_CLKS_PER_BIT (UART), .LINK_CLKS_PER_BIT (BIT)) dut(
   .clk(clk), .s1(buttons[0]), .s2(buttons[1]), .vblank(vblank), .text_write(text_write), .text_page(text_page), .page_shown(page_shown), .text_address(text_address),
-  .text_data(text_data), .screen_address(screen_address), .screen_data(screen_data), .ioport(), .rgb(),
+  .text_data(text_data), .screen_address(screen_address), .screen_data(screen_data), .lcd_miso(1'b1), .ioport(), .rgb(),
   .uart_tx(tx), .uart_rx(pc_tx), .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3()
 );
 // The reset of the CPU takes 0.45 ms, as on the board.

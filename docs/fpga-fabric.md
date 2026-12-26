@@ -171,9 +171,9 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Resource | Total | `monitor` | `hdmitest` |
 |---|---|---|---|
-| LUT4 | 20,736 | 13,367 (64%) | 567 (3%) |
-| Flip-flops | 15,552 | 3,966 (26%) | 383 (2%) |
-| ALU | 15,552 | 2,978 (19%) | 264 (2%) |
+| LUT4 | 20,736 | 13,046 (63%) | 567 (3%) |
+| Flip-flops | 15,552 | 3,979 (26%) | 383 (2%) |
+| ALU | 15,552 | 2,908 (19%) | 264 (2%) |
 | LUT RAM cells | 648 | 24 (4%) | 0 |
 | Block RAM | 46 | 44 (96%) | 8 (17%) |
 | Multipliers | 48 | 0 | 0 |
@@ -182,8 +182,8 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Clock | Needs | `monitor` | `hdmitest` |
 |---|---|---|---|
-| CPU | 27 MHz | 67.23 MHz | No CPU |
-| Picture | 64.8 MHz | 159.31 MHz | 189.90 MHz |
+| CPU | 27 MHz | 61.04 MHz | No CPU |
+| Picture | 64.8 MHz | 153.47 MHz | 189.90 MHz |
 
 nextpnr gives no result for the serial clock (324 MHz), and it checks no pin of the HDMI
 serializers.

@@ -33,6 +33,7 @@ module monitor_system
   output        reset,            // of the CPU
   output        lcd_clk,          // pins of the color LCD, SPI port 0
   output        lcd_mosi,
+  input         lcd_miso,
   output [4:0]  ioport,           // 1: reset of the LCD, 2: D/C, 3: CS
   output [23:0] rgb,
   output        uart_tx,          // to the PC
@@ -452,7 +453,7 @@ w65c832 #(
   .button_0              (button_0),
   .spi_clk_0             (lcd_clk),
   .spi_mosi_0            (lcd_mosi),
-  .spi_miso_0            (1'b1),
+  .spi_miso_0            (lcd_miso),
   .spi_cs_1              (spi_cs_1),
   .spi_clk_1             (spi_clk_1),
   .spi_mosi_1            (spi_mosi_1),

@@ -27,6 +27,9 @@ import re
 import sys
 
 CROSSINGS = {
+    r"^color_lcd\.vblank_sync$": "the vertical blank, first of two flip-flops",
+    r"^color_lcd\.view_meta$": "which picture of the color LCD is shown, first of two flip-flops. It "
+                                "changes at the start of the vertical blank, or when a program changes the mode",
     r"^monitor\.control\.vblank_sync$": "the vertical blank, first of two flip-flops",
     r"^text_core_0\.page_meta$": "the page, first of two flip-flops. The second one takes it only at the "
                                   "start of the vertical blank, and it changes only after the painter",

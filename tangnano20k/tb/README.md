@@ -17,7 +17,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`run_board_tb.py`](run_board_tb.py) | The board test designs, driven the way the PC drives them |
 | [`run_monitor_tb.py`](run_monitor_tb.py) | The HDMI designs `monitor` and `hdmitest` |
 | [`run_link_tb.py`](run_link_tb.py) | Serial link of the monitor and its PC tools |
-| [`run_lcd_tb.py`](run_lcd_tb.py) | Page 2 of the monitor, LCD models and the 4 LCD programs |
+| [`run_lcd_tb.py`](run_lcd_tb.py) | Page 2 of the monitor, LCD models, two pictures without tearing, and the 4 LCD programs |
 | [`run_control_tb.py`](run_control_tb.py) | Run control and buttons |
 | [`run_disasm_tb.py`](run_disasm_tb.py) | Disassembler and history |
 | [`check_debug_port.py`](check_debug_port.py) | Proof: while it is not used, the debug port does not change the CPU |
@@ -121,6 +121,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`tb_page2.asm`](tb_page2.asm) | Text for page 2, for `run_lcd_tb.py` |
 | [`tb_stall.asm`](tb_stall.asm) | SD card accesses that stall the CPU, for `run_monitor_tb.py` |
 | [`tb_times.asm`](tb_times.asm) | Program of `tb_times.v` |
+| [`tb_two_pictures.asm`](tb_two_pictures.asm) | One full picture after the other on the color LCD, for `run_lcd_tb.py`. Example for the mode with two pictures |
 
 ## This folder
 

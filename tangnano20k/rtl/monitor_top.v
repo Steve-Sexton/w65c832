@@ -42,7 +42,7 @@ wire [12:0] text_address;
 wire [7:0]  text_data;
 wire [12:0] screen_address;
 reg  [7:0]  screen_data = 0;
-wire reset, lcd_clk, lcd_mosi;
+wire reset, lcd_clk, lcd_mosi, lcd_miso;
 monitor_system #(.ROM_FILE (ROM_FILE)) monitor(
   .clk            (clk),
   .s1             (s1),
@@ -58,6 +58,7 @@ monitor_system #(.ROM_FILE (ROM_FILE)) monitor(
   .reset          (reset),
   .lcd_clk        (lcd_clk),
   .lcd_mosi       (lcd_mosi),
+  .lcd_miso       (lcd_miso),
   .ioport         (ioport),
   .rgb            (rgb),
   .uart_tx        (uart_tx),
@@ -139,7 +140,9 @@ lcd_ssd1331 color_lcd(
   .dc       (ioport[2]),
   .cs       (ioport[3]),
   .reset_n  (ioport[1]),
+  .ready    (lcd_miso),
   .pix_clk  (clk_pix),
+  .vblank   (vblank),
   .x        (lcd_x),
   .y        (lcd_y),
   .color    (lcd_color)

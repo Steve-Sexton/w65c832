@@ -34,7 +34,7 @@ reg card = 0;
 monitor_system #(.CLOCK (CLOCK), .UART_CLKS_PER_BIT (UART), .ROM_FILE ("build/program")) dut(
   .clk(clk), .s1(s1), .s2(s2), .vblank(vblank),
   .text_write(text_write), .text_page(text_page), .page_shown(page_shown), .text_address(text_address), .text_data(text_data),
-  .screen_address(), .screen_data(8'd0), .ioport(), .rgb(), .uart_tx(), .uart_rx(1'b1),
+  .screen_address(), .screen_data(8'd0), .ioport(), .rgb(), .uart_tx(), .uart_rx(1'b1), .lcd_miso(1'b1),
   .sd_clk(sd_clk), .sd_cmd(sd_cmd), .sd_dat0(card ? sd_out : 1'b1), .sd_dat3(sd_select));
 sd_card_model #(.IMAGE_FILE ("card.txt"), .BLOCKS (132)) sd(.sclk(sd_clk), .mosi(sd_cmd), .cs_n(sd_select), .miso(sd_out));
 integer out = 0;
