@@ -206,5 +206,6 @@ initial begin
   else $display("tb_sd_cache: %0d FAILED (%0d checks)", errors, checks);
   $finish;
 end
-initial begin #1_000_000_000; $display("FAIL: timeout"); $finish; end
+// A good reader needs 26 ms. A broken one can halt the bus for ever.
+initial begin #100_000_000; $display("FAIL: timeout"); $finish; end
 endmodule
