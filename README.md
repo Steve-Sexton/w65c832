@@ -135,7 +135,8 @@ How to run a program of the folder `test`:
   [the example](tangnano20k/README.md#example-set-the-color).
 
 `tangnano20k/tb/run_lcd_tb.py` runs the 4 programs for an LCD in a
-[simulation](docs/testing.md#hdmi-monitor). No test runs the other programs in
+[simulation](docs/testing.md#hdmi-monitor). `tangnano20k/tb/bench/run.py` runs
+`lcd_multiplier.asm` and `print_decimal.asm`. No test runs the other programs in
 `test`.
 
 The programs in `qa` run in the
