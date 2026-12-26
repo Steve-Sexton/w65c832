@@ -6,7 +6,8 @@
   python run.py --profile           also where the clocks go: instruction addresses, targets,
                                     and the sector loads that other SD card buffers would need
   python run.py --json new.json     write the numbers to a file
-  python run.py --compare old.json  print the numbers next to those of an earlier run
+  python run.py --compare old.json  print the numbers next to those of an earlier run. If that run had
+                                    another RAW_CLK_HZ, it compares times and not clocks
   python run.py --repo <folder>     the sources (src) of another checkout of this repo
   python run.py --define SD_SECTORS=8   another setting of the sources (more than once is possible)
   python run.py --define SD_SECTORS=-   without this setting: the card reader with one sector
@@ -467,12 +468,17 @@ def main():
     names = [n for n in PROGRAMS if a.only in n]
     if not names:
         sys.exit("no program has such a name")
-    old = {}
+    old, scale = {}, 1
     if a.compare:
         with open(a.compare) as fp:
-            old = json.load(fp)["programs"]
+            old = json.load(fp)
+        clocks = [int(o.get("RAW_CLK_HZ") or 12000000) for o in (options, old["defines"])]
+        old, scale = old["programs"], clocks[0] / clocks[1]
     programs = {n: PROGRAMS[n][1]() for n in names}
     print("sources: %s\ndefines: %s" % (os.path.join(a.repo, "src"), " ".join("%s=%s" % d for d in options.items())), flush=True)
+    if scale != 1:
+        print("The earlier run had another clock: %g in place of %g MHz. \"faster\" compares times." % (
+            clocks[1] / 1e6, clocks[0] / 1e6))
     copy_sources(a.repo)
     results, failed = {}, 0
     with ThreadPoolExecutor(a.jobs) as pool:
@@ -489,7 +495,7 @@ def main():
                 name, got["clocks"], got["instructions"], got["clocks"] / max(1, got["instructions"]), got["accesses"],
                 got["halt"], 100 * got["halt"] / max(1, got["clocks"]), got["loads"])
             if name in old:
-                line += "%15d%7.2fx" % (old[name]["clocks"], old[name]["clocks"] / max(1, got["clocks"]))
+                line += "%15d%7.2fx" % (old[name]["clocks"], old[name]["clocks"] * scale / max(1, got["clocks"]))
             print(line + "".join("\n  FAIL " + b for b in bad), flush=True)
             failed += bool(bad)
     if a.profile:
