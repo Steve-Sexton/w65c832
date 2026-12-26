@@ -14,7 +14,8 @@ left half becomes blocks. The right half stays sharp, and a small copy of the co
 
 ## Start it
 
-The design `monitor` must be on the board. Run this in the folder `tangnano20k`:
+You need a Tang Nano 20K with the design `monitor`. [HDMI monitor](../../docs/hdmi-monitor.md) says how to build and load it.
+Run this in the folder `tangnano20k`:
 
     python tools/monitor.py ../demos/mandelbrot/mandelbrot.asm
 
@@ -67,7 +68,7 @@ There are two places with 6 pictures each. After the last picture, the program s
 
 **The comparison is fair.** Both halves use this method, and both round to the nearest number: the squares and the
 number c. The 16 bit square has the smallest possible error, half a step. The 32 bit square rounds its parts, so its
-error is up to 3 steps. But a 32 bit step is 65536 times smaller.
+error is less than 4 steps. But a 32 bit step is 65536 times smaller.
 
 ## Measured numbers
 
