@@ -1,6 +1,6 @@
 # src
 
-Verilog source of the W65C832 core and of the parts around it. The top module for the iceFUN is `w65c832`.
+Verilog source of the W65C832 core and of the parts around it. The top module for the iceFUN is `w65c832_buttons`.
 [../docs/architecture.md](../docs/architecture.md) explains the modules.
 [../docs/testing.md](../docs/testing.md#which-test-do-i-run) says which test to run after a change.
 
@@ -10,7 +10,8 @@ Verilog source of the W65C832 core and of the parts around it. The top module fo
 
 | File | What it is |
 |---|---|
-| [`w65c832.v`](w65c832.v) | The CPU core: state machine (one block calculates the next values, one stores them), registers, ALU. Also the top module with `memory_bus`. The define `DEBUG_PORT` adds the port of the monitor |
+| [`w65c832.v`](w65c832.v) | The CPU core: state machine (one block calculates the next values, one stores them), registers, ALU. It contains `memory_bus`. The define `DEBUG_PORT` adds the port of the monitor |
+| [`w65c832_buttons.v`](w65c832_buttons.v) | Top module of the `Makefile` builds (iceFUN): the core, with two registers behind the reset and halt buttons |
 | [`addressing_mode.v`](addressing_mode.v) | Decoder: opcode bits to addressing mode and number of operand bytes |
 | [`addressing_mode.vinc`](addressing_mode.vinc) | `MODE_*` constants, included by the core and the decoder |
 | [`reg_mode.v`](reg_mode.v) | Decoder: E16, E8, M and X to the size of A and of X and Y |

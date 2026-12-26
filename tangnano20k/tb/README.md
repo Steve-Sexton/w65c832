@@ -21,6 +21,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`run_control_tb.py`](run_control_tb.py) | Run control and buttons |
 | [`run_disasm_tb.py`](run_disasm_tb.py) | Disassembler and history |
 | [`check_debug_port.py`](check_debug_port.py) | Proof: while it is not used, the debug port does not change the CPU |
+| [`check_buttons_top.py`](check_buttons_top.py), [`tb_buttons_top.v`](tb_buttons_top.v) | The top module of the iceFUN build: registers behind the reset and halt buttons, all other pins go to the core |
 | [`check_netlist.py`](check_netlist.py) | Block RAM checks of an HDMI netlist. `build.py` runs it |
 | [`test_led.py`](test_led.py) | Color LED logic of the board tools, with a fake link |
 | [`test_monitor.py`](test_monitor.py) | `tools/monitor.py` with a fake link |

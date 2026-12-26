@@ -205,7 +205,8 @@ With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the 
 
 | Module | File | Work |
 |---|---|---|
-| `w65c832` | `src/w65c832.v` | CPU and top level. It contains `memory_bus` |
+| `w65c832` | `src/w65c832.v` | CPU. It contains `memory_bus` |
+| `w65c832_buttons` | `src/w65c832_buttons.v` | Top level of the iceFUN build: the CPU, with two registers behind the reset button and the halt button. The CPU gives RAM and ROM an early address, so these buttons must change only at the clock edge |
 | `addressing_mode` | `src/addressing_mode.v` | Opcode bits to addressing mode and operand length |
 | `reg_mode` | `src/reg_mode.v` | E16, E8, M, X to the sizes of A, X and Y |
 | `memory_bus` | `src/memory_bus.v` | Selects the device for each address |

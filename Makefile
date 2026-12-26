@@ -1,7 +1,9 @@
 
 NAKEN_INCLUDE=../naken_asm/include
 PROGRAM=w65c832
+TOP=w65c832_buttons
 SOURCE= \
+  src/$(TOP).v \
   src/$(PROGRAM).v \
   src/memory_bus.v \
   src/peripherals.v \
@@ -19,7 +21,7 @@ NOT_USED= \
 
 default:
 	yosys -q \
-	  -p "synth_ice40 -top $(PROGRAM) -json $(PROGRAM).json" $(SOURCE)
+	  -p "synth_ice40 -top $(TOP) -json $(PROGRAM).json" $(SOURCE)
 	nextpnr-ice40 -r \
 	  --hx8k \
 	  --json $(PROGRAM).json \
@@ -33,7 +35,7 @@ tang_nano:
 	yosys -q \
 	  -D TANG_NANO \
 	  -D NO_INTERRUPT_PINS \
-	  -p "read_verilog $(SOURCE); synth_gowin -json $(PROGRAM).json -family gw2a"
+	  -p "read_verilog $(SOURCE); synth_gowin -top $(TOP) -json $(PROGRAM).json -family gw2a"
 	nextpnr-himbaechel -r \
 	  --json $(PROGRAM).json \
 	  --write $(PROGRAM)_pnr.json \

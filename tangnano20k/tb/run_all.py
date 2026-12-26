@@ -47,6 +47,7 @@ def commands(vectors, archive):
         "compare": [["tb/compare/run.py"], ["tb/compare/run.py", "--selftest"]],
         "disasm": [["tb/run_disasm_tb.py"]],
         "debug-port": [["tb/check_debug_port.py"]],
+        "buttons-top": [["tb/check_buttons_top.py"]],
     }
 
 

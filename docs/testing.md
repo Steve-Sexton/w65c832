@@ -27,6 +27,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | Pin file `tang20k.cst` | (no simulation) | `selftest_board.py`, `iotest_board.py` |
 | Pin file `cputest.cst` | (no simulation) | `board.py`, `singlestep_board.py` |
 | `formal/spec65832.v`, `formal/optable.txt` | `formal/run.py` | |
+| Top module of the iceFUN build: `src/w65c832_buttons.v`, `Makefile` | `tb/check_buttons_top.py` | An iceFUN board (not done yet) |
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
 | `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
@@ -75,7 +76,7 @@ Set a variable when your tool or data is not in the default place.
 
 | Variable | For | Default |
 |---|---|---|
-| `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu`, `tb/compare`, `tb/check_debug_port.py` | `C:\oss-cad-suite` |
+| `OSS_CAD_SUITE` | `build.py`, `formal/`, `tb/singlestep`, `tb/snescpu`, `tb/compare`, `tb/check_debug_port.py`, `tb/check_buttons_top.py` | `C:\oss-cad-suite` |
 | `OSS_CAD` | `tb/run_cpu_tests.py`, `tb/run_board_tb.py`, `tools/make_vectors.py` | `C:\oss-cad-suite` |
 | `NAKEN_ASM` | naken_asm | PATH. But `run_cpu_tests.py` does not look on the PATH: set this variable for it, unless naken_asm is in its default folder (see the script) |
 | `SST_GXX` | g++ for the five Verilator runners | A g++ in a Questa install (see `tb/singlestep/run.py`) |
@@ -364,6 +365,20 @@ another program, because that simulation is too slow for a complete picture.
 
 **Does not check:** a real screen, the cable, the USB serial port, or a real SD card.
 
+### Top module of the iceFUN build: `tb/check_buttons_top.py`
+
+```
+python tb/check_buttons_top.py
+```
+
+**Needs:** yosys and Icarus Verilog. **Time:** less than 1 minute.
+
+**Checks:** `src/w65c832_buttons.v`. The reset button and the halt button go through two registers before the CPU. All other pins go
+directly to the CPU. In a simulation with 40 presses at random times, reset starts the program again and halt stops it. 5
+planted defects must be found.
+
+**Does not check:** a real iceFUN board.
+
 ## Benchmark: how fast do programs run?
 
 ```
@@ -577,9 +592,7 @@ again. Write down the name and the size of the card, and the text that the tool 
 - The proofs and the simulations do not check synthesis or FPGA timing.
 - The model of the PLL does not show jitter or the time to lock of a real PLL.
 - nextpnr does not report the delay of the pins. `tb_times` and `tb_iotest` use 6 ns out and 4 ns in.
-- **Buttons without synchronizers:** in the iceFUN build and in the old target `make tang_nano` (it does not build
-  now), the buttons go directly to the core and to the inputs of the RAM. A press at a clock edge can change one byte of RAM.
-  The Tang Nano 20K designs have synchronizers.
+- **The iceFUN build** was not run on an iceFUN board. `tb/check_buttons_top.py` checks its top module in simulation.
 - The full `tb/run_cpu_tests.py` needs Klaus images that the repo cannot make.
 - No published trace of a real W65C816S shows the `(dp,X)` exception case.
 
