@@ -453,8 +453,8 @@ On 2026-12-26, `selftest_board.py` and `iotest_board.py` passed again with the b
 the SD card reader with 4 sectors (`src/sd_cache.v`), the send buffer and the multiplier. The files of `cputest`, `sst`
 and `monitor` are the same, byte for byte, as those of `ce60d77`. So their results stay valid.
 
-**After `01f05cb` the CPU source got a new form** (the next values have their own block). A proof shows that the logic is equal,
-but the bitstreams are new. No board has run them yet.
+**The CPU with its new form** (the next values have their own block, commit `0ca8d28`) also ran on 2026-12-26. All tests of the
+table passed again with the same numbers, and the 14 tests of `monitor_board.py`. Only `--buttons` was not repeated.
 
 | Test | Checks | Result |
 |---|---|---|
@@ -491,7 +491,7 @@ python tools/monitor_board.py
 It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
 On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
-`6a2378f`, with the final 1280 x 720 picture, and with the faster CPU of `ce60d77`. In simulation it passes the same 14 tests.
+`6a2378f`, with the final 1280 x 720 picture, with the faster CPU of `ce60d77`, and on 2026-12-26 with `0ca8d28`. In simulation it passes the same 14 tests.
 
 ### A real SD card
 

@@ -16,6 +16,16 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 
 ![Bars for the used and free part of LUT4, flip-flops, ALU cells, block RAM and LUT RAM in the four designs. The same numbers are in the tables below.](images/fpga-fabric.svg)
 
+> **These numbers are from before the CPU rewrite** (commit `01f05cb`). Step 1 of the rewrite (`0ca8d28`) changes them a little:
+>
+> | Design | LUT4 | Lowest maximum clock | Needs |
+> |---|---|---|---|
+> | system | 8,411 | 80.33 MHz (3 placements) | 67.5 MHz |
+> | iotest | 9,360 | 77.66 MHz (3 placements) | 67.5 MHz |
+> | cputest | 6,677 | 62.65 MHz | 27 MHz |
+> | sst | 10,152 | 75.78 MHz | 27 MHz |
+> | monitor | 13,130 | 65.87 MHz | 27 MHz |
+
 ## The chip
 
 | Resource | Total | What it is |
