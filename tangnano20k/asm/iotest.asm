@@ -213,7 +213,13 @@ swap:
   lda.l 0x0bca00
   dey
   bne swap
-  lda.l 0x0bcbff         ; its last byte: no load runs after this
+  lda.l 0x0bcbff         ; its last byte
+  ;; Wait for the end of this load, the CRC and 8 clocks for the card. In that time the reader
+  ;; takes no new sector, so a wrong load for a write would not show.
+  ldy.l #50
+load_ends:
+  dey
+  bne load_ends
   sta.l 0x034200
   sta.l 0x0dee00
   sta.l 0x034200

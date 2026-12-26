@@ -405,7 +405,8 @@ IO_DEFECTS = [
     ([5], "iotest_top.v", "(a[7:0] & a[15:8])", "(a[7:0] & a[15:8]) + (a == 24'h123700)"),
     ([6], "w65c832.v", "16'hfffa, 16'hffea, 16'hffda", "16'hfffa, 16'hffe8, 16'hffda"),
     ([6], "w65c832.v", "flags[FLAG_E8] <= flag_c;", "flags[FLAG_E8] <= flag_c || (!flag_v && !is_emulation_8);"),
-    ([3, 4, 5, 6, 7, 9, 11], "sd_cache.v", "48'h400000000095", "48'h400000000000"),
+    # The card never answers, so the program stops at group 3 and does not begin the later ones.
+    ([3, 4, 5, 6, 7, 9, 11, 12, 13], "sd_cache.v", "48'h400000000095", "48'h400000000000"),
     ([8], "peripherals.v", ".sclk     (spi_clk_0)", ".sclk     ()"),
     # not divisor 3: the program reads the measured values with it
     ([8], "spi.v", "assign step = divisor == 0 ||", "assign step = divisor < 3 ||"),
