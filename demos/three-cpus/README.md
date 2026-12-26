@@ -3,8 +3,8 @@
 Three CPUs, one chip. A small task switcher runs three tasks on one W65C832: the first as a 6502, the
 second as a 65816, the third as a 65832. All three calculate the same Fibonacci numbers.
 
-**Status:** the demo passed in simulation. On 2026-12-26 it started on the real board (Tang Nano 20K v3923) and showed equal numbers.
-The color picture and S1 on the board were not checked by a person yet.
+**Status:** the demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923) with equal numbers.
+A person saw it there and pressed S1: it works.
 
 [Up](../README.md)
 

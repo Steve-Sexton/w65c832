@@ -4,7 +4,8 @@ Conway's Game of Life on the color LCD of the `monitor` design: 96 x 64 cells, a
 each second. One 32 bit register of the W65C832 holds 32 cells, and the program calculates all 32
 together.
 
-The demo passed in simulation. It did not run on the real board yet.
+The demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923). A person saw it there: it looks good,
+and it goes on after many presses of the buttons.
 
 [Up](../README.md)
 
@@ -100,7 +101,7 @@ The model is a Python set of cells. It counts the 8 neighbors of each cell one b
 | `press` | A press in each part of the program brings the next pattern, one time. Also 2 presses, one directly after the other |
 | `defect` | 9 planted defects. The test finds each of them. One is an older handler of the buttons that is right only if A has 32 bits |
 
-Not tested: the real board, and 3000 generations with no change of the counter.
+Not tested: 3000 generations with no change of the counter.
 
 ## Files
 
