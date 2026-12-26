@@ -97,6 +97,10 @@ SYSTEM_DEFECTS = [
     ("the reset by the buttons needs no time", "rtl/buttons.v", "both_count == CLOCK - 1", "both_count == 5", "buttons"),
     ("I/O is fast: the CPU does not wait", "rtl/monitor_memory_bus.v", "bus_fast = bank_0 && !is_io;",
      "bus_fast = bank_0;", "typing"),
+    ("a write changes the byte before it, as on the board with write mode 0", "rtl/monitor_memory_bus.v",
+     "if (write_a) memory[address_a] <= data_a;",
+     "if (write_a) begin memory[address_a] <= data_a; if (address_b == 11'h024 && address_a == 11'h625) memory[11'h624] <= 8'h08; end",
+     "neighbors"),
     ("the painter copies page 2 without gaps", "rtl/monitor_copy.v", "gap    <= 1;", "gap    <= 0;", "real page"),
 ]
 TOOL_DEFECT = "    if state.status != BREAK:\n        link.run()\n    return state", "    link.run()\n    return state"
@@ -157,7 +161,7 @@ def system(folder, change=None):
 
 
 def board_job(folder, tests, change=None):
-    return board_tests(SimLink(system(folder, change)), tests, {"PAGES": 3, "ROUNDS": 2500, "STOPS": 16, "PICTURE": 0.6})
+    return board_tests(SimLink(system(folder, change)), tests, {"PAGES": 3, "ROUNDS": 2500, "STOPS": 16, "PICTURE": 0.6, "PLACES": 2})
 
 
 def board_tests(port, tests, settings):
@@ -317,7 +321,7 @@ def real_design(folder, change=None):
 
 
 def real_board_job(folder, tests):
-    return board_tests(real_design(folder), tests, {"ROUNDS": 100000})
+    return board_tests(real_design(folder), tests, {"ROUNDS": 100000, "PLACES": 1})
 
 
 def real_load_job(folder, change=None):
@@ -414,7 +418,7 @@ def main():
     run_cpu_tests.SRC = os.path.join(WORK, "src")
     run_cpu_tests.prepare_sources()
     # The simulation is slow: load only a part of the program memory, with the vectors.
-    monitor.MEMORY = [(0x0000, 0x4000), (0x4000, 0x4400), (0xC000, 0xC100), (0xFF00, 0x10000)]
+    monitor.MEMORY = [(0x0000, 0x4000), (0x4000, 0x4400), (0xC000, 0xC100), (0xDF00, 0xDF80), (0xFF00, 0x10000)]
     sys.stdout = OUTPUT
     folder = lambda n: os.path.join(WORK, "job%d" % n)
     names = list(monitor_board.TESTS)

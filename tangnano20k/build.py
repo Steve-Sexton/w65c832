@@ -69,6 +69,12 @@ OTHER_ROM = {"cardtest": "asm/cardtest.asm", "prime": "../demos/prime/prime.asm"
 DEFAULT = ["system", "cputest", "sst", "iotest"]
 NO_CPU = ["hdmitest"]
 SCREEN = ["hdmitest", "monitor"]
+# The write mode of the dual port block RAMs in these designs: 2, read before write. With mode 0,
+# which yosys uses for a port that reads and writes, the RAM of monitor lost a bit on the board
+# (../docs/fpga-memory.md). yosys does not use mode 2, because the Gowin guide UG285 says that
+# dual port blocks of this chip do not support it. While a port writes, its output is then the
+# old byte. No part of these designs uses that output.
+WRITE_MODE = "setparam -set WRITE_MODE0 2'b10 -set WRITE_MODE1 2'b10 t:DPB t:DPX9B; "
 DEFINES = "-DTANG_NANO -DRGB_LED"
 # The clock of the CPU and of the parts around it, from a PLL (rtl/cpu_clock.v). Steps of
 # 13.5 MHz. tang20k.sdc has the same clock for nextpnr. The other designs run at 27 MHz.
@@ -176,8 +182,8 @@ def build(name):
         sources = sources + CPU
     clocks = pins.replace(".cst", ".sdc")
     tool("yosys", "-q", "-l", base + ".ylog", "-p",
-         "read_verilog -defer %s -I../src %s; synth_gowin -top %s -family gw2a -json %s.json"
-         % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources), top, base))
+         "read_verilog -defer %s -I../src %s; synth_gowin -top %s -family gw2a; %swrite_json %s.json"
+         % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources), top, WRITE_MODE if name in SCREEN else "", base))
     if name in SCREEN:
         note += ", " + tool(sys.executable, "tb/check_netlist.py", base + ".json").strip()
     log = tool("nextpnr-himbaechel", "--json", base + ".json", "--write", base + "_pnr.json",

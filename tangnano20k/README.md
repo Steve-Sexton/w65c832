@@ -271,6 +271,9 @@ writes to such blocks also changed the byte at the address of the access before,
 when the two addresses differed only in bit 0 or 1. 8 bit wide blocks do not do
 this. `tools/board.py ram` checks every address.
 
+Dual port blocks need write mode 2 in the HDMI designs. `build.py` sets it. See
+[fpga-memory.md](../docs/fpga-memory.md#rule-write-mode-2-for-dual-port-block-ram).
+
 ## Files in this folder
 
 [Up](../README.md)

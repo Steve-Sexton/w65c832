@@ -234,6 +234,53 @@ wait_lcd:
   rts
 """
 
+# The loop at write_code is a copy of the one in the rotozoomer demo, at the same address: it
+# writes 4 bytes at 3 places in each of 96 parts of 31 bytes. The time between the accesses and
+# the addresses of the program can be important.
+NEIGHBORS = START + """
+  sec
+  clv
+  .db 0x42, 0xfb   ; 65832, E8 = 1
+  rep #0x30
+again:
+  lda.l #0x00020000
+  sta 0x3c
+  stz 0x4c
+  stz 0x50
+  stz 0x64
+  ldx.l #0
+  txy
+  jmp write_code
+.org 0xdf46
+write_code:
+  tya
+  sta 0x0403,x
+  clc
+  adc 0x50
+  tay
+  lda 0x64
+  sta 0x040f,x
+  clc
+  adc 0x4c
+  sta 0x64
+  lda 0x3c
+  sta 0x0418,x
+  txa
+  clc
+  adc.l #31
+  tax
+  cpx.l #31*96
+  bne write_code
+  inc 0x20
+  jmp again
+"""
+PART = bytes.fromhex("98186900000000386a4a85118a186900000000 8510b213 0900000200 8d0180")
+# The second port of the memory stays at the address after a read. At 0024, a RAM with the wrong
+# write mode changed 0E24 on the board (docs/fpga-memory.md). Without reads it stays at 0000: then
+# 0C00 has the same low 9 bits. The other places are like 0E24: the byte before the last 4 written
+# bytes of a part, with address bits 10 and 9 changed.
+STAYS = [0x0024, 0x0000] + [(0x0417 + 31 * n ^ 0x0600) & 0x07FF for n in (35, 47, 59, 71, 77, 85, 95)]
+
 SECOND_START = START + "here:\n  jmp here\n.org 0xc000\n  nop\nthere:\n  jmp there\n"
 
 
@@ -259,6 +306,7 @@ class Board:
     PAGES = 16                  # of 256 bytes in the text test
     ROUNDS = 1000000            # of LONG
     STOPS = 60
+    PLACES = len(STAYS)         # of the neighbors test
     PICTURE = 0.1               # seconds until the screen shows a change
 
     def __init__(self, port, sleep=time.sleep):
@@ -357,6 +405,35 @@ def memory_test(board):
     check(link.read(0x7FFF, 1) == want[monitor.MEMORY[1][0]][-1:] or monitor.MEMORY[1][1] != 0x8000, "7FFF changed")
     check(link.read(0xFFFF, 1) == want[monitor.MEMORY[-1][0]][-1:], "FFFF changed")
     return "%d bytes" % total
+
+
+def neighbors_test(board):
+    """a write of the CPU does not change the bytes next to it, while the second port is near"""
+    link, pause = board.link, 0.2           # the USB chip of the board needs the pauses
+    want = PART * 96
+    written = {3 + n for n in range(4)} | {15 + n for n in range(4)} | {24 + n for n in range(4)}
+    board.begin(NEIGHBORS)
+    passes = 0
+    for stay in STAYS[:board.PLACES]:
+        link.stop()
+        link.write(0x0400, want)
+        link.write(0x0020, bytes(4))
+        link.run()
+        for _ in range(3):
+            board.sleep(pause)
+            link.read(0x0800 + stay - 4, 4)
+        board.sleep(pause)
+        link.stop()
+        board.sleep(pause)
+        back = link.read(0x0400, len(want))
+        bad = ["%04X is %02X, not %02X" % (0x0400 + i, back[i], want[i]) for i in range(len(want))
+               if i % 31 not in written and back[i] != want[i]]
+        check(not bad, "second port at %03X: %d wrong bytes: %s" % (stay, len(bad), ", ".join(bad[:4])))
+        board.sleep(pause)
+        count = int.from_bytes(link.read(0x0020, 4), "little")
+        check(count, "the program does not run")
+        passes += count
+    return "%d places, %d times 1152 bytes" % (board.PLACES, passes)
 
 
 def step_test(board):

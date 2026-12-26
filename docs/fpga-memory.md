@@ -115,6 +115,64 @@ More details: [architecture](architecture.md#memory-map).
 
 Details: [tangnano20k/README.md](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks).
 
+## Rule: write mode 2 for dual port block RAM
+
+**Short answer:** in the HDMI designs, each dual port block RAM must have write mode 2 (read before
+write). `build.py` sets it. `tb/check_netlist.py` stops the build if a port that writes has another mode.
+
+**The fault (2026-12-26):** in `monitor`, one byte of the RAM changed and no program wrote it. The byte
+0x0E24 was 08 and had to be 09. The CPU writes only the 4 bytes after it, with one 32 bit STA. The
+program ran in RAM, so it crashed.
+
+**What the board showed.** The first three rows are the same placement and wires. Only the write mode of
+the 4 RAM blocks is different.
+
+| Write mode of the RAM | Second port after a read of 0x0020 to 0x0023 | No requests of the PC |
+|---|---|---|
+| 0, normal: yosys chose it | fault in 6 of 6 runs, each time 0x0E24 | 0 of 6 |
+| 1, write-through | 0 of 3 | 0 of 3 |
+| 2, read before write | 0 of 3 | 0 of 3 |
+
+- With mode 0 and reads at 0x0040, 0x0100 or 0x1000: 0 of 2 runs each. So the address where the
+  second port stays is important. After the read at 0x0020 it stays at 0x0024.
+- With the second LCD picture (another placement), mode 0 also failed with no requests, 3 of 3.
+- A small design without a CPU (1 read, then 1 write, 1,536,000 times for each of 8 patterns) found no
+  fault in any mode. It did not repeat the 4 writes of the CPU, so it does not show that mode 0 is safe.
+
+**What we know, and what we do not know**
+
+- Known: the write mode makes the difference in this design.
+- Not known: what happens inside of the block. A simulation does not show it.
+- Other users measured faults on the same board: a dual port that reads one address and then
+  writes another one changes bits at the first address. Mode 0 was the worst, mode 1 was better, and mode 2 had no
+  fault. The bitstreams of the Gowin tool had it too ([yosys issue 6365](https://github.com/YosysHQ/yosys/issues/6365),
+  [apicula 558](https://github.com/YosysHQ/apicula/pull/558)).
+- **Risk:** the Gowin guide UG285 says that dual port blocks of this chip do not support mode 2. The
+  tests above and the tests of these users are the only proof that it works.
+- The old fault with 1 bit wide blocks looks alike: the wrong byte was at the address of the access before.
+  But those were single port blocks. Nobody tested if the cause is the same.
+
+**Which blocks**
+
+| Design | Blocks | Ports | Write mode |
+|---|---|---|---|
+| `monitor` | 4 RAM | Both ports read and write | 2, was 0 |
+| | 16 program | One port reads and writes (the PC), one reads | 2, was 0 |
+| | 4 text and colors | One port reads and writes, one reads | 2, was 0 |
+| | 6 LCD, 2 text of the program, 1 SD card | One port writes, one reads | 2, was 1 |
+| `hdmitest` | 8 for text, colors and font | Single port, nobody writes | 2, not changed |
+| `system`, `iotest`, `cardtest` | 1 send buffer, 1 SD card | One port writes, one reads | 1, not changed |
+| | RAM, 4 KB | Single port, 4 bits wide | 0, not changed |
+| `cputest` | RAM, 64 KB | Single port, 8 bits wide | 0, not changed |
+| `sst` | None | | |
+
+No fault is known in the blocks that were not changed.
+
+**In a write clock** the output of the port is the old byte (mode 0 keeps the byte of the last read). The
+simulation has mode 0. So logic must not use the output of a port in the clock after its write.
+
+**Tests:** `python tools/monitor_board.py neighbors` on the board. `python tb/test_netlist.py` for the check of the netlist.
+
 ## What the free memory allows
 
 Count 2 KB of data for each free block. This is a count only. A new design must
@@ -156,6 +214,8 @@ One `RAM16SDP4` is one distributed RAM unit (16 x 4 = 64 bits).
 
 ## Sources
 
+- [Gowin UG285, BSRAM and SSRAM user guide](https://cdn.gowinsemi.com.cn/UG285E.pdf)
+  (version 1.5E), chapter 3: write modes of dual port blocks.
 - [Gowin DS226, GW2AR data sheet](https://cdn.gowinsemi.com.cn/DS226E.pdf)
   (version 2.7.1E): block RAM, distributed RAM, SDRAM.
 - [Sipeed wiki, Tang Nano 20K](https://wiki.sipeed.com/hardware/en/tang/tang-nano-20k/nano-20k.html):

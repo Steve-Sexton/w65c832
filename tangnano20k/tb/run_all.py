@@ -48,6 +48,7 @@ def commands(vectors, archive):
         "disasm": [["tb/run_disasm_tb.py"]],
         "debug-port": [["tb/check_debug_port.py"]],
         "buttons-top": [["tb/check_buttons_top.py"]],
+        "netlist": [["tb/test_netlist.py"]],
     }
 
 

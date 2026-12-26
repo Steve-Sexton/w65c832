@@ -349,6 +349,7 @@ Verilator and g++. `check_debug_port.py` needs only yosys.
 | `run_lcd_tb.py` | Page 2: each dot of the characters and of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 13 min |
 | `run_control_tb.py` | Breakpoints, steps, speeds, buttons, and interrupts at each clock | 3 min |
 | `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
+| `test_netlist.py` | `check_netlist.py` finds a dual port block RAM with the wrong write mode. Needs only yosys | 10 s |
 | `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 4 planted defects | 1 min |
 
 The runners can run side by side, but do not start the same one two times: each has its own
@@ -532,10 +533,12 @@ python tools/board.py load build/monitor.fs
 python tools/monitor_board.py
 ```
 
-It runs 14 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
+It runs 15 tests of the link, the memory, steps, breakpoints, interrupts, speeds, both pages
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
 On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
-`6a2378f`, with the final 1280 x 720 picture, with the faster CPU of `ce60d77`, and on 2026-12-26 with `0ca8d28` and `df61fea`. In simulation it passes the same 14 tests.
+`6a2378f`, with the final 1280 x 720 picture, with the faster CPU of `ce60d77`, and on 2026-12-26 with `0ca8d28` and `df61fea`. In simulation all 15 pass.
+The test `neighbors` is new and did not run on the board yet. It should fail with a `monitor` from before
+write mode 2 ([fpga-memory.md](fpga-memory.md#rule-write-mode-2-for-dual-port-block-ram)).
 
 ### A real SD card
 

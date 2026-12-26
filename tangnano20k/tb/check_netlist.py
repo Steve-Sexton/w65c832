@@ -9,6 +9,9 @@ issues 647, 649 and 650), so no block may have them:
   - the output register of the block (READ_MODE 1)
   - an enable that is not constant 1: then nothing depends on an output that keeps its
     value
+  - a dual port block with a port that writes, in another write mode than 2 (read before
+    write). With mode 0 a write also changed a bit at another address on the board
+    (../../docs/fpga-memory.md, yosys issue 6365). build.py sets the mode
 
 PLL: the phase detector runs at 27 MHz (IDIV_SEL = 0). With 13.5 MHz a busy CPU disturbed the
 picture on the board (../../docs/hdmi-monitor.md).
@@ -68,6 +71,9 @@ def check(path):
         for key in [k for k in parameters if k.startswith("READ_MODE")]:
             if number(key):
                 errors.append("%s: output register" % name)
+        for key, write in (("WRITE_MODE0", "WREA"), ("WRITE_MODE1", "WREB")):
+            if key in parameters and pins.get(write, ["0"])[0] not in zeros and number(key) != 2:
+                errors.append("%s: %s = %d" % (name, key, number(key)))
         for pin in ("CE", "CEA", "CEB", "OCE", "OCEA", "OCEB"):
             if pin in pins and pins[pin][0] not in ones and ENABLE_ALLOWED not in name:
                 errors.append("%s: %s is not constant 1" % (name, pin))

@@ -529,6 +529,7 @@ same script checks that the HDMI designs do not have them.
 | Fault | How the HDMI designs avoid it |
 |---|---|
 | 1 bit wide blocks: a write also changes a second byte ([README](../tangnano20k/README.md#block-ram-do-not-use-1-bit-wide-blocks)) | All memories that are written are made of 2048 x 8 parts. yosys makes 4 bit wide blocks from a 4096 x 8 memory, so text and colors are split too |
+| Write mode 0 of a dual port block: a write also changed a bit at another address ([fpga-memory.md](fpga-memory.md#rule-write-mode-2-for-dual-port-block-ram)) | `build.py` sets write mode 2 for all of them |
 | Byte enables, and the output register of narrow blocks ([647](https://github.com/YosysHQ/apicula/issues/647)) | Not used. A 16 bit wide block that is written needs them, so the LCD picture is made of 8 bit wide blocks |
 | The output does not keep its value while the enable is 0. Word 0 of a 32 bit wide ROM is wrong ([649](https://github.com/YosysHQ/apicula/issues/649)) | All enables are 1. The data is taken in the next clock. The painter table is two ROMs of 16 bits, and the font is 8. The page buffer of the SD card has an enable, as in `system` |
 | nextpnr stops at narrow two-port blocks with output registers ([650](https://github.com/YosysHQ/apicula/issues/650)) | No output registers |
