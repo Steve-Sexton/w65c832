@@ -46,9 +46,9 @@ RT_MASK equ 0x38
 RT_BAD  equ 0x3c
 BYTES   equ 0x40
 
-;; One pass of delay_x is about 60 clocks at 67.5 MHz.
-TICK_DELAY equ 245000     ; about 0.22 s per LED step
-GAP_DELAY  equ 1920       ; about 1.7 ms after each line
+;; One pass of delay_x is 45 clocks at 67.5 MHz: 44 steps, and 1 wait clock for UART_CTL.
+TICK_DELAY equ 321000     ; about 0.21 s per LED step
+GAP_DELAY  equ 2520       ; about 1.7 ms after each line
 
 .org 0x4000
 start:

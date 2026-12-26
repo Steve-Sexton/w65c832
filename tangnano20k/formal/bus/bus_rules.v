@@ -1,9 +1,9 @@
 // The rules of the memory bus. In the proof of the CPU they are properties
 // (FV_CPU). In the proofs of the modules on the bus they are input rules.
 //   - Signals change only at a CPU step. Each raw_clk is a step, but not the first
-//     one of an access to a part that is not fast (RAM and ROM are fast). While the bus halts, every second raw_clk is a step. While
-//     the reset button is down (restart) each raw_clk is a step. The first one
-//     ends an access.
+//     one of an access to a part that is not fast (RAM and ROM are fast). While the
+//     bus halts, every second raw_clk is a step. While the reset button is down
+//     (restart) each raw_clk is a step. The first one ends an access.
 //   - An access to a fast part lasts one raw_clk. Each other access lasts two raw_clk,
 //     and longer while the bus halts. One raw_clk or more without an access follow.
 //   - While the bus halts, all signals hold. Only the reset and halt buttons

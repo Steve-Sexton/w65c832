@@ -323,7 +323,7 @@ def run_klaus_int():
 MUTANTS = {
     "slow_access_does_not_wait": ("w65c832.v", "assign cpu_enable = !mem_bus_enable || waited || mem_bus_fast;", "assign cpu_enable = 1;"),
     "ram_address_late": ("w65c832.v", "cpu_enable ? mem_address_next : mem_address;", "mem_address;"),
-    "ram_write_late": ("w65c832.v", "cpu_enable && mem_write_enable_next && !mem_write_enable;", "mem_write_enable;"),
+    "ram_data_late": ("w65c832.v", "cpu_enable ? mem_write_next : mem_write;", "mem_write;"),
     "wrong_vector": ("w65c832.v", "begin_interrupt(1, 16'hfffe, 16'hffee, 16'hffde)",
                      "begin_interrupt(1, 16'hfffe, 16'hffe6, 16'hffde)"),
     "irq_ignores_I": ("w65c832.v", "(irq && !irq_masked);", "irq;"),

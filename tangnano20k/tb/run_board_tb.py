@@ -328,7 +328,7 @@ CPU_DEFECTS = [
 # An IRQ (not an NMI) that comes during 42 FB splits it.
 IRQ_DEFECT = ("w65c832.v", "if (mem_read == 8'hfb) exchange(1);",
               "if (irq && !irq_masked) pc_next = pc - 1; else if (mem_read == 8'hfb) exchange(1);")
-XFE_DELAY = [780, 920, 120, 120]        # for each mode: 20 delays from here are next to a 42 FB
+XFE_DELAY = [570, 670, 80, 80]        # for each mode: 20 delays from here are next to a 42 FB
 
 
 def new_vectors(folder, sst_folder):
@@ -554,7 +554,7 @@ def main():
         with open(os.path.join(HERE, "asm", "irqtest.asm")) as fp:
             hex_file(os.path.join(folder, "build", "irqtest.txt"), board.assemble(fp.read(), 65536))
         with open(os.path.join(folder, "build", "iotest.asm"), "w") as fp:
-            fp.write(build.iotest_source(95, 10000, 3, FILL, ROUNDS))
+            fp.write(build.iotest_source(95, 13400, 3, FILL, ROUNDS))
         build.assemble(os.path.join(folder, "build", "iotest.asm"), os.path.join(folder, "build", "iotest"))
         plain = {b: compile_bench(folder, b, "cputest_memory_bus.v")
                  for b in ("tb_cputest", "tb_ramtest", "tb_irqtest")}

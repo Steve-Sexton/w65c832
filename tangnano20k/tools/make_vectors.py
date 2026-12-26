@@ -170,8 +170,10 @@ def make(out, count, seed, work):
             ("          run_case;\n          bi =", "          vrandom = 1;\n          run_case;\n          vdump(opi, c);\n          bi ="),
             ("  if ($value$plusargs(\"nit=%d\", nit)) ;",
              "  vf = $fopen(\"" + out.replace("\\", "/") + "\", \"w\");\n  if ($value$plusargs(\"nit=%d\", nit)) ;"),
-            ("  if (write_enable) tb_65832.bus_write(address, data_in);",
-             "  if (bus_enable) tb_65832.vlog(address);\n  if (write_enable) tb_65832.bus_write(address, data_in);")]:
+            # A fast write is done on the edge before bus_enable. The log needs the byte before it.
+            ("  second <= bus_enable;\n",
+             "  second <= bus_enable;\n  if (early_write) tb_65832.vlog(early_address);\n"
+             "  if (bus_enable) tb_65832.vlog(address);\n")]:
         if text.count(old) != 1:
             sys.exit("tb_65832.v has changed: %r found %d times" % (old, text.count(old)))
         text = text.replace(old, new)

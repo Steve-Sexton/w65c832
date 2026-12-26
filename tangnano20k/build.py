@@ -114,7 +114,7 @@ def memory_blocks(base):
             fp.write("".join("%02x\n" % b for b in memory[block * 2048:block * 2048 + 2048]))
 
 
-def iotest_source(first_note=60, note_wait=90000, sectors=17, fill=2300, rounds=20000):
+def iotest_source(first_note=60, note_wait=120000, sectors=17, fill=2300, rounds=20000):
     with open(os.path.join(HERE, "asm", "iotest.asm")) as fp:
         text = fp.read()
     for name, value in (("FIRST_NOTE", first_note), ("NOTE_WAIT", note_wait), ("SECTORS", sectors), ("FILL", fill), ("ROUNDS", rounds)):

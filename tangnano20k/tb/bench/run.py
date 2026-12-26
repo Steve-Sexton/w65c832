@@ -433,9 +433,10 @@ def compile_bench(exe, options):
     if exe == "klaus":
         path = os.path.join(work, "memory_bus.v")
         text = run_cpu_tests.read(path)
-        old = "ram ram_0(\n  .address      (address[11:0])"
-        assert text.count(old) == 1
-        run_cpu_tests.write(path, text.replace(old, old.replace("11", "13")))
+        # early_address: the RAM gets the address one clock early. A checkout before that has address.
+        text, count = re.subn(r"(ram ram_0\(\n  \.address      \((?:early_)?address\[)11:0\]", r"\g<1>13:0]", text)
+        assert count == 1
+        run_cpu_tests.write(path, text)
         shutil.copy(os.path.join(BENCH, "bench_ram.v"), os.path.join(work, "ram.v"))
     fetch = re.search(r"STATE_FETCH_OP_0\s*=\s*(\d+)", run_cpu_tests.read(os.path.join(work, "w65c832.v")))
     options = dict(options, BENCH_FETCH=fetch[1] if fetch else "0")
