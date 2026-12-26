@@ -64,7 +64,7 @@ LINE_Y  equ 0x68
 COUNT   equ 0x6c
 WORK    equ 0x70         ; turns of wait_end after a job
 EMPTY   equ 0x74         ; and after an empty job
-BAD     equ 0x78         ; 1: somebody stopped the CPU
+BAD     equ 0x78         ; not 0: somebody stopped the CPU. It does not find each stop: see The clock
 STATE1  equ 0x7c         ; presses at the start of a measurement
 STATE2  equ 0x80
 LANES   equ 0x84         ; clocks of the 3 lanes, 12 bytes
@@ -493,6 +493,10 @@ no_bit:
 ;; the same loop, and each time the end comes at another one of its 23 clocks. Then the turns after
 ;; 23 empty jobs minus the turns after 23 jobs are the clocks of the job. check.py compares them
 ;; with the counter of the monitor.
+;;
+;; Do not stop the CPU in a measurement. The end of the transfer still comes, and then turns are
+;; missing. The program finds the stop only if fewer than 2 turns are left, and measures again.
+;; After a shorter stop the clocks are wrong.
 
 ;; Wait for the end of a transfer, start the next one. X = turns. A has 8 bits.
 wait_end:
@@ -522,7 +526,7 @@ time_back:
   rep #0x20
   txa
   plx
-  cmp.l #2               ; the end came before the loop: somebody stopped the CPU
+  cmp.l #2               ; the end came before the loop: somebody stopped the CPU for a long time
   bcs nothing
   inc.w BAD
 nothing:
@@ -546,7 +550,7 @@ measure_start:
   rep #0x20
   rts
 
-;; Z = 1: no button and no stop disturbed the measurement.
+;; Z = 1: no button was pressed in the measurement, and BAD is 0.
 measure_end:
   sep #0x20
 measure_wait:
@@ -637,41 +641,144 @@ add_empty:
 ;; ---- Compare 8, 16 and 32 bit A: the 7 additions of one round ----
 ;; T1 = H + S1 + ch + K + W, E = D + T1, A = T1 + S0 + maj
 
-.macro ADD_8(p, q, r)
-  clc
-  lda q
-  adc r
-  sta p
-  lda q+1
-  adc r+1
-  sta p+1
-  lda q+2
-  adc r+2
-  sta p+2
-  lda q+3
-  adc r+3
-  sta p+3
+;; The 8 and 16 bit code is as fast as we could make it, because slow code gives a false result.
+;; It adds the low halves of all 5 words of T1 first, and then the high halves. So the sum stays in A.
+;; Each carry out of the low half must go into the high half:
+;;   The first 3 carries  The place in the code is the counter. There are 4 copies of the code for
+;;                        the high half, for 0 to 3 carries. SEC before an ADC adds one of them.
+;;   The last carry       It stays in the C flag until the first ADC of the high half.
+;; CLC is only where C can be 1. X and Y keep parts of T1, because TXA is faster than a load.
+;; The clocks depend a little on the words, because they decide the number of carries.
+
+;; 8 bits: A has one byte of a half and B the other one. XBA changes their places.
+;; One more word:
+.macro MORE_8(p)
+  xba
+  adc p
+  xba
+  adc p+1
 .endm
 
-.macro ADD_16(p, q, r)
-  clc
-  lda q
-  adc r
-  sta p
-  lda q+2
-  adc r+2
-  sta p+2
+;; The last word and the store
+.macro LAST_8(p, sum)
+  xba
+  adc p
+  sta sum
+  xba
+  adc p+1
+  sta sum+1
+.endm
+
+;; The last word of the low half of T1. X = its byte 0, Y = its byte 1
+.macro LOW_END_8
+  xba
+  adc R_W
+  sta R_T1
+  tax
+  xba
+  adc R_W+1
+  sta R_T1+1
+  tay
+.endm
+
+;; The high half of T1: each of c1, c2, c3 is SEC for a carry or CLC for no carry
+.macro HIGH_8(c1, c2, c3)
+  lda R_H+2
+  adc R_S1+2
+  xba
+  lda R_H+3
+  adc R_S1+3
+  c1
+  MORE_8(R_CH+2)
+  c2
+  MORE_8(R_K+2)
+  c3
+  LAST_8(R_W+2, R_T1+2)
 .endm
 
 add_8:
   sep #0x20
-  ADD_8(R_T1, R_H, R_S1)
-  ADD_8(R_T1, R_T1, R_CH)
-  ADD_8(R_T1, R_T1, R_K)
-  ADD_8(R_T1, R_T1, R_W)
-  ADD_8(R_E, R_D, R_T1)
-  ADD_8(R_A, R_T1, R_S0)
-  ADD_8(R_A, R_A, R_MAJ)
+  clc
+  lda R_H
+  adc R_S1
+  xba
+  lda R_H+1
+  adc R_S1+1
+  bcc h_1_0              ; h_n_c: n additions are done, c of them gave a carry
+  clc
+  MORE_8(R_CH)
+  bcc h_2_1
+  clc
+  MORE_8(R_K)
+  bcc h_3_2
+  clc
+  LOW_END_8
+  HIGH_8(sec, sec, sec)
+  jmp h_sum              ; too far for BRA
+h_1_0:
+  MORE_8(R_CH)
+  bcc h_2_0
+  clc
+h_2_1:
+  MORE_8(R_K)
+  bcc h_3_1
+  clc
+h_3_2:
+  LOW_END_8
+  HIGH_8(sec, sec, clc)
+  bra h_sum
+h_3_0:
+  LOW_END_8
+  HIGH_8(clc, clc, clc)
+  bra h_sum
+h_2_0:
+  MORE_8(R_K)
+  bcc h_3_0
+  clc
+h_3_1:
+  LOW_END_8
+  HIGH_8(sec, clc, clc)
+h_sum:                   ; E = D + T1. B has byte 2 of T1
+  txa
+  clc
+  adc R_D
+  sta R_E
+  tya
+  adc R_D+1
+  sta R_E+1
+  xba
+  adc R_D+2
+  sta R_E+2
+  lda R_T1+3
+  adc R_D+3
+  sta R_E+3
+  txa                    ; A = T1 + S0 + maj
+  clc
+  adc R_S0
+  xba
+  tya
+  adc R_S0+1
+  bcc h_a_0
+  clc
+  LAST_8(R_MAJ, R_A)
+  lda R_T1+2
+  adc R_S0+2
+  xba
+  lda R_T1+3
+  adc R_S0+3
+  sec
+  LAST_8(R_MAJ+2, R_A+2)
+  rep #0x20
+  rts
+h_a_0:
+  LAST_8(R_MAJ, R_A)
+  lda R_T1+2
+  adc R_S0+2
+  xba
+  lda R_T1+3
+  adc R_S0+3
+  clc
+  LAST_8(R_MAJ+2, R_A+2)
   rep #0x20
   rts
 
@@ -680,17 +787,92 @@ empty_8:
   rep #0x20
   rts
 
+;; The low half of T1 ends in X, the high half in A.
+.macro HIGH_16(c1, c2, c3)
+  adc R_W
+  sta R_T1
+  tax
+  lda R_H+2
+  adc R_S1+2
+  c1
+  adc R_CH+2
+  c2
+  adc R_K+2
+  c3
+  adc R_W+2
+  sta R_T1+2
+.endm
+
 add_16:
   clc
   clv
   XFE                    ; E8 = 0: A has 16 bits
-  ADD_16(R_T1, R_H, R_S1)
-  ADD_16(R_T1, R_T1, R_CH)
-  ADD_16(R_T1, R_T1, R_K)
-  ADD_16(R_T1, R_T1, R_W)
-  ADD_16(R_E, R_D, R_T1)
-  ADD_16(R_A, R_T1, R_S0)
-  ADD_16(R_A, R_A, R_MAJ)
+  clc
+  lda R_H
+  adc R_S1
+  bcc w_1_0
+  clc
+  adc R_CH
+  bcc w_2_1
+  clc
+  adc R_K
+  bcc w_3_2
+  clc
+  HIGH_16(sec, sec, sec)
+  bra w_sum
+w_1_0:
+  adc R_CH
+  bcc w_2_0
+  clc
+w_2_1:
+  adc R_K
+  bcc w_3_1
+  clc
+w_3_2:
+  HIGH_16(sec, sec, clc)
+  bra w_sum
+w_3_0:
+  HIGH_16(clc, clc, clc)
+  bra w_sum
+w_2_0:
+  adc R_K
+  bcc w_3_0
+  clc
+w_3_1:
+  HIGH_16(sec, clc, clc)
+w_sum:                   ; E = D + T1
+  tay
+  txa
+  clc
+  adc R_D
+  sta R_E
+  tya
+  adc R_D+2
+  sta R_E+2
+  txa                    ; A = T1 + S0 + maj
+  clc
+  adc R_S0
+  bcc w_a_0
+  clc
+  adc R_MAJ
+  sta R_A
+  tya
+  adc R_S0+2
+  sec
+  adc R_MAJ+2
+  sta R_A+2
+  sec
+  clv
+  XFE
+  rts
+w_a_0:
+  adc R_MAJ
+  sta R_A
+  tya
+  adc R_S0+2
+  clc
+  adc R_MAJ+2
+  sta R_A+2
   sec
   clv
   XFE
@@ -716,10 +898,11 @@ add_32:                  ; each sum stays in A
   clc
   adc R_W
   sta R_T1
+  tay
   clc
   adc R_D
   sta R_E
-  lda R_T1
+  tya
   clc
   adc R_S0
   clc
@@ -739,7 +922,9 @@ lane_work:
   lda lanes_table,x
   and.l #0xffff
   sta JOB
+  phx                    ; the jobs change X
   jsr time_job
+  plx
   clc
   adc WORK
   sta WORK

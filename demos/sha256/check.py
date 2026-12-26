@@ -5,12 +5,14 @@
   python -B check.py <text>      only jobs with this text in their line
 
   start      the first text, the picture and the text LCD. The clocks on the screen against the
-             counter of the monitor, and the clocks of one block for other texts
+             counter of the monitor, and the clocks of one block for other texts. The comparison
+             with 16 other groups of words, for each part of its code
   lengths    random letters, one after the other: the hash of each length from 0 to 183. Also
              pictures, a full line, and BACKSPACE over the ends of the lines on the screen
   texts      complete lines with ENTER: the examples of NIST, the borders of a block, random texts.
              All bytes of the serial port must be right
-  buttons    S1 and S2 at many random clocks, also in the first measurement and in an open line
+  buttons    S1 and S2 at many random clocks, also in the first measurement and in an open line.
+             S1 after lines with 3, 6 and 183 letters
   defect     a planted defect in a copy of the program must be found
 
 The real PC tool (tools/monitor.py) loads the program into the complete monitor design in Verilator.
@@ -45,7 +47,7 @@ from slots import Pool  # noqa: E402
 DIRTY, LENGTH, HASH = 0x14, 0x30, 0x220     # addresses of variables in sha256.asm
 NAMES = ["one_block", "one_block_end", "main_loop", "main_updated", "compare_lanes", "print_lane",
          "add_8", "empty_8", "add_16", "empty_16", "add_32", "empty_32"]    # the table at 0xFF00
-ADDITIONS = 0xC0                            # T1, E and A of the comparison
+WORDS, ADDITIONS = 0xA0, 0xC0               # the 8 words of the comparison, and after them T1, E and A
 MAXIMUM = 183
 TOLERANCE = 0.0005                          # of the clocks of a block on the screen
 OLD_RAM = random.Random(65832).randbytes(0x2000)
@@ -66,7 +68,23 @@ FIRST = "The standard, FIPS 180-4, has the same result for abc"
 
 # The words of the comparison: H, S1, ch, K, W, D, S0, maj. T1 = the first 5, E = D + T1, A = T1 + S0 + maj
 ROUND = 0x5BE0CD19, 0x3587272B, 0x1F85C98C, 0x428A2F98, 0x61626380, 0xA54FF53A, 0xCE20B47E, 0x3A6FE667
-SUMS = [n & 0xFFFFFFFF for n in (sum(ROUND[:5]), sum(ROUND[:6]), sum(ROUND[:5]) + sum(ROUND[6:]))]
+
+
+def sums(group):
+    return [n & 0xFFFFFFFF for n in (sum(group[:5]), sum(group[:6]), sum(group[:5]) + sum(group[6:]))]
+
+
+def carry_cases():
+    """The 8 and 16 bit code has a place for each number of carries out of the low 16 bits. So: one
+    group of words for each number (0 to 3, and 1 more from the word W) and each carry of S0 and maj."""
+    rnd, cases = random.Random(16), {}
+    while len(cases) < 16:
+        group = [rnd.getrandbits(32) for _ in ROUND]
+        low = [n & 0xFFFF for n in group]
+        first, total = sum(low[:4]), sum(low[:5])
+        after = (total & 0xFFFF) + low[6]
+        cases[first >> 16, (total >> 16) - (first >> 16), after >> 16, (after & 0xFFFF) + low[7] >> 16] = group
+    return list(cases.values())
 
 
 class Wrong(Exception):
@@ -305,6 +323,14 @@ def start(demo):
     demo.port.buttons(0, 1)
     demo.go()
     demo.port.buttons(0, 0)
+
+    def give(group):
+        demo.link.write(WORDS, b"".join(n.to_bytes(4, "little") for n in group) + bytes(12))    # and clear the sums
+
+    def right(name, group):
+        got = [demo.variable(ADDITIONS + n) for n in (0, 4, 8)]
+        check(got == sums(group), "%s: the sums are %08x %08x %08x", name, *got)
+
     times = []
     for name in NAMES[6:]:
         demo.stop_at(name)
@@ -318,8 +344,14 @@ def start(demo):
                 state = demo.link.state()
         times.append(state.clocks - first)
         if name.startswith("add"):
-            got = [demo.variable(ADDITIONS + n) for n in (0, 4, 8)]
-            check(got == SUMS, "%s: the sums are %08x %08x %08x", name, *got)
+            right(name, ROUND)
+            # The program calls the job 23 times. Here the next calls get other words.
+            demo.go()
+            for group in carry_cases():
+                give(group)
+                demo.go()                       # the start of the next call: this one is complete
+                right(name, group)
+            give(ROUND)
     lanes = [a - b for a, b in zip(times[::2], times[1::2])]
     demo.stop_at()
     demo.link.run()
@@ -485,8 +517,24 @@ def buttons(demo, presses):
     demo.expect_end()
     page = demo.page_lines()
     check(words(sha("Hello?").hex()) in page, "S2 wiped the result: %s", page)
-    check(link.state().irqs == presses + 4 and link.state().nmis == 2 * presses + 5, "the presses are not all counted")
-    return "%d x S1, %d x S2, %d tables" % (presses + 4, 2 * presses + 5, before + 1)
+    # S1 with no open line uses the last line, also if it does not have 3 letters.
+    for text in ("Hello?", "s" * MAXIMUM):
+        if len(text) == MAXIMUM:
+            demo.type(text + "\r")
+            demo.until(lambda: demo.output().endswith(PROMPT) and demo.output().count(text), "no result for a full line")
+            demo.expect(text)
+            demo.expect_result(text)
+            demo.expect(PROMPT)
+        count = demo.output().count(PROMPT)
+        link.irq()
+        demo.until(lambda: demo.output().count(PROMPT) > count, "S1 has no result")
+        demo.expect(following(text))
+        demo.expect_result(following(text))
+        demo.expect(PROMPT)
+        demo.wait(3000000)
+        demo.expect_end()
+    check(link.state().irqs == presses + 6 and link.state().nmis == 2 * presses + 5, "the presses are not all counted")
+    return "%d x S1, %d x S2, %d tables" % (presses + 6, 2 * presses + 5, before + 1)
 
 
 DEFECTS = [
@@ -495,7 +543,9 @@ DEFECTS = [
     ("one of the 64 constants has a wrong bit", texts, 1, [("0xc67178f2", "0xc67178f3")]),
     ("the RAM is not cleared after a reset", texts, 1, [("  stz 0x00               ; clear", "  bra no_clear ; clear"),
                                                        ("  cli\n\n  sep #0x20\n  stz SPI_DIV_0", "no_clear:\n  cli\n\n  sep #0x20\n  stz SPI_DIV_0")]),
-    ("one 8 bit addition loses its carry", start, None, [("  ADD_8(R_E, R_D, R_T1)\n", "  ADD_8(R_E, R_D, R_T1)\n  dec R_E+3\n")]),
+    ("one 8 bit addition loses its carry", start, None, [("  adc R_D+3\n", "  clc\n  adc R_D+3\n")]),
+    ("the 16 bit code for 3 carries adds only 2", start, None, [("  HIGH_16(sec, sec, sec)\n", "  HIGH_16(sec, sec, clc)\n")]),
+    ("S1 always uses 3 letters", buttons, 6, [("  lda LAST\n", "  lda.l #TOP-3\n")]),
     ("the handler of S1 loads A", buttons, 6, [("irq_handler:\n", "irq_handler:\n  lda.b #0\n")]),
     ("the handler of S1 uses direct page", buttons, 12, [
         ("PRESS1  equ 0x0200 ", "PRESS1  equ 0x00f0 "), ("irq_handler:\n  inc.w PRESS1", "irq_handler:\n  inc PRESS1")]),

@@ -28,7 +28,7 @@ At the start it shows `abc`, an example of the standard. The program compares it
 | Button | What it does |
 |---|---|
 | S1 (IRQ) | The next letter in the last place: `abc`, `abd`, `abe`. If no line is open, it uses the last line and prints the result |
-| S2 (NMI) | Compares A with 8, 16 and 32 bits. If a line is open, it waits until ENTER |
+| S2 (NMI) | Compares A with 8, 16 and 32 bits. If a line is open, it waits until ENTER. If the table is already the last text, S2 does nothing |
 
 If S1 makes a reset, press **U** in the tool one time.
 
@@ -65,18 +65,26 @@ All numbers come from the simulation of the complete monitor design.
 
 | Size of A | Clocks | Speed |
 |---|---|---|
-| 8 bits | 945 | 1.00 |
-| 16 bits | 567 | 1.67 |
-| 32 bits | 225 | 4.20 |
+| 8 bits | 651 | 1.00 |
+| 16 bits | 357 | 1.82 |
+| 32 bits | 216 | 3.01 |
 
 - All three use the same CPU, the same words in the direct page, and get the same sums.
-- 32 bits are more than 4 times faster here. The main reason: a sum of 32 bits can stay in A. The 8 and 16 bit code
-  must store each part of each sum and load it again.
+- 32 bits are about 3 times faster than 8 bits here, and 1.65 times faster than 16 bits. There are two reasons:
+  - One load or ADC of 32 bits takes 17 clocks. The same with 8 bits takes 4 x 11 clocks, with 16 bits 2 x 13.
+  - The 8 and 16 bit code must also move the carries from the low half to the high half.
+- The 8 and 16 bit code is written for speed: partial sums stay in registers, and there are 4 copies of a part of the
+  code, one for each number of carries. We know no code that is much faster, but we cannot prove that there is none.
+- The clocks of the 8 and 16 bit code depend a little on the words. 600 random groups of words took 648 to 665 clocks
+  (8 bits) and 354 to 368 clocks (16 bits). 32 bits always take 216.
 - The change of the size of A is not counted.
 
 **The program measures its own clocks.** The design has no timer, so it uses the SPI port of the text LCD with its chip
 select off. The first lines of "The clock" in `sha256.asm` say how. For a block it measures one time, at the start (less
 than 0.4 s). The screen can be some clocks wrong: the test permits 0.05 % for a block and 1 clock for the additions.
+
+**Do not stop the CPU in a measurement**, at the start or after S2, for example with SPACE. The program does not find
+each stop, and then its clocks are wrong. To measure again, press **R** for a block, or S1 and then S2 for the table.
 
 ## Test
 
@@ -91,11 +99,11 @@ from `hashlib` of Python. Before the reset, the test fills the 8 KB RAM with ran
 
 | Job | What it tests |
 |---|---|
-| start | The first screen with both LCDs. The clocks on the screen against the counter of the monitor. The sums of the comparison |
+| start | The first screen with both LCDs. The clocks on the screen against the counter of the monitor. The sums of the comparison, also for 16 other groups of words: each part of the 8 and 16 bit code runs |
 | lengths | 183 random letters, one by one: the hash of each length. 7 pictures with all 6144 pixels. A full line. BACKSPACE over the ends of the lines on page 2 |
 | texts | 40 lines with ENTER: the empty text, `abc`, the 56 byte text of NIST, 55, 56, 63, 64, 119, 120 and 183 letters, random texts. Each byte of the serial port |
-| buttons | 34 x S1 and 65 x S2 at random clocks, also in the first measurement and in an open line. No press is lost, and S2 does not push the result off page 2 |
-| defect (7 jobs) | A wrong rotate, a wrong number of blocks, a wrong constant, RAM that is not cleared, a wrong sum in the comparison, 2 wrong interrupt handlers. Each one must be found |
+| buttons | 36 x S1 and 65 x S2, most of them at random clocks, also in the first measurement and in an open line. S1 after lines with 3, 6 and 183 letters. No press is lost, and S2 does not push the result off page 2 |
+| defect (9 jobs) | A wrong rotate, a wrong number of blocks, a wrong constant, RAM that is not cleared, 2 wrong sums in the comparison, S1 with a fixed length, 2 wrong interrupt handlers. Each one must be found |
 
 **Not tested:** the real board, and how the picture looks while it changes.
 
