@@ -148,7 +148,7 @@ are approximate.
 | Suite | Result | Time |
 |---|---|---|
 | `formal/run.py` | PASS, 3940 tasks | 12 to 19 min |
-| `formal/bus/run.py` | 136 properties proven, 171 of 173 planted defects caught. The simulation does not find 2 defects of `sd_cache`, also without the send buffer and the multiplier | 8 to 14 min |
+| `formal/bus/run.py` | 136 properties proven, 173 of 173 planted defects caught | 8 to 14 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |

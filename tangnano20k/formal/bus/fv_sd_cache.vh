@@ -2,7 +2,7 @@
 // bytes, for the CLOCK of the run. f_addr is any address and f_byte is the byte of the card
 // there, so the proof covers each byte of each page. All other bytes of the card can change.
 wire f_step, f_first, f_stopped, m_init;     // m_init: first clock after power-up
-`ANYRARE(16, f_restart, clk)
+`ANYRARE(18, f_restart, clk)               // seldom: the card needs a long time to start
 bus_rules f_rules (.clk(clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(1'b0), .halt(busy),
                    .address(address), .data(8'h00), .step(f_step), .first(f_first), .stopped(f_stopped),
                    .init(m_init));

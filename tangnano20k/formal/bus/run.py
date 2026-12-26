@@ -47,8 +47,9 @@ D = {
     'sd_card': Design({'sd_card': 'fv_sd_card'}, ['bus_rules.v'], ['SIM_BUS'],
                       cpb=[12000000, 67500000], sim_cpb=12000000, clocks=600000),
     # The CLOCK and the number of sectors. The first one is the reader of the Tang Nano 20K.
+    # The simulation has a slow CLOCK: then the start of the card is short, and there is time for many sectors.
     'sd_cache': Design({'sd_cache': 'fv_sd_cache'}, ['bus_rules.v'], ['SIM_BUS'],
-                       cpb=[(67500000, 4), (12000000, 4), (12000000, 2)], sim_cpb=12000000, clocks=1600000),
+                       cpb=[(67500000, 4), (12000000, 4), (12000000, 2)], sim_cpb=1000000, clocks=1600000),
     'peripherals': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'], ['SIM_BUS'],
                           cpb=[1250, 234], sim_cpb=15, clocks=800000),
     # peripherals with the color LED registers
