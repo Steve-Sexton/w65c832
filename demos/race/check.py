@@ -13,6 +13,9 @@
   random     two short races, one after the other, from a random start pattern
   defect     a planted defect must fail
 
+Each job also compares the start pattern (if it is not random), the background and the colors
+with fixed checksums.
+
 Needs Verilator (OSS CAD Suite), g++ (or SST_GXX) and naken_asm (or NAKEN_ASM). Works in
 tangnano20k/tb/build/race and deletes it after a pass.
 """
@@ -22,6 +25,7 @@ import random
 import re
 import shutil
 import sys
+import zlib
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,12 +42,15 @@ from sim_link import FastLink, verilate  # noqa: E402
 
 PROGRAM = os.path.join(HERE, "race.asm")
 BITS = (8, 16, 32)
-TOLERANCE = 0.002               # of the numbers that the program shows, against the true clocks
+TOLERANCE = 0.0015              # of the numbers that the program shows, against the true clocks
 # The table at 0xFF00 of race.asm.
 NAMES = ["unit_8", "unit_8_end", "unit_16", "unit_16_end", "unit_32", "unit_32_end",
          "picture_done", "race_done", "pattern", "background", "palette"]
 # Addresses in race.asm.
 GEN, USED, ALLOW, PICTURE = 0x10, 0x20, 0x60, 0x1400
+# CRC-32 of the tables. The model reads them from the program, so only this finds a wrong one.
+# After a change of a table: look at the picture on page 2, then write the new checksum here.
+TABLES = {"pattern": (256, 0xF0B438F5), "background": (768, 0xE2B96EB5), "palette": (36, 0x3FCE6060)}
 UNITS = 33                      # units of 2 rows in a generation
 
 
@@ -123,10 +130,14 @@ class Run:
         memory = monitor.assemble(source)
         self.at = {name: memory[0xFF00 + 2 * n] | memory[0xFF01 + 2 * n] << 8 for n, name in enumerate(NAMES)}
 
-        def rom(name, count):
-            return bytes(memory[self.at[name] + n] for n in range(count))
-        self.model = generations(longs(rom("pattern", 256)), self.generations)
-        self.background, self.palette = longs(rom("background", 768)), rom("palette", 36)
+        tables = {name: bytes(memory[self.at[name] + n] for n in range(count)) for name, (count, _) in TABLES.items()}
+        own_pattern = not any(old.startswith("pattern:\n") for old, _ in changes)     # not from noise()
+        for name, (_, want) in TABLES.items():
+            got = zlib.crc32(tables[name])
+            check(got == want or name == "pattern" and not own_pattern,
+                  "the table %s has the checksum %08X, not %08X", name, got, want)
+        self.model = generations(longs(tables["pattern"]), self.generations)
+        self.background, self.palette = longs(tables["background"]), tables["palette"]
         self.text = bytearray()
         self.port = FastLink(os.path.join(folder, "fast.exe"))
         self.link = monitor.Link(self.port, text=self.text.extend, sleep=self.port.sleep)
@@ -278,8 +289,8 @@ def clocks_job(number, _true):
         run.port.end()
 
 
-def race_job(number, true):
-    run = Run(number, [])
+def race_job(number, true, *changes):
+    run = Run(number, changes)
     try:
         rows, pictures, seen = one_race(run, 12)
         check(seen == [2, 1, 0], "the lanes finish in the order %s", seen)
@@ -301,15 +312,29 @@ def random_job(number, true, *changes):
         run.port.end()
 
 
+# Name, job, change of the program, and the text of the check that must find it.
 DEFECTS = [
-    ("16 bit lane: a carry between the 2 words is lost",
+    ("16 bit lane: a carry between the 2 words is lost", random_job,
      ("  lda p + 40 + 0\n  ror\n  COUNT(p, 0)\n  RULE(p, 0)\n  RULE(p, 2)\n",
       "  lda p + 40 + 0\n  lsr\n  COUNT(p, 0)\n  RULE(p, 0)\n  RULE(p, 2)\n"), "wrong cells"),
-    ("the clock counts 24 clocks for each turn, not 23",
+    ("the clock counts 24 clocks for each turn, not 23", random_job,
      ("  sbc temp               ; 23\n", ""), "the true value"),
-    ("the 32 bit lane gets two times the CPU time",
+    ("the clock does not start again after the copy of a lane", random_job,
+     ("  bne copy_loop\n  sep #0x20\n  CLOCK_START\n  rep #0x20\n", "  bne copy_loop\n"), "the true value"),
+    ("the 32 bit lane gets two times the CPU time", random_job,
      ("  cmp allow\n", "  cpx.l #8\n  bne lane_fair\n  lsr\nlane_fair:\n  cmp allow\n"), "are allowed"),
-    ("the finish line has 1 row, not 2", ("  cpy.l #8 ", "  cpy.l #4 "), "dots of the color LCD"),
+    ("the finish line has 1 row, not 2", random_job, ("  cpy.l #8 ", "  cpy.l #4 "), "dots of the color LCD"),
+    ("the checksum of lane 2 is wrong for the compare", random_job,
+     ("results_compare:\n", "results_compare:\n  inc sums + 4\n"), "last line: 'ERROR: the checksums are NOT the same.'"),
+    ("the checksum of lane 3 is wrong for the compare", random_job,
+     ("results_compare:\n", "results_compare:\n  inc sums + 8\n"), "last line: 'ERROR: the checksums are NOT the same.'"),
+    ("the start pattern has 1 wrong cell", race_job,
+     ("0x0001c000, 0x00024000", "0x0001c000, 0x00024001"), "the table pattern"),
+    ("the number 32 has 1 wrong row", random_job,
+     ("0x003c003c, 0x003c003c, 0x003c003c, 0x003c003c, 0x003c003c, 0x7ffc7ffc",
+      "0x003c003c, 0x003c003c, 0x003c003c, 0x003c003c, 0x7ffc003c, 0x7ffc7ffc"), "the table background"),
+    ("the right lane is red, not green", random_job,
+     ("  .db 0x04, 0x5d, 0x0c, 0x5d\n", "  .db 0x20, 0xf5, 0x60, 0xf5\n"), "the table palette"),
 ]
 
 
@@ -319,7 +344,7 @@ def main():
     wanted = " ".join(sys.argv[1:])
     jobs = [("race     the complete program", race_job, (), None),
             ("random   two races from a random start", random_job, (), None)]
-    jobs += [("defect   " + name, random_job, (change,), found) for name, change, found in DEFECTS]
+    jobs += [("defect   " + name, job, (change,), found) for name, job, change, found in DEFECTS]
     jobs = [job for job in jobs if wanted in job[0]]
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)
