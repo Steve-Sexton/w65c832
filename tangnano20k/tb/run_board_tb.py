@@ -35,7 +35,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import types
 
 TB = os.path.dirname(os.path.abspath(__file__))
@@ -104,6 +103,7 @@ class SimLink:
 
     def __init__(self, command):
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.seconds = 0        # that the tool slept
         SimLink.here.link = self
 
     def _send(self, *numbers):
@@ -123,7 +123,14 @@ class SimLink:
 
     @staticmethod
     def sleep(seconds):
+        SimLink.here.link.seconds += seconds
         SimLink.here.link._send(3, int(seconds * SimLink.CLOCKS))
+
+    @staticmethod
+    def time():
+        """The time for the timeouts of a tool. Not the time of the PC: then a test failed when the
+        PC was busy, because the simulation needs longer than the board."""
+        return SimLink.here.link.seconds
 
 
 def hex_file(path, data):
@@ -542,7 +549,7 @@ def main():
         split_xfe = compile_bench(folder, "tb_irqtest", "cputest_memory_bus.v", "defect", [IRQ_DEFECT])
         vectors = new_vectors(folder, sys.argv[1])
         # The tools run here on tb_link: its clock for sleep, and no output for each group.
-        board.time = types.SimpleNamespace(time=time.time, sleep=SimLink.sleep)
+        board.time = types.SimpleNamespace(time=SimLink.time, sleep=SimLink.sleep)
         board.print = singlestep_board.print = lambda *args, **kwargs: None
 
         def bench(name, *args, vvp=None):
