@@ -33,9 +33,9 @@ Clocks for one generation of 32 x 64 cells, in the simulation:
 
 | Lane | True clocks | The program shows | Speed |
 |---|---|---|---|
-| 8 bits | 113,496 | 113,590 | 1.00 |
-| 16 bits | 66,913 | 66,903 | 1.70 |
-| 32 bits | 44,081 | 44,082 | 2.57 (the program shows 2.58) |
+| 8 bits | 113,496 | 113,587 | 1.00 |
+| 16 bits | 66,913 | 66,904 | 1.70 |
+| 32 bits | 44,081 | 44,080 | 2.57 (the program shows 2.58) |
 
 **32 bits are 2.6 times faster than 8 bits here, not 4 times.** The bus has 8 bits, so a long word still needs 4
 accesses. The gain comes from fewer instructions.
@@ -85,7 +85,7 @@ Then press P for page 2.
 
     python demos/race/check.py
 
-It runs the program in the simulated design, 3 simulations side by side. It took 6 minutes. Needs Verilator, g++ and
+It runs the program in the simulated design, 3 simulations side by side. It took 5 to 6 minutes. Needs Verilator, g++ and
 naken_asm, as `run_lcd_tb.py`.
 
 | Job | What it checks |
@@ -96,7 +96,7 @@ naken_asm, as `run_lcd_tb.py`.
 | `defect` | 4 planted defects. The right check must find each one |
 
 **Tolerance:** the clocks on the screen must be within 0.2 % of the true clocks. A speed can have 0.005 more, because it
-has 2 digits after the point. The largest error of the clocks was 0.1 %.
+has 2 digits after the point. The largest error of the clocks was 0.08 %.
 
 **Not tested:** the real board.
 
