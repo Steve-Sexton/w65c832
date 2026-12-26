@@ -9,6 +9,7 @@ Subfolders: [images](images/README.md) (graphics) and [research](research/README
 |---|---|
 | [`README.md`](README.md) | This index |
 | [`architecture.md`](architecture.md) | CPU, data bus, memory map and modules, from the code in `src/`. Goes with 2 graphics |
+| [`cpu-speed.md`](cpu-speed.md) | How much faster the CPU is, with numbers for each change, and the next steps |
 | [`w65c832-rules.md`](w65c832-rules.md) | What each instruction does, mainly in the 65832 modes. Rules R1 to R25, with the source of each. Choices of this project |
 | [`testing.md`](testing.md) | All tests and proofs, setup, results, known limits, which test to run after a change |
 | [`hdmi-monitor.md`](hdmi-monitor.md) | How to use and how to build up the `monitor` design: screen pages, serial link, video, size |
