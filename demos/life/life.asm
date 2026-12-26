@@ -152,6 +152,7 @@ start:
   tcd
   stz next
   stz pattern
+  stz count                ; a reset does not clear the RAM, and count changes the random cells
   lda.l #0x65832
   sta random
   lda.l #0xfffefffe        ; one cell of 16 loses its trail
@@ -224,12 +225,10 @@ choose_end:
   sta pattern
   jmp new_pattern
 
-;; IRQ and NMI. The mode is always the same, so RTI is right.
+;; IRQ and NMI. They come at any time: A can have 8 or 32 bits, and D can point to a row. So the
+;; handler uses no register, and the address of next has 16 bits. RTI gives the flags back.
 button:
-  pha
-  lda.l #1
-  sta next
-  pla
+  inc next
   rti
 
 ;; ---- The next generation ----
@@ -466,6 +465,7 @@ picture_row:
   sta fade
   ;; One character of the text for each row, if the serial port is free. So the program never
   ;; waits for the port.
+picture_text:
   sep #0x20
   lda UART_CTL
   lsr
@@ -749,3 +749,6 @@ add_cells_row:
   .dw button               ; NMI
 .org 0xffde
   .dw button               ; IRQ
+;; After a reset the CPU is in the 6502 mode until XFE. S2 can come there too.
+.org 0xfffa
+  .dw button               ; NMI

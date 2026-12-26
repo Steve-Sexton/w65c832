@@ -4,6 +4,8 @@ Conway's Game of Life on the color LCD of the `monitor` design: 96 x 64 cells, a
 each second. One 32 bit register of the W65C832 holds 32 cells, and the program calculates all 32
 together.
 
+The demo passed in simulation. It did not run on the real board yet.
+
 [Up](../../README.md)
 
 ## What you see
@@ -14,9 +16,14 @@ Look at page 2 of the HDMI screen.
 - **White:** a new cell. **Green:** a cell that lives on. **Blue:** a cell was alive here a moment ago.
 - The text above the picture shows the generation. The text LCD shows the name of the pattern.
 - **S1** or **S2** brings the next pattern: `65832`, a glider gun, the acorn (7 cells that grow for a long
-  time), random cells, and then `65832` again.
+  time), random cells, and then `65832` again. You can press at any time.
 - With no button, the next pattern comes when the picture only repeats itself (after 1, 2, 3 or 6
   generations), or after 3000 generations. The picture `65832` lives for 1068 generations.
+
+**The glider gun** does not live for ever. Its gliders come back over the edges and hit it after about 750
+generations. From generation 1345 on, only 39 cells are left. They repeat after 768 generations, and the
+program does not look for such a long time. So this almost empty picture stays for about 25 seconds, until
+generation 3000. Press S1 or S2 if you do not want to wait.
 
 **The edges:** there are none. The left side touches the right side, and the top touches the bottom. A
 glider that leaves on one side comes back on the other side.
@@ -69,7 +76,7 @@ not all black. It sends all 6,144 pixels each time.
 
 ## The test
 
-    python demos/life/check.py          # 7 minutes, no board
+    python demos/life/check.py          # about 15 minutes, no board
 
 It needs the same tools as `tangnano20k/tb/run_lcd_tb.py`. The real PC tool loads the program into the
 whole monitor design (without the HDMI signal) in Verilator. A breakpoint stops the CPU after a
@@ -86,10 +93,13 @@ The model is a Python set of cells. It counts the 8 neighbors of each cell one b
 | `start` | The 4 start patterns and each of their first 12 generations. S1 and S2 |
 | `clocks` | The numbers above. Between them the program runs with no stop, up to generation 487. Then the cells and the pixels must still be right |
 | `alone` | The next pattern comes with no button, at the generation of the model |
-| `reset` | A reset in the middle of a picture |
-| `defect` | 4 planted defects. The test finds each of them |
+| `limit` | The next pattern comes after generation 3000. The job sets the counter to 2998, so it does not run all 3000 |
+| `reset` | A reset in the middle of a picture. All starts again, with the same random cells |
+| `buttons` | IRQ and NMI about 1500 times, one of them or both together. A has 8 or 32 bits. The program must go on at the same place with the same registers. Then the cells and the pixels must be right |
+| `press` | A press in each part of the program brings the next pattern, one time. Also 2 presses, one directly after the other |
+| `defect` | 9 planted defects. The test finds each of them. One is an older handler of the buttons that is right only if A has 32 bits |
 
-Not tested: the real board, and the end after 3000 generations.
+Not tested: the real board, and 3000 generations with no change of the counter.
 
 ## Files
 
