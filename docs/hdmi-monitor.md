@@ -408,7 +408,7 @@ not all changes since the stop before.
   `python tb/check_debug_port.py` proves this. (Before the CPU rewrite it compared the
   text of the file with the text from before the port.)
 - The `.fs` files can still change, because yosys makes names from line numbers. So
-  the board tests of the other designs ran again on 2026-12-25. All passed, see
+  the board tests of the other designs ran again on 2026-12-25, before the CPU rewrite. All passed, see
   [testing.md](testing.md#board-tests).
 - `formal/run.py` proves the hold: while the CPU is held, no register changes, the bus is
   idle, an NMI is kept, and reset works. A block move that is cut goes on correctly.

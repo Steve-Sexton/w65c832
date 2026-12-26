@@ -314,7 +314,7 @@ python tb/check_debug_port.py
 ```
 
 **Needs:** Icarus Verilog and naken_asm. `run_lcd_tb.py` and `run_link_tb.py` also need
-Verilator and g++.
+Verilator and g++. `check_debug_port.py` needs only yosys.
 
 | Runner | What it shows | Time |
 |---|---|---|
@@ -323,7 +323,7 @@ Verilator and g++.
 | `run_lcd_tb.py` | Page 2: each dot of the characters and of the color LCD on the HDMI pins. The 4 programs with an LCD in `test` show the right text or the right picture | 13 min |
 | `run_control_tb.py` | Breakpoints, steps, speeds, buttons, and interrupts at each clock | 3 min |
 | `run_disasm_tb.py` | The names and operands of all opcodes in all modes, against naken_asm. The lengths, against the CPU | 1 min |
-| `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 3 planted defects | 1 min |
+| `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 4 planted defects | 1 min |
 
 The runners can run side by side, but do not start the same one two times: each has its own
 folder in `tb/build`. All 5 runners also test planted defects: 51, 28, 33, 36 and 24.
@@ -452,6 +452,9 @@ green.
 On 2026-12-26, `selftest_board.py` and `iotest_board.py` passed again with the bitstreams of commit `01f05cb`. It adds
 the SD card reader with 4 sectors (`src/sd_cache.v`), the send buffer and the multiplier. The files of `cputest`, `sst`
 and `monitor` are the same, byte for byte, as those of `ce60d77`. So their results stay valid.
+
+**After `01f05cb` the CPU source got a new form** (the next values have their own block). A proof shows that the logic is equal,
+but the bitstreams are new. No board has run them yet.
 
 | Test | Checks | Result |
 |---|---|---|

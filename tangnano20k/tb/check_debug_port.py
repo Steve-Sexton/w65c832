@@ -8,7 +8,7 @@ inputs of the port can have any value. yosys cuts each register: its output beco
 and its input (the next value) is compared. The memory bus is cut in the same way. Then a solver
 (yosys "sat") looks for any state and any input where one compared bit is different. There is
 none. So from equal registers both cores go to equal registers, at each clock and for all time.
-The lists of the registers and their start values must also be equal.
+The lists of the registers, their start values and the parameters of the memory bus must also be equal.
 
 Compared: the next value and the clock of each register, all signals to the memory bus, all pins.
 A value that is not set (x) counts as 0 in one core and as 1 in the other: no result depends on it.
@@ -40,12 +40,14 @@ MOVE = """            if (reg_a == 0)
 `ifdef DEBUG_PORT
             else if (%s) begin
 """
-# (what is wrong, text, damaged text, a register that must differ). Only the core with the port changes.
+# (what is wrong, text, damaged text, a word that the result must have). Only the core with the port changes.
 DEFECTS = [
-    ("the hold does not look at dbg_stop", "assign dbg_hold = dbg_stop && state ==", "assign dbg_hold = state ==", "state"),
+    ("the hold does not look at dbg_stop", "assign dbg_hold = dbg_stop && state ==", "assign dbg_hold = state ==", "state.d"),
     ("no wait clock in a bus access", "assign cpu_enable = (!mem_bus_enable || waited) && !dbg_hold;",
-     "assign cpu_enable = !dbg_hold;", "waited"),
-    ("an interrupt does not cut a block move with a 32 bit count", MOVE % "interrupt_request || dbg_stop", MOVE % "dbg_stop", "pc"),
+     "assign cpu_enable = !dbg_hold;", "waited.d"),
+    ("an interrupt does not cut a block move with a 32 bit count", MOVE % "interrupt_request || dbg_stop", MOVE % "dbg_stop", "pc.d"),
+    ("the serial port of the memory bus gets another speed", ".UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)",
+     ".UART_CLKS_PER_BIT (UART_CLKS_PER_BIT * 2)", "parameters"),
 ]
 
 
@@ -69,13 +71,14 @@ def bus_stub():
 
 
 def registers(folder, side):
-    """name -> bits, and name -> start value."""
+    """name -> bits, name -> start value, and the parameters of the memory bus."""
     with open(os.path.join(folder, side + ".json")) as fp:
         module = json.load(fp)["modules"]["w65c832"]
     outputs = {bit for cell in module["cells"].values() if cell["type"] == "$dff" for bit in cell["connections"]["Q"]}
     nets = {n: v for n, v in module["netnames"].items() if not v.get("hide_name") and n not in OUTPUTS}
     return ({n: len(v["bits"]) for n, v in nets.items() if v["bits"][0] in outputs},
-            {n: v["attributes"]["init"] for n, v in nets.items() if "init" in v["attributes"]})
+            {n: v["attributes"]["init"] for n, v in nets.items() if "init" in v["attributes"]},
+            module["cells"]["memory_bus_0"]["parameters"])
 
 
 def compare(name, core, with_port):
@@ -121,7 +124,8 @@ def compare(name, core, with_port):
     if missing:
         raise RuntimeError("registers that the proof does not see: %s" % sorted(missing))
     if plain != port:
-        return "registers or start values", len(declared)
+        kinds = ("registers", "start values", "parameters")
+        return " ".join(kind for kind, a, b in zip(kinds, plain, port) if a != b), len(declared)
     values = dict(re.findall(r"^ +\\((?:gold|gate)_\S+) +(\S.*?) *$", log, re.M))
     found = [n[5:] for n in values if n.startswith("gold_") and values[n] != values.get("gate_" + n[5:])]
     return " ".join(sorted(found)) if run.returncode else "", len(declared)
@@ -143,8 +147,8 @@ def main():
     ok = not found
     print("%s  the core with the debug port at rest = the core without it: %d registers%s" % (
         "PASS" if ok else "FAIL", count, found and ", different: " + found))
-    for (what, _, _, register), (found, _) in zip(DEFECTS, results[1:]):
-        caught = register + ".d" in found.split()
+    for (what, _, _, word), (found, _) in zip(DEFECTS, results[1:]):
+        caught = word in found.split()
         ok &= caught
         print("%s  planted defect: %s: %s" % ("PASS" if caught else "FAIL", what,
                                               "different: " + found if found else "the proof does not see it"))
