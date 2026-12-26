@@ -154,7 +154,7 @@ are approximate.
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
 | `tb/snescpu/run.py` | 1,610 tests: 1,610 pass, 0 fail | 12 to 24 s |
-| Board tests | All automatic tests passed with the version before (see below) | About 6 min |
+| Board tests | All automatic tests passed (see below) | About 6 min |
 
 ## Formal proof
 
@@ -449,19 +449,20 @@ the slower CPU of `6a2378f` and `33fb1b9`. Only the test with `--buttons` was no
 result is from `33fb1b9`. There a person pressed S1 and looked at the color LED: off, blue, then
 green.
 
-The SD card reader with 4 pages (`src/sd_cache.v`) in `system` and `iotest` is newer. **No board has run
-it yet:** run `selftest_board.py` and `iotest_board.py` again.
+On 2026-12-26, `selftest_board.py` and `iotest_board.py` passed again with the bitstreams of commit `01f05cb`. It adds
+the SD card reader with 4 sectors (`src/sd_cache.v`), the send buffer and the multiplier. The files of `cputest`, `sst`
+and `monitor` are the same, byte for byte, as those of `ce60d77`. So their results stay valid.
 
-| Test | Checks | Result at `ce60d77` |
+| Test | Checks | Result |
 |---|---|---|
-| `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass |
+| `selftest_board.py` | Self test lines, 3 x 3072 received bytes, 254 echoed byte values | Pass, at `01f05cb` |
 | `selftest_board.py --buttons 240` | Buttons S1 and S2. A person must press them | Pass, at `33fb1b9` |
 | `board.py klaus` | Klaus functional, 65C02 extended, decimal, interrupt | Pass |
 | `board.py irq` | An interrupt at every clock, in 4 CPU modes, also next to `42 FB`. The write order of 9 instructions. STP and WAI in 4 modes | 0 errors |
 | `board.py ram` | A write changes only its own byte, all 64 KB | 0 errors in 1,806,336 writes |
 | `singlestep_board.py vectors` | Vectors from `make_vectors.py`: all opcodes in the 8 width settings of the 65832 modes, 1,024 decimal tests, 560 block moves | 66,572 of 66,572 |
 | `singlestep_board.py sst` | SingleStepTests, 100 per file by default. Also 20 more for each of the 17 opcodes that can cross the edge of a page | 50,748 of 50,748 |
-| `iotest_board.py` | SD card model, SPI, speaker notes, vectors, LED pins, color LED | 11 of 11 checks |
+| `iotest_board.py` | SD card model, SPI, speaker notes, vectors, LED pins, color LED, send buffer, multiplier | 13 of 13 checks, at `01f05cb` |
 
 `make_vectors.py` needs Icarus Verilog. It does not need the board. It makes
 67,120 vectors in about 1 minute. 548 of them do not fit the board and are not
