@@ -148,8 +148,8 @@ are approximate.
 
 | Suite | Result | Time |
 |---|---|---|
-| `formal/run.py` | PASS, 3940 tasks | 12 to 19 min |
-| `formal/bus/run.py` | 136 properties proven, 173 of 173 planted defects caught | 8 to 14 min |
+| `formal/run.py` | PASS, 3945 tasks | 12 to 19 min |
+| `formal/bus/run.py` | 141 properties proven, 187 of 187 planted defects caught | 8 to 14 min |
 | `tb/run_cpu_tests.py` | All benches passed | 7 to 13 min |
 | `tb/run_board_tb.py` | All benches passed | 4 to 6 min |
 | `tb/singlestep/run.py` | 5,080,400 tests: 5,080,136 pass, 264 exception, 0 fail | 0.5 to 1.5 min |
@@ -169,10 +169,11 @@ python formal/run.py
 **Checks:**
 - All 256 opcodes in all 13 modes, and IRQ and NMI entry: registers, flags, the
   full list of bus reads and writes, and the number of CPU steps.
-- The CPU makes a step on each clock. Only a bus access has one clock more. The memory
-  gets the address one clock before the step that takes the data.
+- The CPU makes a step on each clock. Only an access that is not to RAM or ROM has one clock more. RAM and
+  ROM get the address on the edge that starts the access, and each write one time. All other parts get the
+  address one clock before the step that takes the data.
 - Reset, block moves of any length, WAI, STP, bus stalls and decimal mode.
-- 55 planted mutations of the core. Each must fail.
+- 62 planted mutations of the core. Each must fail.
 - The specification itself (`spec65832.v`) against SingleStepTests.
 
 **Does not check:**
@@ -180,8 +181,9 @@ python formal/run.py
 - Synthesis, timing and the bitstream.
 - The cycle counts of a real 65816. This core has its own.
 
-The proofs of the opcodes have no memory delay. The proof of the wait clock and the bus proof below
-cover it. The proof assumes that memory answers in one CPU step or raises `bus_halt`, and that
+The proofs of the opcodes have no memory delay, as for a program in RAM or ROM. The proof of the wait clock and
+the bus proof below cover the rest. The proof assumes that memory answers in the first clock (`bus_fast`), in the
+second one, or raises `bus_halt`, and that
 IRQ and NMI are synchronous to the clock. The script prints the full list at the
 end.
 
@@ -232,7 +234,9 @@ images.
   after each command, as the SD specification says, or it does not answer any more.
 - The build stops when `SD_SECTORS` is not 2, 4, 8 and so on (`sd_sectors`).
 - A new sector of the SD card halts the CPU, and a clock without an access follows each access
-  (`tb_sd_miss`).
+  (`tb_sd_miss`). An access to the card lasts 2 clocks or more, an access to RAM or ROM 1 clock.
+- The memory models give a wrong byte in each clock in which the CPU may not use the data. In `tb_65832`, `tb_irq`
+  and the second run of `tb_opcodes`, a part of the addresses is slow, as an I/O register.
 
 **Does not check:** cycle counts of a real chip, synthesis or timing.
 
@@ -326,7 +330,7 @@ Verilator and g++. `check_debug_port.py` needs only yosys.
 | `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 4 planted defects | 1 min |
 
 The runners can run side by side, but do not start the same one two times: each has its own
-folder in `tb/build`. All 5 runners also test planted defects: 51, 28, 33, 36 and 24.
+folder in `tb/build`. All 5 runners also test planted defects: 53, 28, 33, 37 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27
@@ -545,9 +549,6 @@ again. Write down the name and the size of the card, and the text that the tool 
 - The planted CPU defects run only in simulation, not on the real board.
 - The SD card reader does not support SDHC or SDXC cards.
 - No test checks the cycle counts against a real chip.
-- The simulation benches join two equal writes that follow each other (same
-  address, same byte). So they do not see a double write. The CPU proof lists
-  each bus access and covers this.
 - The proofs and the simulations do not check synthesis or FPGA timing.
 - The model of the PLL does not show jitter or the time to lock of a real PLL.
 - nextpnr does not report the delay of the pins. `tb_times` and `tb_iotest` use 6 ns out and 4 ns in.

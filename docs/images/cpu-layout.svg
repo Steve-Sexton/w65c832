@@ -24,7 +24,7 @@
 
 <text x="35" y="105" font-weight="700">Clock enable</text>
 <text x="35" y="130">cpu_enable: a step on each raw_clk</text>
-<text x="35" y="152">A bus access waits 1 raw_clk</text>
+<text x="35" y="152">I/O and SD access: 1 wait clock</text>
 <text x="35" y="174">waited = 1 after the wait and in reset</text>
 <text x="35" y="196">All CPU steps use raw_clk</text>
 
@@ -144,7 +144,7 @@
 <!-- bus port -->
 <rect x="20" y="940" width="1160" height="56" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
 <text x="35" y="963" font-weight="700">Bus port of the CPU. mem_address is ea, ea_indirect (pointers), {PBR, pc}, SP, or X and Y (block move).</text>
-<text x="35" y="985">mem_address[23:0], mem_write[7:0], mem_read[7:0], mem_bus_enable, mem_write_enable, mem_bus_halted, mem_bus_reset</text>
+<text x="35" y="985">mem_address[23:0], mem_write[7:0], mem_read[7:0], mem_bus_enable, mem_write_enable, mem_bus_halted, mem_bus_reset, early_*, mem_bus_fast</text>
 
 <path d="M600 1009L600 1023" stroke="#334155" stroke-width="2" fill="none"/><path d="M600 996L607 1010L593 1010z" fill="#334155" stroke="none"/><path d="M600 1036L593 1022L607 1022z" fill="#334155" stroke="none"/>
 <rect x="450" y="1036" width="300" height="40" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>

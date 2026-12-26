@@ -20,7 +20,7 @@ Verilog source of the W65C832 core and of the parts around it. The top module fo
 
 | File | What it is |
 |---|---|
-| [`memory_bus.v`](memory_bus.v) | Sends each access to RAM, ROM, peripherals or SD card. Halts the CPU while the card loads |
+| [`memory_bus.v`](memory_bus.v) | Sends each access to RAM, ROM, peripherals or SD card. RAM and ROM get the address one clock early, so they need no wait clock. Halts the CPU while the card loads |
 | [`ram.v`](ram.v) | 4096 bytes of RAM |
 | [`rom.v`](rom.v) | 4096 bytes of ROM, loaded from `rom.txt` |
 | [`peripherals.v`](peripherals.v) | Registers from 0x8000: button, ports, SPI, UART, sound, color LED (define `RGB_LED`) |

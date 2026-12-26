@@ -13,7 +13,7 @@ Run `python formal/bus/run.py` from `tangnano20k`. The `fv_*.vh` files hold the 
 | [`run.py`](run.py) | Runner of the 3 parts. `--only`, `--no-defects` |
 | [`defects.py`](defects.py) | Planted defects and the properties that each must break |
 | [`fv.vh`](fv.vh) | Macros of the property files (`PROVE`, `LINK`, `ASSUME`, `COVER`) |
-| [`bus_rules.v`](bus_rules.v) | Rules of the memory bus: properties of the CPU, input rules of the modules |
+| [`bus_rules.v`](bus_rules.v) | Rules of the memory bus and of its early signals: properties of the CPU, input rules of the modules |
 | [`models.v`](models.v) | Models of the 4 targets, for the proof of `memory_bus` alone |
 | [`sim.v`](sim.v) | Random stimulus for the property files (Icarus Verilog) |
 | [`spi_port.v`](spi_port.v) | One SPI port as a program sees it |
@@ -24,7 +24,7 @@ Run `python formal/bus/run.py` from `tangnano20k`. The `fv_*.vh` files hold the 
 |---|---|
 | [`fv_w65c832.vh`](fv_w65c832.vh) | The CPU obeys the bus rules |
 | [`fv_memory_bus.vh`](fv_memory_bus.vh) | Memory map for all 2^24 addresses |
-| [`fv_bus_ram.vh`](fv_bus_ram.vh) | `memory_bus` with the real `ram.v`: a read gives the right byte |
+| [`fv_bus_ram.vh`](fv_bus_ram.vh) | `memory_bus` with the real `ram.v`: a read gives the right byte in the first clock, a write is done one time |
 | [`fv_ram.vh`](fv_ram.vh) | `ram.v` |
 | [`fv_rom.vh`](fv_rom.vh) | `rom.v` |
 | [`fv_peripherals.vh`](fv_peripherals.vh) | Each peripheral register, with the real SPI and UART |

@@ -11,8 +11,9 @@ What each instruction must do: [CPU rules](w65c832-rules.md).
 
 - The CPU uses `raw_clk` with an enable, `cpu_enable`.
 - One CPU step takes 1 `raw_clk` cycle.
-- A bus access takes 1 `raw_clk` cycle more. The CPU waits in it (`waited` = 0), because the memory
-  and the I/O registers put their data out on a clock edge. Every read and every write waits.
+- An access to RAM or ROM needs no more cycles. The bus gives these parts the address one edge early.
+- An access to an I/O register or to the SD card takes 1 `raw_clk` cycle more. The CPU waits in it (`waited` = 0),
+  because these parts put their data out one clock after the address.
 - On the Tang Nano 20K, `system` and `iotest` run at 67.5 MHz from a PLL. The other designs
   run at 27 MHz. See [the board guide](../tangnano20k/README.md#clock).
 - While the reset button is down, `waited` and `cpu_enable` stay 1.
@@ -94,14 +95,40 @@ The names are the ports of `memory_bus`. The CPU wire names start with `mem_`.
 | `bus_enable` | 1 | CPU to bus | An access is active |
 | `write_enable` | 1 | CPU to bus | The access is a write |
 | `bus_halt` | 1 | bus to CPU | Wait |
+| `early_address` | 24 | CPU to bus | The value that `address` will have after this clock edge |
+| `early_data_in` | 8 | CPU to bus | The same for `data_in` |
+| `early_write` | 1 | CPU to bus | 1 only in the clock whose edge starts a write access |
+| `bus_fast` | 1 | bus to CPU | `address` belongs to RAM or ROM: do not wait |
 
 ### Timing
 
+The block RAM of the FPGA takes its address on a clock edge. If it gets `address`, which is a register,
+the data comes one clock late. So RAM and ROM get `early_address`, the value that goes into this register.
+
+RAM and ROM:
+
+1. In one CPU step, the CPU sets the address and `bus_enable`. RAM or ROM takes the early address on the same
+   edge. A write is done on this edge.
+2. In the next clock the data is there. The CPU makes its next step: it reads the data and sets `bus_enable` to 0.
+
+I/O registers and SD card:
+
 1. In one CPU step, the CPU sets the address and `bus_enable`.
-2. The memory answers on the next `raw_clk` edge. The CPU makes no step on this edge.
+2. The part sees the access and answers on the next `raw_clk` edge. The CPU makes no step on this edge.
 3. On the edge after that, the CPU makes a step. It reads the data and sets `bus_enable` to 0.
 
-So an access has `bus_enable` = 1 for 2 `raw_clk` cycles. Then `bus_enable` is 0 for 1 cycle or more.
+So `bus_enable` is 1 for 1 cycle (RAM, ROM) or for 2 cycles (all others). Then it is 0 for 1 cycle or more.
+
+Rules for a `memory_bus`:
+
+- The memory map is in `memory_bus`, not in the CPU. The designs `system`, `cputest`, `sst` and `monitor`
+  have different maps. `bus_fast` says which addresses are fast.
+- `bus_fast` and the choice of `data_out` must use `address`. The data belongs to it. With the early signals
+  there would be a logic loop.
+- Only RAM and ROM take the early signals. An I/O register must not: the CPU gives an early address also
+  in clocks without an access.
+- If the CPU makes no step, `early_address` is `address`. So RAM keeps its data.
+- Each write has one clock with `early_write` = 1. This is also so when `bus_halt` or a button comes in the access.
 
 A value of 2, 3 or 4 bytes uses one access for each byte.
 
@@ -113,7 +140,8 @@ A value of 2, 3 or 4 bytes uses one access for each byte.
 
 ### What the peripherals need from the bus
 
-The peripherals do not need a clock without an access. An access can also last one clock.
+The CPU gives each access to the peripherals 2 clocks, and one clock without an access after it.
+The peripherals do not need so much: an access can also last one clock, and the next one can follow at once.
 
 - While `write_enable` is 1, the address and the data are right. This is also so in the first clock.
 - `data_out` has the register one clock after the address.

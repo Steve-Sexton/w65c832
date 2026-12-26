@@ -25,27 +25,36 @@
 <text x="450" y="394">bus_halt =</text>
 <text x="450" y="416">SD enabled</text>
 <text x="450" y="438">and SD busy</text>
+<text x="450" y="488">bus_fast =</text>
+<text x="450" y="510">RAM or ROM:</text>
+<text x="450" y="532">no wait clock.</text>
+<text x="450" y="554">They take</text>
+<text x="450" y="576">early_address</text>
 </g>
 
 <g stroke="#334155" stroke-width="2" fill="none">
-<path d="M200 185L347 185"/><path d="M360 185L346 192L346 178z" fill="#334155" stroke="none"/>
-<path d="M200 245L347 245"/><path d="M360 245L346 252L346 238z" fill="#334155" stroke="none"/>
-<path d="M360 305L213 305"/><path d="M200 305L214 298L214 312z" fill="#334155" stroke="none"/>
-<path d="M200 365L347 365"/><path d="M360 365L346 372L346 358z" fill="#334155" stroke="none"/>
-<path d="M200 425L347 425"/><path d="M360 425L346 432L346 418z" fill="#334155" stroke="none"/>
-<path d="M360 485L213 485"/><path d="M200 485L214 478L214 492z" fill="#334155" stroke="none"/>
-<path d="M200 545L347 545"/><path d="M360 545L346 552L346 538z" fill="#334155" stroke="none"/>
-<path d="M200 605L347 605"/><path d="M360 605L346 612L346 598z" fill="#334155" stroke="none"/>
+<path d="M200 178L347 178"/><path d="M360 178L346 185L346 171z" fill="#334155" stroke="none"/>
+<path d="M200 231L347 231"/><path d="M360 231L346 238L346 224z" fill="#334155" stroke="none"/>
+<path d="M360 284L213 284"/><path d="M200 284L214 277L214 291z" fill="#334155" stroke="none"/>
+<path d="M200 337L347 337"/><path d="M360 337L346 344L346 330z" fill="#334155" stroke="none"/>
+<path d="M200 390L347 390"/><path d="M360 390L346 397L346 383z" fill="#334155" stroke="none"/>
+<path d="M360 443L213 443"/><path d="M200 443L214 436L214 450z" fill="#334155" stroke="none"/>
+<path d="M200 496L347 496"/><path d="M360 496L346 503L346 489z" fill="#334155" stroke="none"/>
+<path d="M360 549L213 549"/><path d="M200 549L214 542L214 556z" fill="#334155" stroke="none"/>
+<path d="M200 602L347 602"/><path d="M360 602L346 609L346 595z" fill="#334155" stroke="none"/>
+<path d="M200 655L347 655"/><path d="M360 655L346 662L346 648z" fill="#334155" stroke="none"/>
 </g>
 <g font-size="13" text-anchor="middle">
-<text x="280" y="177">address[23:0]</text>
-<text x="280" y="237">data_in[7:0]</text>
-<text x="280" y="297">data_out[7:0]</text>
-<text x="280" y="357">bus_enable</text>
-<text x="280" y="417">write_enable</text>
-<text x="280" y="477">bus_halt</text>
-<text x="280" y="537">clk, raw_clk</text>
-<text x="280" y="597">reset</text>
+<text x="280" y="170">address[23:0]</text>
+<text x="280" y="223">data_in[7:0]</text>
+<text x="280" y="276">data_out[7:0]</text>
+<text x="280" y="329">bus_enable</text>
+<text x="280" y="382">write_enable</text>
+<text x="280" y="435">bus_halt</text>
+<text x="280" y="488">early_* (RAM, ROM)</text>
+<text x="280" y="541">bus_fast</text>
+<text x="280" y="594">clk, raw_clk</text>
+<text x="280" y="647">reset</text>
 </g>
 
 <!-- memories -->

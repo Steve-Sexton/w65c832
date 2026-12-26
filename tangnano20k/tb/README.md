@@ -39,7 +39,7 @@ Subfolders: [bench](bench/README.md) (speed), [singlestep](singlestep/README.md)
 | [`lcd_models.py`](lcd_models.py) | Python models of the 2 LCDs and the text area |
 | [`slots.py`](slots.py) | Shared job count of the runners |
 | [`cpu_memory.v`](cpu_memory.v) | 64 KB flat memory in place of `memory_bus.v`, for `tb_disasm_core.v` |
-| [`flat_memory_bus.v`](flat_memory_bus.v) | 64 KB flat memory in place of `memory_bus.v`, for Klaus, IRQ and opcode benches |
+| [`flat_memory_bus.v`](flat_memory_bus.v) | 64 KB flat memory in place of `memory_bus.v`, for Klaus, IRQ and opcode benches. With `+slow=1` each second byte is slow, as an I/O register |
 | [`gowin_prims_sim.v`](gowin_prims_sim.v) | Simulation models of the Gowin PLL, clock divider and serializer |
 | [`hdmi_screen.v`](hdmi_screen.v) | A screen on the HDMI pins: decodes and keeps one frame |
 | [`monitor_log.v`](monitor_log.v) | Logs what the monitor CPU does and what goes to the screen |
@@ -64,7 +64,7 @@ Subfolders: [bench](bench/README.md) (speed), [singlestep](singlestep/README.md)
 |---|---|
 | [`tb_memory_bus.v`](tb_memory_bus.v) | `memory_bus.v` with `sd_card.v` and the card model |
 | [`tb_sd_cache.v`](tb_sd_cache.v) | `memory_bus.v` with `sd_cache.v` (define `SD_SECTORS`) |
-| [`tb_sd_miss.v`](tb_sd_miss.v) | The real CPU waits for a new SD sector |
+| [`tb_sd_miss.v`](tb_sd_miss.v) | The real CPU waits for a new SD sector, and only for the SD card |
 | [`tb_reset_bus.v`](tb_reset_bus.v) | Reset in the middle of a bus cycle |
 | [`tb_rom_ram.v`](tb_rom_ram.v) | `rom.v` and `ram.v`, all addresses |
 | [`tb_peripherals.v`](tb_peripherals.v) | Each register of `peripherals.v` |

@@ -25,6 +25,18 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 > | cputest | 6,677 | 62.65 MHz | 27 MHz |
 > | sst | 10,152 | 75.78 MHz | 27 MHz |
 > | monitor | 13,130 | 65.87 MHz | 27 MHz |
+>
+> Step 2 (RAM and ROM get the address one clock early, no wait clock):
+>
+> | Design | LUT4 | Lowest maximum clock | Needs |
+> |---|---|---|---|
+> | system | 8,468 | 77.39 MHz (3 placements) | 67.5 MHz |
+> | iotest | 9,394 | 78.68 MHz (3 placements) | 67.5 MHz |
+> | cputest | 6,512 | 69.59 MHz | 27 MHz |
+> | sst | 11,805 | 49.81 MHz | 27 MHz |
+> | monitor | 12,865 | 67.01 MHz | 27 MHz |
+>
+> The lowest reserve is 14% (`system`).
 
 ## The chip
 

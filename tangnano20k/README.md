@@ -134,7 +134,8 @@ These times are in clocks, so they are shorter than at 27 MHz:
   (SSD1331) takes at most 6.6 MHz by its data sheet. So set the divisor to 2 or more in such a
   program before you put it into `system`. The `monitor` design runs them as before.
 - **Delay loops in programs.** The CPU also needs fewer clocks for each instruction now. A loop of DEX and
-  BNE needs 3.75 times the count that it had before both changes (12 clocks for a pass, not 18).
+  BNE in RAM or ROM needs 9 clocks for a pass. It was 18 at 27 MHz, then 12 at 67.5 MHz. So it needs 5 times
+  the count that it had at 27 MHz.
 - The wait after a reset: about 0.2 ms.
 
 ### Interrupts
