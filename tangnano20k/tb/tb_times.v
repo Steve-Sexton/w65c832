@@ -152,7 +152,8 @@ end
 realtime sd_rose = 0, sd_fell = 0, sd_short = 1.0e9, sd_slow = 1.0e9, sd_wait = 1.0e9, sd_low = 1.0e9;
 integer sd_before = 0;
 reg fast = 0;
-always @(negedge sd_cs) fast = card.init_left == 0 && card.cmd_count >= 4;
+// The card is ready after its last CMD1: the 8 pulses after this command can be fast.
+always @(sd_cs) fast = card.init_left == 0 && card.cmd_count >= 4;
 always @(posedge sd_clk) begin
   if (sd_rose > 0) begin
     if (fast && $realtime - sd_rose < sd_short) sd_short = $realtime - sd_rose;
