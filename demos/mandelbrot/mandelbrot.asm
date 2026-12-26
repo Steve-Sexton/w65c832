@@ -2,14 +2,15 @@
 ;;
 ;; The color LCD shows the same place of the Mandelbrot set two times. The left half is
 ;; calculated with 16 bit registers and numbers (2 bits and 14 bits of fraction), the right half
-;; with 32 bit registers and numbers (2 bits and 30 bits of fraction). The method is the same.
-;; XFE changes the size of the registers for each pixel.
+;; with 32 bit registers and numbers (2 bits and 30 bits of fraction). The method is the same, and
+;; both halves round to the nearest number. XFE changes the size of A two times for each pixel.
 ;;
 ;; For each pixel: z = c, then z = z * z + c until |z| >= 2 or 128 passes. One pass has 3 squares:
 ;;   re' = re^2 - im^2 + c_re        2 |re im| = re^2 + im^2 - (|re| - |im|)^2
 ;; There is no multiplier. A square comes from tables of the squares of its digits.
 ;;
-;; The flags find |z| >= 2 with no compare: C after re^2 + im^2, or V after an addition.
+;; The flags find |z| >= 2: C after re^2 + im^2, or V after an addition. A compare is necessary only
+;; when bit 31 (or 15) of 2 |re im| is 1. This is rare.
 ;;
 ;; S1 (IRQ): other colors. S2 (NMI): the picture stays, or goes on.
 ;;
@@ -134,7 +135,7 @@ BUTTON_TEXT equ 23
 title_text:              ; 12 clears the text
   .db 12
   .db "The same place of the Mandelbrot set two times. Left: 16 bits. Right: 32 bits.", 13, 10
-  .db "The 16 bit numbers have steps of 1/16384. Deep in the zoom this is too coarse.", 13, 10
+  .db "16 bits: steps of 1/16384. Some pixels are wrong, from zoom 512 more than 5 %.", 13, 10
   .db "One pass of the loop: 16 bits about 900 clocks, 32 bits about 1470 clocks.", 13, 10
   .db 0
 drawing_text:
@@ -177,7 +178,8 @@ of_text:
   adc SUM
 .endm
 
-;; A = x * x / 2^14 for x = A. 16 bits. x = a * 2^7 + b. The addresses need 2 a and 2 b.
+;; A = x * x / 2^14 for x = A, to the nearest number. 16 bits.
+;; x = a * 2^7 + b. The addresses need 2 a and 2 b.
 .macro SQUARE_16
   asl
   sta V
@@ -191,7 +193,7 @@ of_text:
   sec
   sbc 0,x                ; - a^2
   sec                    ; (a + b)^2 can have a bit 16 that is lost here
-  sbc low_digit_16,y     ; - b^2 = 2ab
+  sbc low_digit_16,y     ; - b^2 = 2ab. The table also rounds
   xba                    ; / 128
   asl
   adc.w #0
@@ -561,9 +563,13 @@ next_pixel:
   beq skip               ; the larger block has this pixel
 calculate:
   jsr buttons
-  lda CR_NOW
+  lda CR_NOW             ; c for 16 bits: the nearest number, not the lower one
+  clc
+  adc.l #0x8000
   sta CR
   lda CI_NOW
+  clc
+  adc.l #0x8000
   sta CI
   lda.l #0               ; 16 bit registers: E8 = 0
   clc
@@ -579,6 +585,10 @@ calculate:
   jsr escape
   lda SX
   jsr block
+  lda CR_NOW             ; c for 32 bits
+  sta CR
+  lda CI_NOW
+  sta CI
   jsr mandelbrot_32
   lda SX
   clc

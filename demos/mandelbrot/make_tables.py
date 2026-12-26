@@ -41,8 +41,9 @@ def squares_16():
 
 
 def low_digit_16():
-    """What the program subtracts for b. With this, the result is exact: x * x / 2^14, rounded down."""
-    return [b * b - (b * b >> 7) for b in range(128)]
+    """What the program subtracts for b. The 64 is one half before the division by 128. With this, the
+    result is x * x / 2^14, to the nearest number."""
+    return [b * b - (b * b >> 7) - 64 & 0xFFFF for b in range(128)]
 
 
 # ---- Colors ----

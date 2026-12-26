@@ -19,7 +19,8 @@ bits. The places, colors and texts are written here again, and do not come from 
 Exit code 0 only if all is right.
 
 The RAM of the simulation starts with 0, the RAM of a used board does not. So each job fills the 8 KB
-with other bytes before the reset. The program must set each variable itself.
+with other bytes before the reset. The program must set each variable itself. Some jobs use the opposite
+bytes (each bit is changed). So a bit that is right by luck in one job is wrong in another job.
 
 Needs OSS CAD Suite, g++ (or SST_GXX) and naken_asm (or NAKEN_ASM), as tb/run_lcd_tb.py does. Works in
 tangnano20k/tb/build/mandelbrot and deletes it after a pass.
@@ -45,9 +46,11 @@ from slots import Pool  # noqa: E402
 
 CLOCK = 27000000
 OLD_RAM = bytes(random.Random(65832).choices(range(1, 256), k=0x2000))     # the same in each run, no 0
+OPPOSITE_RAM = bytes(value ^ 0xFF for value in OLD_RAM)
 # Addresses of variables in mandelbrot.asm
 COUNT, COLORS, HOLD, PICTURE, WAIT, SIZE, COUNTS = 0x20, 0x60, 0x64, 0x68, 0x6C, 0x94, 0x0800
 PASSES = 128
+GOOD_LIMIT = 3072 * 5 // 100            # GOOD: 5 % wrong pixels or less in the left half
 
 # ---------------------------------------------------------------- what the program must show
 
@@ -60,7 +63,7 @@ PICTURES = [(WHOLE, 1, "GOOD", 2), (FIRST, 8, "GOOD", 2), (FIRST, 64, "GOOD", 2)
             (WHOLE, 1, "GOOD", 2), (SECOND, 8, "GOOD", 2), (SECOND, 64, "GOOD", 2), (SECOND, 512, "ERRORS", 3),
             (SECOND, 4096, "BLOCKS", 6), (SECOND, 8192, "BLOCKS", 12)]
 TITLE = ("\x0cThe same place of the Mandelbrot set two times. Left: 16 bits. Right: 32 bits.\r\n"
-         "The 16 bit numbers have steps of 1/16384. Deep in the zoom this is too coarse.\r\n"
+         "16 bits: steps of 1/16384. Some pixels are wrong, from zoom 512 more than 5 %.\r\n"
          "One pass of the loop: 16 bits about 900 clocks, 32 bits about 1470 clocks.\r\n")
 LOOP_16, LOOP_32 = 900, 1470            # the numbers in this text
 DRAWING = "%-20sdrawing both halves: large blocks first, then finer"
@@ -87,8 +90,8 @@ def points(place, zoom):
 
 
 def square_16(x):
-    """2.14 numbers: exact, rounded down."""
-    return x * x >> 14
+    """2.14 numbers, to the nearest number."""
+    return x * x + 0x2000 >> 14
 
 
 def square_32(x):
@@ -98,11 +101,16 @@ def square_32(x):
     return (a * a << 10) + 2 * a * b + (a * a + 2 * a * c + 512 >> 10) - (a * a + 512 >> 10) + (b * b + 512 >> 10)
 
 
+def nearest_16(c):
+    """The 2.14 number that is nearest to a 2.30 number."""
+    return c + 0x8000 >> 16
+
+
 def passes(re, im, bits):
     """How many times z = z * z + c until z is outside, with numbers of 16 or 32 bits."""
     square, two = (square_16, 1 << 15) if bits == 16 else (square_32, 1 << 31)
     if bits == 16:
-        re, im = re >> 16, im >> 16
+        re, im = nearest_16(re), nearest_16(im)
     x, y = re, im
     for n in range(1, PASSES):
         a, b = abs(x), abs(y)
@@ -181,12 +189,12 @@ def numbers():
         true = [exact(re, im) for re, im in c]
         wrong = [sum(a != b for a, b in zip(half, true)) for half in halves(n)]
         far = [sum(abs(a - b) > 1 for a, b in zip(half, true)) for half in halves(n)]
-        different = len({(re >> 16, im >> 16) for re, im in c})
+        different = len({(nearest_16(re), nearest_16(im)) for re, im in c})
         print("  numbers  picture %2d, zoom %5d: wrong pixels: left %4d, right %2d of 3072. More than 1 pass wrong: left %4d, "
               "right %2d. The left half has %d different numbers c" % (n, zoom, *wrong, *far, different), flush=True)
         if error > 3 or wrong[1] > 31:
             raise Wrong("picture %d: the right half is not near the true picture" % n)
-        if word != ("BLOCKS" if different < 3072 else "ERRORS" if wrong[0] > 184 else "GOOD"):
+        if word != ("BLOCKS" if different < 3072 else "ERRORS" if wrong[0] > GOOD_LIMIT else "GOOD"):
             raise Wrong("picture %d: the text %s is not true" % (n, word))
         if word == "BLOCKS" and wrong[0] < 1536:
             raise Wrong("picture %d: the left half is not bad" % n)
@@ -204,7 +212,7 @@ def tables():
 class Demo:
     """The program in the simulated design."""
 
-    def __init__(self, folder, change=None):
+    def __init__(self, folder, change=None, ram=OLD_RAM):
         text = run_cpu_tests.read(os.path.join(HERE, "mandelbrot.asm"))
         for old, new in change or ():
             assert text.count(old) == 1, old
@@ -216,7 +224,7 @@ class Demo:
         self.link = monitor.Link(self.port, self.text.extend, sleep=self.port.sleep)
         self.link.speed(5)
         self.link.stop()
-        self.link.write(0x0000, OLD_RAM)
+        self.link.write(0x0000, ram)
         monitor.load(self.link, monitor.assemble(source, [HERE]))   # with a reset at its end
         self.link.page(1)
         for _ in range(20):             # until page 2 is there
@@ -443,6 +451,7 @@ DEFECTS = [
     ("16 bits: the last bit of 2ab is lost", picture, (4, (8, 4)), [("  adc.w #0\n", "")]),
     ("32 bits: the last 2 bits of a digit are lost", picture, (4, (8, 4)), [("  and.l #0x0ffc\n", "  and.l #0x0ff0\n")]),
     ("a variable is not set after a reset", picture, (1, (8, 4)), [("  stz T+4\n", "")]),
+    ("a variable is not set, opposite old RAM", picture, (1, (8, 4)), [("  sta AI+4\n", "")]),
     ("the IRQ handler loads A with 8 bits", buttons, (24,),
      [("irq_handler:\n  inc COLORS\n", "irq_handler:\n  pha\n  lda.b #1\n  pla\n  inc COLORS\n")]),
     ("S1 does not draw the LCD again", buttons, (24,), [("  sta COLORS_NOW\n  jsr draw_all\nsame", "  sta COLORS_NOW\nsame")]),
@@ -454,12 +463,13 @@ def main():
         sys.exit(__doc__)
     wanted = " ".join(sys.argv[1:])
     # (text of the line, function, its arguments after the demo, change of the program)
+    # The old RAM has the opposite bytes if the text has the word "opposite".
     jobs = [("numbers  the exact set against 16 and 32 bits", numbers, (), None),
             ("tables   made by make_tables.py", tables, (), None),
             ("picture  0 to 2, 5", pictures, (0, 1, 2, 5), None),
-            ("picture  3, 4", pictures, (3, 4), None),
+            ("picture  3, 4, opposite old RAM", pictures, (3, 4), None),
             ("picture  7 to 10", pictures, (7, 8, 9, 10), None),
-            ("picture  11", picture, (11,), None),
+            ("picture  11, opposite old RAM", picture, (11,), None),
             ("loop     clocks of one pass", loop, (), None),
             ("buttons  S1 and S2", buttons, (90,), None)]
     jobs += [("defect   " + name, function, arguments, change) for name, function, arguments, change in DEFECTS]
@@ -473,7 +483,7 @@ def main():
     design = run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, None)
     verilate(design)
 
-    def run(number, function, arguments, change):
+    def run(number, name, function, arguments, change):
         try:
             if function in (numbers, tables):
                 return [], function()
@@ -481,7 +491,7 @@ def main():
             shutil.copytree(design, folder, ignore=shutil.ignore_patterns("obj", "*.cpp", "*.o"))
             demo = None
             try:
-                demo = Demo(folder, change)
+                demo = Demo(folder, change, OPPOSITE_RAM if "opposite" in name else OLD_RAM)
                 return [], function(demo, *arguments)
             finally:
                 if demo:
@@ -493,7 +503,7 @@ def main():
 
     failures = 0
     with Pool(2) as pool:
-        results = [pool.submit(run, n, *job[1:]) for n, job in enumerate(jobs)]
+        results = [pool.submit(run, n, *job) for n, job in enumerate(jobs)]
         for (name, _, _, change), result in zip(jobs, results):
             failed, note = result.result()
             # A defect counts only if a comparison found it, not if the run broke.
