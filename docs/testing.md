@@ -18,7 +18,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 |---|---|---|
 | CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
 | `asm/cardtest.asm`, `tools/card_board.py` | `tb/bench/run.py --only card_test` | [A real SD card](#a-real-sd-card) |
-| Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `uart_buffer.v`, `spi.v`, `sd_card.v`, `sd_cache.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
+| Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `uart_buffer.v`, `multiplier.v`, `spi.v`, `sd_card.v`, `sd_cache.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
 | PC tools: `tools/board.py`, `singlestep_board.py`, `make_vectors.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
 | Board top level and clock: `rtl/tang20k_top.v`, `tang20k_system.v`, `cpu_clock.v`, `iotest_top.v`, `ws2812.v`, `tang20k.sdc` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
 | CPU test designs: `rtl/cputest_*.v`, `rtl/sst_memory_bus.v`, `rtl/serial.v` | `tb/run_board_tb.py` | `board.py`, `singlestep_board.py` |
@@ -29,6 +29,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | `formal/spec65832.v`, `formal/optable.txt` | `formal/run.py` | |
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
+| `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
 | `test/lcd.asm`, `winbond_lcd.asm`, `serlcd.asm`, `serlcd_tang_nano.asm` | `tb/run_lcd_tb.py` | Load it with `monitor.py`. Look at page 2 |
 
 `src/sd_card_sdhc.v`, `src/eeprom.v` and `src/flash_rom.v` have no test. No
@@ -225,7 +226,7 @@ images.
 - Small opcode programs, interrupts, and the decoders.
 - Klaus functional, 65C02 extended, decimal and interrupt suites.
 - The programs in `qa/`.
-- UART, its send buffer (`tb_uart_buffer`: 3 sizes, with accesses of one and of two clocks), SPI, registers, RAM, ROM, memory bus, both SD card readers and reset. `tb_sd_cache` compares
+- UART, its send buffer (`tb_uart_buffer`: 3 sizes), the multiplier (`tb_multiplier`: 4,000 products from Python), SPI, registers, RAM, ROM, memory bus, both SD card readers and reset. `tb_sd_cache` compares
   each load with a model of the buffer. Its card is strict: it wants its CRC read and 8 clocks
   after each command, as the SD specification says, or it does not answer any more.
 - The build stops when `SD_SECTORS` is not 2, 4, 8 and so on (`sd_sectors`).
@@ -350,18 +351,22 @@ python tb/bench/run.py --only card --profile    where the clocks go
 
 **Time:** 1 to 3 minutes. The full Klaus test needs most of it.
 
-**Shows:** clocks, instructions, bus accesses, clocks in a bus halt and sector loads of 13 fixed
-programs: Klaus, the Mandelbrot of `test/winbond_lcd.asm`, block moves, serial output, code and
+**Shows:** clocks, instructions, bus accesses, clocks in a bus halt and sector loads of 15 fixed
+programs: Klaus, the Mandelbrot of `test/winbond_lcd.asm`, the same with the multiplier (2 rows and
+the whole picture), block moves, serial output, code and
 data on the SD card, and the [test for a real card](#a-real-sd-card). It simulates the real core and the real `memory_bus` with the settings of
 `system`. The numbers are simulated clocks, so they are the same on each PC.
 
 Each program must also give the right result and the right number of instructions. The Klaus
-programs check themselves. `serial`, `card_test` and the two Mandelbrot programs wait for a part in
+programs check themselves. `serial`, `card_test` and the Mandelbrot programs wait for a part in
 a loop. How
 often it runs depends on the speed, so the check leaves the instructions of this loop out. If you
 change how the CPU steps, look at the two probe lines at the end of `tb/bench/bench_top.v`.
 
-`--define SD_SECTORS=-` measures the reader with one sector (`src/sd_card.v`). `--wait 400` is a
+`mandelbrot_mul` and `mandelbrot_whole` run `test/lcd_multiplier.asm`. All pixels must be equal to those of the
+Python model of the program without the multiplier. They need the define `MULTIPLIER`, which `build.py` sets.
+
+`--define UART_BUFFER=-` measures without the send buffer. `--define SD_SECTORS=-` measures the reader with one sector (`src/sd_card.v`). `--wait 400` is a
 card that needs about 0.3 ms before each sector.
 
 **Does not show:** the time of a real SD card. The card model answers at once. With `SD_SECTORS` it is

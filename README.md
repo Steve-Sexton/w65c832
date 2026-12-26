@@ -729,6 +729,37 @@ UART CTRL, read only:
 * The buffer does not make the line faster. It only takes away the wait for it.
 * A reset of the CPU does not delete the bytes that wait. They still go out.
 
+Multiplier, 32 x 32 bits = 64 bits, no sign (define `MULTIPLIER`):
+
+| Address | Register | Access |
+|---|---|---|
+| 0x8020 to 0x8023 | Operand A, low byte first | Read and write |
+| 0x8024 to 0x8027 | Operand B, low byte first | Read and write |
+| 0x8028 to 0x802f | Product A x B, low byte first | Read only |
+
+* **Write the operands, then read the product.** There is no start and no busy bit: the product is ready
+  for the first read after the write, also with a direct page address.
+* The bytes can come in any order, with 8, 16 or 32 bit instructions. INC, ASL and so on work too.
+* All 32 bits of A and B count. For 8 or 16 bit code, set the upper bytes to 0 one time at the
+  start. Power-up and reset also set them to 0.
+* **An interrupt handler that uses it** must save A and B (8 bytes) and write them back at its end.
+  Then the product is right again too. It does not matter where the interrupt came.
+* **Numbers with a sign:** the low half of the product is right when both operands have a sign and 32 bits.
+  So for a 16 bit value, extend the sign to 32 bits, or take the sign out before and put it back. For
+  the high half of 32 x 32 bits: if A is negative, subtract B from it. If B is negative, subtract A from it.
+* The part does not exist without the define. Then add `src/multiplier.v` to the sources too.
+  `tangnano20k/build.py` does this for `system` and `iotest`, not for `monitor`.
+* Example: `test/lcd_multiplier.asm`, the Mandelbrot of `test/lcd.asm`.
+
+```
+lda.w #1234          ; 16 bit A. The upper halves of the operands are 0
+sta 0x8020
+lda.w #5678
+sta 0x8024
+lda 0x8028           ; bits 0 to 15 of the product
+ldx 0x802a           ; bits 16 to 31
+```
+
 SPI clock: raw_clk / 2 with divisor 0, raw_clk / 2^(n + 2) with divisor n = 1
 to 7.
 

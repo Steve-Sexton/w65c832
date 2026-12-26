@@ -103,6 +103,11 @@ The peripherals do not need a clock without an access. An access can also last o
 - **Send buffer:** one write is a row of clocks with `write_enable` = 1 at 0x800B. The first of them stores
   the byte. So between two writes to 0x800B there must be one clock without such a write. The fetch
   of the next instruction gives this clock.
+- **Multiplier:** the product is right from the third clock after the first clock of a write on. So between
+  the first clock of the write and the first clock of a read of the product there must be 2 clocks.
+  With an access of two clocks and a pause this is always so. A CPU that makes an access in each clock
+  gives these 2 clocks with the opcode and one address byte of the read. It must take care of a pull
+  or a block move from the product, and of a read that begins before the instruction before it has ended.
 
 ### bus_halt
 
@@ -145,6 +150,7 @@ part was made.
 |---|---|---|
 | `RGB_LED` | Color LED | 0x8014 to 0x8016 |
 | `UART_BUFFER=2048` | Send buffer of the serial port, 2048 bytes. The number is a power of 2 | Bits 0 and 2 of 0x800D |
+| `MULTIPLIER` | Multiplier, 32 x 32 bits | 0x8020 to 0x802F |
 
 `system` and `iotest` have all of them. `monitor` has only the color LED.
 
@@ -163,6 +169,7 @@ With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the 
 | `peripherals` | `src/peripherals.v` | Registers, tone generator, ports, button, color LED registers (`RGB_LED`) |
 | `uart` | `src/uart.v` | Serial port |
 | `uart_buffer` | `src/uart_buffer.v` | Bytes that wait for the serial port (`UART_BUFFER`) |
+| `multiplier` | `src/multiplier.v` | 32 x 32 bit multiplier (`MULTIPLIER`). Made of LUTs: nextpnr does not check the time of the multiplier blocks |
 | `spi` | `src/spi.v` | SPI controller, used 2 times |
 | `sd_card` | `src/sd_card.v` | SD card reader with a 512 byte page |
 | `sd_cache` | `src/sd_cache.v` | SD card reader with 2, 4, 8 ... pages. In place of `sd_card` with the define `SD_SECTORS` |

@@ -229,11 +229,11 @@ def serial():
     return program
 
 
-def mandelbrot(name, rows, org, count, columns=96):
-    """The middle of the picture of test/winbond_lcd.asm. The LCD gets its pixels."""
+def mandelbrot(name, rows, org, count, columns=96, source="winbond_lcd.asm"):
+    """The middle of the picture of a program in test/. The LCD gets its pixels."""
     first, left = 32 - rows // 2, 48 - columns // 2
-    rom, sd, labels = assembled(os.path.join(REPO, "test", "winbond_lcd.asm"), name, [
-        (".org 0xc000", ".org 0x%x" % org),
+    rom, sd, labels = assembled(os.path.join(REPO, "test", source), name, [
+        (".org 0xc000" if source == "winbond_lcd.asm" else ".org 0x4000", ".org 0x%x" % org),
         ("main:\n  jsr lcd_init\n  jsr lcd_clear\nwhile_1:",
          "main:\n  lda.b #1\n  sta 0x803f\n  jsr mandelbrot\n  lda.b #2\n  sta 0x803f\nforever:\n  jmp forever\nwhile_1:"),
         ("  lda.w #64\n  sta curr_y", "  lda.w #%d\n  sta curr_y" % rows),
@@ -255,8 +255,9 @@ def card_test():
     import card_board
     rom, _, labels = assembled(os.path.join(HERE, "asm", "cardtest.asm"), "card_test")
     image = random.Random(3).randbytes(card_board.SIZE)
-    text = "\r\n".join(card_board.expected(image, 0))
-    program = Program(rom, image, uart=text.encode(), mark=0, first=0x4000, end="0x800b,33", count=627851)
+    text, after = ("\r\n".join(card_board.expected(image, n)) for n in (0, 1))
+    program = Program(rom, image, uart=text.encode(), mark=0, first=0x4000, end="0x800b,33", count=627851, drain=2100)
+    program.after = b"\r\n" + after.encode()     # the program goes on, and its bytes leave the send buffer later
     program.names = labels
     program.wait_loop("putc_wait")
     return program
@@ -305,6 +306,11 @@ PROGRAMS = {
     # name: (what it shows, a function that makes it)
     "klaus": ("8 bit code, all in RAM", klaus_ram),
     "mandelbrot": ("16 and 32 bit code in ROM, 2 rows", lambda: mandelbrot("mandelbrot", 2, 0x4000, 870628)),
+    # Both need the define MULTIPLIER. The pixels must be those of the program without it.
+    "mandelbrot_mul": ("the same picture with test/lcd_multiplier.asm", lambda: mandelbrot(
+        "mandelbrot_mul", 2, 0x4000, 150084, source="lcd_multiplier.asm")),
+    "mandelbrot_whole": ("test/lcd_multiplier.asm, all 6144 pixels", lambda: mandelbrot(
+        "mandelbrot_whole", 64, 0x4000, 3117012, source="lcd_multiplier.asm")),
     "move": ("block moves in RAM", lambda: simple("move", out=move, count=3197)),
     "serial": ("a short computation, then a line of text", serial),
     "card_near": ("code and data in one sector of the card", lambda: simple(
@@ -404,7 +410,8 @@ def run(name, program, exe, options, wait, profile):
     bad = [] if got["ended"] == ["1"] else ["it did not end"]
     for part, want in program.want.items():
         value = binascii.unhexlify("".join(got[part]))
-        if value != want:
+        after = getattr(program, "after", b"") if part == "uart" else b""
+        if not (value.startswith(want) and (want + after).startswith(value)):
             bad.append("%s is %s, not %s" % (part, value[:40].hex(), want[:40].hex()))
     counted = numbers["instructions"] - int(got["waiting"][0])
     if counted != program.count:
