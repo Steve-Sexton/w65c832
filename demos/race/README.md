@@ -16,14 +16,16 @@ Press P for page 2 of the HDMI monitor.
 
 - The number of a lane gets bright when its ships are at the finish line (generation 112).
 - **Text LCD:** the generation of each lane, and the CPU time that it used, in 1000 clocks (`KCLK`). The CPU
-  times are the same until a lane is at the finish. Then you see the speeds.
+  times are almost the same until a lane is at the finish. In the test they differed by 3 `KCLK` at most,
+  because a lane always completes its unit of 2 rows. At the end you see the speeds.
 - **Text at the top:** at the end, a table with the clocks, the speed and a checksum of the cells of each lane.
 
 A race takes 12 s. After about 8 s the next one starts.
 
 ## What is special about the 65832
 
-- One program changes between 6502, 65816 and 65832 mode more than 100 times for each picture.
+- One program changes between 6502, 65816 and 65832 mode more than 100 times for each picture,
+  while the 8 bit and the 16 bit lanes run. When only the 8 bit lane runs, it is about 43 times.
 - One 32 bit instruction works on 32 cells at the same time.
 - The checksums show that all 3 lanes have the same result.
 
@@ -66,7 +68,7 @@ The design has no timer. The program makes one from SPI port 1:
    difference x 23 clocks is the work. The mode change is in both, so it falls out.
 
 One turn has 23 clocks, but the sum of many units is much better: the ends come at all places of the loop. This needs an
-odd number of clocks. With a loop of 22 clocks the 32 bit lane was 0.3 % wrong.
+odd number of clocks. With a loop of 22 clocks the 16 bit lane was 0.17 % wrong.
 
 Limits:
 
@@ -79,13 +81,18 @@ The FPGA must have the monitor design. In the folder `tangnano20k`:
 
     python tools/monitor.py ../demos/race/race.asm
 
-Then press P for page 2.
+Then press these keys in the PC window:
+
+1. Press **+** until the tool says `full speed`. After power-on this is 3 times.
+2. Press **P** for page 2.
+
+After power-on the CPU runs only 5 instructions each second. At this speed page 2 stays empty for more than 10 minutes.
 
 ## Test
 
     python demos/race/check.py
 
-It runs the program in the simulated design, 3 simulations side by side. It took 5 to 6 minutes. Needs Verilator, g++ and
+It runs the program in the simulated design, 3 simulations side by side. It took 6 minutes. Needs Verilator, g++ and
 naken_asm, as `run_lcd_tb.py`.
 
 | Job | What it checks |
@@ -93,12 +100,17 @@ naken_asm, as `run_lcd_tb.py`.
 | `clocks` | Measures the true clocks with the Clocks counter of the monitor, at the start and the end of each unit |
 | `race` | The program as it is, one race of 170 pictures. At each picture: all cells against a Python model, and the CPU time of each lane. At each 12th picture and at the end: all 6,144 pixels and the text LCD. At the end: the table and the checksums |
 | `random` | 2 short races from a random start pattern, with the same checks |
-| `defect` | 4 planted defects. The right check must find each one |
+| `defect` | 10 planted defects. The right check must find each one |
 
-**Tolerance:** the clocks on the screen must be within 0.2 % of the true clocks. A speed can have 0.005 more, because it
-has 2 digits after the point. The largest error of the clocks was 0.08 %.
+**Tables:** each job compares the start pattern, the background and the colors with fixed checksums. The jobs with a
+random start do not compare the start pattern. If you change a table, look at the picture and write the new checksum in
+`check.py`.
 
-**Not tested:** the real board.
+**Tolerance:** the clocks on the screen must be within 0.15 % of the true clocks. A speed can have 0.005 more, because it
+has 2 digits after the point. The largest error of the clocks was less than 0.1 %, also with 8 random start patterns. If
+the clock does not start again after the copy of a lane, the error was 0.19 % or more.
+
+**Not tested:** the demo passed in simulation and did not run on the real board yet.
 
 ## Files
 
