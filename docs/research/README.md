@@ -74,3 +74,12 @@ Five agents checked commit `5d9138e` on the same day. They looked for gaps, not 
 - Where two reports disagree, report 12 is right. Example: report 3 is wrong about the bytes that FT832 pushes.
 - We found no test of `(dp,X)` with a published trace from a real W65C816S.
 - The work folders of the agents are deleted, so some file names in the reports do not exist any more.
+
+## Other files in this folder
+
+[Up](../README.md)
+
+| File | What it is |
+|---|---|
+| [`parameters.md`](parameters.md) | The brief that the agents got: parameters P1 to P8, designs D1 to D5 and known facts |
+| [`README.md`](README.md) | This summary and index |

@@ -18,6 +18,18 @@ Overview
 
 ![CPU layout: decoders, flags, registers, ALU, state machine and bus port](docs/images/cpu-layout.svg)
 
+Research and key conclusions:
+
+* WDC never made the W65C832. Its data sheet is preliminary and gives no opcode for XFE, so each core
+  must choose. A [study](docs/research/README.md) of the designs found D6 the most correct. All rules of D6
+  are in this core.
+* In this core `FB` is always XCE and `42 FB` is XFE. The second is [a choice](docs/w65c832-rules.md#choices-of-this-project).
+* The CPU is [proven](docs/testing.md#what-proved-and-tested-mean) to do what its specification says. A proof
+  is not better than its specification. The FPGA bits are only tested.
+* The 65832 modes have no outside test. They are checked only against the rules of this project.
+* [Not tested](docs/testing.md#known-limits): a real SD card, wires on the header pins, a real 65816 or
+  65832 chip, and cycle counts.
+
 More documents:
 
 * [Architecture](docs/architecture.md): CPU, data bus, memory map, modules
@@ -29,18 +41,44 @@ More documents:
   [memory](docs/fpga-memory.md), [pins](docs/fpga-pins.md)
 * [Study of W65C832 designs](docs/research/README.md): why the core has these rules
 * [naken_asm](docs/naken-asm.md): what to write for xfe, mvn and mvp, and two optional patches
+* [Index of the docs folder](docs/README.md) and [of the graphics](docs/images/README.md)
 
 Folders
 -------
 
 | Folder | Content |
 |---|---|
-| `src` | Verilog source of the core and its modules |
-| `tangnano20k` | Tang Nano 20K build, tests and formal proofs |
-| `test` | Assembly programs for the ROM. See [Programs](#programs) |
-| `qa` | Assembly tests of the instructions |
-| `tools` | Python helper scripts, and the optional [naken_asm patches](docs/naken-asm.md) |
-| `docs` | Documents and graphics |
+| [`src`](src/README.md) | Verilog source of the core and its modules |
+| [`tangnano20k`](tangnano20k/README.md) | Tang Nano 20K build, tests and formal proofs |
+| [`tangnano20k/asm`](tangnano20k/asm/README.md) | Programs for the board designs |
+| [`tangnano20k/formal`](tangnano20k/formal/README.md) | Formal proof of the CPU |
+| [`tangnano20k/formal/bus`](tangnano20k/formal/bus/README.md) | Formal proof of the bus and the parts on it |
+| [`tangnano20k/rtl`](tangnano20k/rtl/README.md) | Verilog of the board designs |
+| [`tangnano20k/rtl/video`](tangnano20k/rtl/video/README.md) | HDMI text output and font |
+| [`tangnano20k/tb`](tangnano20k/tb/README.md) | Simulation tests |
+| [`tangnano20k/tb/bench`](tangnano20k/tb/bench/README.md) | Speed benchmark |
+| [`tangnano20k/tb/singlestep`](tangnano20k/tb/singlestep/README.md) | SingleStepTests 65816 runner |
+| [`tangnano20k/tb/snescpu`](tangnano20k/tb/snescpu/README.md) | SNES CPU test ROM runner |
+| [`tangnano20k/tools`](tangnano20k/tools/README.md) | PC tools of the board |
+| [`test`](test/README.md) | Assembly programs for the ROM. See [Programs](#programs) |
+| [`qa`](qa/README.md) | Assembly tests of the instructions |
+| [`tools`](tools/README.md) | Python helper scripts |
+| [`tools/naken_asm`](tools/naken_asm/README.md) | Optional [naken_asm patches](docs/naken-asm.md) |
+| [`docs`](docs/README.md) | Documents |
+| [`docs/images`](docs/images/README.md) | Graphics of the documents |
+| [`docs/research`](docs/research/README.md) | Study of W65C832 designs |
+
+Files in the root folder:
+
+| File | What it is |
+|---|---|
+| [`README.md`](README.md) | This page: overview, registers, instructions, memory map and peripheral registers |
+| [`Makefile`](Makefile) | iceFUN build and one target for most programs. Its `tang_nano` target does not build |
+| [`icefun.pcf`](icefun.pcf) | Pins of the iceFUN board |
+| [`tangnano20k.cst`](tangnano20k.cst) | Old pin file of the `tang_nano` target. No pins for the SD card |
+| [`LICENSE`](LICENSE) | MIT license, Michael Kohn |
+| [`.gitignore`](.gitignore) | Files that git ignores |
+| [`.ignore`](.ignore) | Lets ripgrep search the `graft/` folder |
 
 Build
 -----

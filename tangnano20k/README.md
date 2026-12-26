@@ -269,3 +269,30 @@ A plain 64K x 8 memory becomes 32 block RAMs of 16K x 1. On our board, some
 writes to such blocks also changed the byte at the address of the access before,
 when the two addresses differed only in bit 0 or 1. 8 bit wide blocks do not do
 this. `tools/board.py ram` checks every address.
+
+## Files in this folder
+
+[Up](../README.md)
+
+| File | What it is |
+|---|---|
+| [`README.md`](README.md) | This guide and index |
+| [`build.py`](build.py) | Builds the bitstreams. `hdmitest`, `monitor` and `cardtest` only by name. `clean` deletes all build output |
+| [`tang20k.cst`](tang20k.cst) | Pins of `system`, `iotest` and `cardtest` |
+| [`tang20k.sdc`](tang20k.sdc) | Clock limits of these designs: 67.5 MHz |
+| [`cputest.cst`](cputest.cst) | Pins of `cputest` and `sst` |
+| [`monitor.cst`](monitor.cst) | Pins of `monitor` |
+| [`monitor.sdc`](monitor.sdc) | Clock limits of `monitor` |
+| [`hdmi_test.cst`](hdmi_test.cst) | Pins of `hdmitest` |
+| [`hdmi_test.sdc`](hdmi_test.sdc) | Clock limits of `hdmitest` |
+| [`.gitignore`](.gitignore) | Ignores `build/` and `__pycache__/` |
+
+### Subfolders
+
+| Index | What it is |
+|---|---|
+| [`asm/README.md`](asm/README.md) | Programs for the board designs |
+| [`formal/README.md`](formal/README.md) | Formal proof of the CPU. Has `bus/` for the parts around it |
+| [`rtl/README.md`](rtl/README.md) | Verilog of the board designs. Has `video/` for HDMI |
+| [`tb/README.md`](tb/README.md) | Simulation tests. Has `bench/`, `singlestep/` and `snescpu/` |
+| [`tools/README.md`](tools/README.md) | PC tools: load, test, monitor, tables |
