@@ -1,6 +1,6 @@
 ;; Test of the parts around the CPU, for the iotest build (rtl/iotest_top.v).
 ;; Prints values; tools/iotest_board.py knows what they must be.
-;; FIRST_NOTE, NOTE_WAIT and SECTORS are filled in by the tool.
+;; FIRST_NOTE, NOTE_WAIT, SECTORS and FILL are filled in by the tool.
 
 .65832
 
@@ -293,12 +293,96 @@ led_timing_good:
   lda VALUE + 1
   jsr hex8
   jsr newline
+
+  ;; Send buffer of the serial port. How long is bit 2 of UART_CTL 1 after 1 byte, and after
+  ;; 8 bytes that are written with no wait? The unit is one pass of sending. The third number
+  ;; is UART_CTL directly after the 8 bytes.
+  jsr sending
+  lda.b #'.'
+  sta UART_TX
+  jsr sending
+  sty VALUE
+  lda.b #'.'
+  sta UART_TX
+  sta UART_TX
+  sta UART_TX
+  sta UART_TX
+  sta UART_TX
+  sta UART_TX
+  sta UART_TX
+  sta UART_TX
+  lda UART_CTL
+  sta DIV
+  jsr sending
+  sty PAGE
+  jsr newline
+  ldx.l #s_sent - strings
+  jsr puts
+  ldx VALUE
+  jsr hex32
+  lda.b #' '
+  jsr putc
+  ldx PAGE
+  jsr hex32
+  lda.b #' '
+  jsr putc
+  lda DIV
+  jsr hex8
+  jsr newline
+  ;; Send more bytes than the buffer takes, with the usual wait for bit 0. Count the bytes
+  ;; that had to wait.
+  ldx.l #s_fill - strings
+  jsr puts
+  ldx.l #0
+  stx VALUE
+  ldy.l #FILL
+  lda.b #'0'
+fill_next:
+  sta HEXT
+  lda UART_CTL
+  and.b #1
+  beq fill_room
+  ldx VALUE
+  inx
+  stx VALUE
+fill_wait:
+  lda UART_CTL
+  and.b #1
+  bne fill_wait
+fill_room:
+  lda HEXT
+  sta UART_TX
+  inc
+  cmp.b #'z' + 1
+  bne fill_same
+  lda.b #'0'
+fill_same:
+  dey
+  bne fill_next
+  jsr newline
+  ldx.l #s_waits - strings
+  jsr puts
+  ldx VALUE
+  jsr hexline
+
   ldx.l #s_boot - strings
   jsr puts
   lda.b #2
   sta PORT1              ; reset, then start from the SD card
 hang:
   jmp hang
+
+;; Wait until all bytes have left the serial port. Y = passes that this takes.
+sending:
+  ldy.l #0
+sending_wait:
+  lda UART_CTL
+  and.b #4
+  beq sending_done
+  iny
+  jmp sending_wait
+sending_done:
+  rts
 
 ;; BRK, COP, IRQ and NMI. Prints the number of the vector for each one. Works
 ;; in every mode: A is 8 bits wide, X is not used.
@@ -600,7 +684,7 @@ putc:
   pha
 putc_wait:
   lda UART_CTL
-  and.b #1
+  and.b #1               ; 1: no room for a byte
   bne putc_wait
   pla
   sta UART_TX
@@ -630,6 +714,9 @@ s_boot:    .asciiz "boot "
 s_rgb:     .asciiz "rgb "
 s_rgbbad:  .asciiz "rgbbad "
 s_lit:     .asciiz "lit "
+s_sent:    .asciiz "sent "
+s_fill:    .asciiz "fill "
+s_waits:   .asciiz "waits "
 
 ;; One entry for each vector. The return address tells which one it was.
 .org 0x4e00

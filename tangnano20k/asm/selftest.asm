@@ -25,8 +25,9 @@ LED_DIM       equ 0x10  ; the color LED is very bright
 UART_TX       equ 0x800b
 UART_RX       equ 0x800c
 UART_CTL      equ 0x800d
-UART_TX_BUSY  equ 1
+UART_TX_FULL  equ 1     ; no room for a byte
 UART_RX_READY equ 2
+UART_SENDING  equ 5     ; 0 when all bytes have left the pin, with and without a send buffer
 SD_KEY        equ 0x13  ; received byte that reads the SD card (Ctrl-S)
 BYTES_KEY     equ 0x02  ; received byte that starts the receive test (Ctrl-B)
 
@@ -525,8 +526,9 @@ receive_print:
   plp
   rts
 
-;; Print CR LF, then pause so no burst on the wire is longer than one line
-;; (still echoing received bytes during the pause). Call with M=0.
+;; Print CR LF, wait until the line has left the pin, then pause. So no burst on the
+;; wire is longer than one line, also with a send buffer. Received bytes are echoed
+;; during the pause. Call with M=0.
 newline:
   php
   sep #0x20
@@ -534,6 +536,10 @@ newline:
   jsr putc
   lda.b #10
   jsr putc
+newline_sent:
+  lda UART_CTL
+  and.b #UART_SENDING
+  bne newline_sent
   plp
   phx
   ldx.l #GAP_DELAY
@@ -591,12 +597,12 @@ putnib_af:
   adc.b #'A' - 10
   jmp putc
 
-;; Send 8-bit A (M=1) once the transmitter is idle.
+;; Send 8-bit A (M=1) once there is room for it.
 putc:
   pha
 putc_wait:
   lda UART_CTL
-  and.b #UART_TX_BUSY
+  and.b #UART_TX_FULL
   bne putc_wait
   pla
   sta UART_TX

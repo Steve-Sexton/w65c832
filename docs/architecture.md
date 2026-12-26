@@ -24,7 +24,8 @@ What each instruction must do: [CPU rules](w65c832-rules.md).
    - It holds the SD card reader in reset. This also sets the load count at 0x8013 to 0.
    - It stops the tone.
    - It sets the color LED registers to 0 (LED off).
-   - The other peripheral registers and the RAM keep their values.
+   - The other peripheral registers and the RAM keep their values. Bytes in the send buffer of the
+     serial port still go out.
 3. It starts at 0x4000 (ROM). If `button_program_select` is low, it starts at 0xC000 (SD card).
 
 The core does not read a reset vector.
@@ -93,6 +94,16 @@ A value of 2, 3 or 4 bytes uses one access for each byte.
 | Read-modify-write (the write) | High byte first |
 | Pushes | High byte first |
 
+### What the peripherals need from the bus
+
+The peripherals do not need a clock without an access. An access can also last one clock.
+
+- While `write_enable` is 1, the address and the data are right. This is also so in the first clock.
+- `data_out` has the register one clock after the address.
+- **Send buffer:** one write is a row of clocks with `write_enable` = 1 at 0x800B. The first of them stores
+  the byte. So between two writes to 0x800B there must be one clock without such a write. The fetch
+  of the next instruction gives this clock.
+
 ### bus_halt
 
 Only the SD card reader uses `bus_halt`.
@@ -127,6 +138,16 @@ The first load also starts the card. Without a card, the CPU waits and does not 
 
 See the [register table](../README.md#peripheral-registers).
 
+Some registers need a define. Without it, the part does not exist and the design is the same as before the
+part was made.
+
+| Define | Part | Address |
+|---|---|---|
+| `RGB_LED` | Color LED | 0x8014 to 0x8016 |
+| `UART_BUFFER=2048` | Send buffer of the serial port, 2048 bytes. The number is a power of 2 | Bits 0 and 2 of 0x800D |
+
+`system` and `iotest` have all of them. `monitor` has only the color LED.
+
 With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the core as `rgb[23:0]`.
 
 ## Modules
@@ -141,6 +162,7 @@ With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the 
 | `rom` | `src/rom.v` | 4096 bytes of ROM, from `rom.txt` |
 | `peripherals` | `src/peripherals.v` | Registers, tone generator, ports, button, color LED registers (`RGB_LED`) |
 | `uart` | `src/uart.v` | Serial port |
+| `uart_buffer` | `src/uart_buffer.v` | Bytes that wait for the serial port (`UART_BUFFER`) |
 | `spi` | `src/spi.v` | SPI controller, used 2 times |
 | `sd_card` | `src/sd_card.v` | SD card reader with a 512 byte page |
 | `sd_cache` | `src/sd_cache.v` | SD card reader with 2, 4, 8 ... pages. In place of `sd_card` with the define `SD_SECTORS` |

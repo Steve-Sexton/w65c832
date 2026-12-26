@@ -18,7 +18,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 |---|---|---|
 | CPU: `src/w65c832.v`, `addressing_mode.v`, `reg_mode.v` (and `.vinc`) | `formal/run.py`, `formal/bus/run.py`, `tb/run_cpu_tests.py`, `tb/singlestep/run.py`, `tb/snescpu/run.py` | `board.py klaus`, `irq`, `singlestep_board.py`, `selftest_board.py` |
 | `asm/cardtest.asm`, `tools/card_board.py` | `tb/bench/run.py --only card_test` | [A real SD card](#a-real-sd-card) |
-| Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `spi.v`, `sd_card.v`, `sd_cache.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
+| Bus and parts: `src/memory_bus.v`, `ram.v`, `rom.v`, `peripherals.v`, `uart.v`, `uart_buffer.v`, `spi.v`, `sd_card.v`, `sd_cache.v` | `formal/bus/run.py`, `tb/run_cpu_tests.py` | `selftest_board.py`, `iotest_board.py` |
 | PC tools: `tools/board.py`, `singlestep_board.py`, `make_vectors.py`, `iotest_board.py` | `tb/run_board_tb.py` | The tool that you changed |
 | Board top level and clock: `rtl/tang20k_top.v`, `tang20k_system.v`, `cpu_clock.v`, `iotest_top.v`, `ws2812.v`, `tang20k.sdc` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
 | CPU test designs: `rtl/cputest_*.v`, `rtl/sst_memory_bus.v`, `rtl/serial.v` | `tb/run_board_tb.py` | `board.py`, `singlestep_board.py` |
@@ -225,7 +225,7 @@ images.
 - Small opcode programs, interrupts, and the decoders.
 - Klaus functional, 65C02 extended, decimal and interrupt suites.
 - The programs in `qa/`.
-- UART, SPI, registers, RAM, ROM, memory bus, both SD card readers and reset. `tb_sd_cache` compares
+- UART, its send buffer (`tb_uart_buffer`: 3 sizes, with accesses of one and of two clocks), SPI, registers, RAM, ROM, memory bus, both SD card readers and reset. `tb_sd_cache` compares
   each load with a model of the buffer. Its card is strict: it wants its CRC read and 8 clocks
   after each command, as the SD specification says, or it does not answer any more.
 - The build stops when `SD_SECTORS` is not 2, 4, 8 and so on (`sd_sectors`).
@@ -296,7 +296,7 @@ SingleStepTests. It does not need the board.
 | `tb_ws2812` | The color LED driver at 27 and at 67.5 MHz: WS2812B times, bit order, color held in a frame. Also with 6 defects |
 | `tb_times` | The full `system` design from the 27 MHz pin, with a model of the PLL. It measures on the pins: the CPU clock, the end of the reset, the baud rate, the SPI and SD card clocks, 3 notes and the color LED. The SD card and the pins have a delay. Also with 9 defects |
 | `build.py` | It stops when nextpnr did not check the clock of the design, for example without the `.sdc` file |
-| `tb_iotest` | The full design with test devices, at 67.5 MHz and with a delay in each pin. Also with 20 defects |
+| `tb_iotest` | The full design with test devices, at 67.5 MHz and with a delay in each pin. The send buffer has 64 bytes here, not 2048: it is full sooner. Also with 23 defects |
 
 **Does not check:** synthesis, timing or the real board.
 

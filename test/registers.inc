@@ -24,9 +24,12 @@ SPI_BUSY   equ 1
 SPI_START  equ 2
 SPI_16     equ 4
 
-;; Bits in UART_CTL.
-UART_TX_BUSY  equ 1
-UART_RX_READY equ 2
+;; Bits in UART_CTL. UART_TX_BUSY: wait until it is 0 before each byte. With a send buffer
+;; (the define UART_BUFFER) it means "no room", and UART_TX_SENDING is 1 until all bytes have
+;; left the pin. Both are 0: all bytes are sent, with and without a buffer.
+UART_TX_BUSY    equ 1
+UART_RX_READY   equ 2
+UART_TX_SENDING equ 4
 
 ;; Bits in SPI_IO.
 LCD_RES    equ 1

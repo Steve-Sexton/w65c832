@@ -7,6 +7,7 @@
 //SEE 8 spi_1.data_tx 3 spi_1.divisor 13 spi_1.s_age
 //SEE 1 spi_0.miso 1 spi_0.mosi 1 spi_0.sclk 1 spi_1.miso 1 spi_1.mosi 1 spi_1.sclk 1 uart_0.tx_pin 1 uart_0.rx_pin
 //SEE 8 uart_0.tx_data 1 uart_0.f_taccept 1 uart_0.s_tx_on 3 uart_0.s_tx_age 1 uart_0.f_deliver 1 uart_0.s_rflag 1 uart_0.s_rhas 8 uart_0.f_rlast
+//SEE UART_BUFFER: 1 uart_buffer_0.write 8 uart_buffer_0.data 1 uart_buffer_0.s_full 1 uart_buffer_0.s_waits 1 uart_buffer_0.s_take 8 uart_buffer_0.out
 wire f_step, f_first, f_init;
 `ANYRARE(12, f_restart, raw_clk)
 bus_rules #(.HALTS(0)) f_rules (.clk(raw_clk), .restart(f_restart), .reset(reset), .enable(enable), .write_enable(write_enable), .halt(1'b0),
@@ -63,8 +64,10 @@ wire u_go = write_enable && address == 6'h0b;
 always @(posedge raw_clk) begin
   if (uart_0_f_deliver) y_new <= 1;
   else if (f_read_rx && f_first) y_new <= 0;
+`ifndef UART_BUFFER
   if (u_go && f_first) u_pend <= 1; else if (uart_0_f_taccept) u_pend <= 0;
   if (uart_0_f_taccept) u_wait <= 0; else if (u_go && f_first && !uart_0_s_tx_on) u_wait <= 1;
+`endif
 end
 
 // ==== a read: data_out one clock later ====
@@ -81,7 +84,11 @@ always @(posedge raw_clk) begin
     6'h08: f_want <= r_port0;
     6'h0a: f_want <= r_port1;
     6'h0c: begin f_want <= uart_0_f_rlast; f_ok <= uart_0_s_rhas; end
+`ifdef UART_BUFFER
+    6'h0d: f_want <= { 5'd0, uart_0_s_tx_on || uart_buffer_0_s_waits, y_new, uart_buffer_0_s_full };
+`else
     6'h0d: f_want <= { 6'd0, y_new, uart_0_s_tx_on || u_wait };
+`endif
     6'h0e: begin f_want <= x_tx1; f_ok <= x_known1; end
     6'h0f: begin f_want <= spi_1_f_slave; f_ok <= spi_1_s_had && !x_busy1; end
     6'h10: begin f_want <= { 7'd0, x_busy1 }; f_ok <= x_busy1 || x_idle1; end
@@ -162,8 +169,15 @@ wire [17:0] f_two = 2 * f_run;          // two half periods, at a change
   `PROVE(P_pin_spi1, spi_clk_1 == spi_1_sclk && spi_mosi_1 == spi_1_mosi && spi_1_miso == spi_miso_1)
   `PROVE(P_pin_uart, uart_tx_0 == uart_0_tx_pin && uart_0_rx_pin == uart_rx_0)
   // ---- UART ----
+`ifdef UART_BUFFER
+  // Each write puts one byte into the buffer, and each byte that leaves it is one frame. What
+  // happens between is in fv_uart_buffer.vh.
+  `PROVE(P_uart_one_byte_per_write, uart_buffer_0_write == (u_go && f_first) && (!uart_buffer_0_write || uart_buffer_0_data == data_in))
+  `PROVE(P_uart_frame_is_oldest_byte, uart_0_f_taccept == uart_buffer_0_s_take && (!uart_0_f_taccept || uart_0_tx_data == uart_buffer_0_out))
+`else
   if (uart_0_f_taccept) `PROVE(P_uart_one_frame_per_write, u_pend && uart_0_tx_data == r_uart)
   if (u_wait) `PROVE(P_uart_frame_starts_at_once, write_enable && !f_first)
+`endif
   // No byte is lost, and none is ready again after a read returned it.
   if (!f_read_rx || f_first) `PROVE(P_uart_ready_until_read, rx_ready == y_new)
   // ---- speaker ----
@@ -180,11 +194,17 @@ wire [17:0] f_two = 2 * f_run;          // two half periods, at a change
   `LINK(L_io_ports, ioport_a == r_port0 && ioport_b == r_port1)
   `LINK(L_io_clear, rx_ready_clear == (f_read_rx && f_first))
   `LINK(L_io_ready, rx_ready == y_new)
+`ifdef UART_BUFFER
+  if (u_go) `LINK(L_io_uart_write, tx_write_last == !f_first)
+  `COVER(io_buffer_write_when_full, u_go && f_first && uart_buffer_0_s_full)
+  `COVER(io_buffer_empty_but_sending, f_was_read && f_ra == 6'h0d && f_want[2:0] == 3'b100 && !uart_buffer_0_s_waits)
+`else
   if (u_pend) `LINK(L_io_uart_data, tx_data == r_uart)
   if (tx_strobe) `LINK(L_io_strobe, tx_data == r_uart &&
      (u_pend || uart_0_s_tx_age <= (!write_enable ? 2 : f_first ? 0 : 1)))
   if (u_go && !f_first) `LINK(L_io_uart_go, tx_strobe && u_pend)
   if (u_wait) `LINK(L_io_uart_wait, tx_strobe && !uart_0_s_tx_on)
+`endif
   if (f_init) `LINK(L_io_start, f_off == 0 && r_note == 0 && !f_steady)
   else begin
     if (r_note == 0) `LINK(L_io_silent, speaker_value_high == 0)

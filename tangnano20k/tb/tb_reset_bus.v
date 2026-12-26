@@ -6,6 +6,8 @@
 // send the byte again and again.
 // After the release each clock edge is a CPU step, but for the first clock of a
 // bus access: the CPU waits in it for the memory. So at any press offset.
+// With the define UART_BUFFER the program waits for bit 2 of 0x800D, so that a frame ends
+// before the next write.
 // With NO_POWER_UP = 1 the registers of the CPU have no value at the start
 // (x), as in a chip. The reset alone must start the CPU.
 `timescale 1ns/1ps
@@ -94,7 +96,11 @@ task load_rom;
     prog[0]  = 8'hA9; prog[1]  = 8'hFF;                    // start: LDA #$FF
     prog[2]  = 8'h8D; prog[3]  = 8'h0B; prog[4] = 8'h80;   //        STA $800B
     prog[5]  = 8'hAD; prog[6]  = 8'h0D; prog[7] = 8'h80;   // wait:  LDA $800D
+`ifdef UART_BUFFER
+    prog[8]  = 8'h29; prog[9]  = 8'h04;                    //        AND #$04
+`else
     prog[8]  = 8'h29; prog[9]  = 8'h01;                    //        AND #$01
+`endif
     prog[10] = 8'hD0; prog[11] = 8'hF9;                    //        BNE wait
     prog[12] = 8'h80; prog[13] = 8'hF2;                    //        BRA start
     for (i = 0; i < 14; i = i + 1) `ROMB(ORG + i) = prog[i];

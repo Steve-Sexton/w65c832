@@ -29,7 +29,7 @@ ENV = dict(os.environ, PATH=os.pathsep.join([str(OSS / 'bin'), str(OSS / 'lib'),
 TIMEOUT = 900
 
 # src: module -> property file that goes into the copy (None: as it is).
-# more: other files. cpb: UART_CLKS_PER_BIT for the proofs (sd_card: CLOCK). sim_cpb: the same for
+# more: other files. cpb: UART_CLKS_PER_BIT for the proofs (sd_card: CLOCK, uart_buffer: SIZE). sim_cpb: the same for
 # the simulation. clocks: length of the simulation.
 Design = collections.namedtuple('Design', 'src more defines cpb sim_cpb clocks', defaults=([], [], [None], None, 200000))
 D = {
@@ -37,6 +37,7 @@ D = {
     'rom': Design({'rom': 'fv_rom'}),
     'spi': Design({'spi': 'fv_spi'}, clocks=600000),
     'uart': Design({'uart': 'fv_uart'}, cpb=[1250, 234, 586, 256, 15], sim_cpb=15, clocks=400000),
+    'uart_buffer': Design({'uart_buffer': 'fv_uart_buffer'}, cpb=[2048, 16, 2], sim_cpb=8),
     'memory_bus': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], clocks=20000),
     # with the card reader sd_cache.v
     'memory_bus_cache': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], ['SIM_memory_bus', 'SD_SECTORS=4'], clocks=20000),
@@ -51,10 +52,15 @@ D = {
     # peripherals with the color LED registers
     'peripherals_rgb': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart'}, ['bus_rules.v', 'spi_port.v'],
                               ['SIM_BUS', 'SIM_peripherals', 'RGB_LED'], cpb=[234], sim_cpb=15, clocks=800000),
+    # peripherals with all parts that a define switches on
+    'peripherals_parts': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart', 'uart_buffer': 'fv_uart_buffer'},
+                                ['bus_rules.v', 'spi_port.v'], ['SIM_BUS', 'SIM_peripherals', 'RGB_LED', 'UART_BUFFER=4'],
+                                cpb=[234], sim_cpb=15, clocks=800000),
     'w65c832': Design({'w65c832': 'fv_w65c832', 'addressing_mode': None, 'reg_mode': None},
                       ['bus_rules.v', '../fv_memory_bus.v'], ['FV_CPU', 'FV_STALL', 'TANG_NANO'], clocks=400000),
 }
-MODULE = {'bus_ram': 'memory_bus', 'memory_bus_cache': 'memory_bus', 'peripherals_rgb': 'peripherals'}                  # top module, if it is not the name
+MODULE = {'bus_ram': 'memory_bus', 'memory_bus_cache': 'memory_bus', 'peripherals_rgb': 'peripherals',
+          'peripherals_parts': 'peripherals'}                  # top module, if it is not the name
 
 
 def tool(name, args, cwd, ok=(0,)):
@@ -69,14 +75,17 @@ def tool(name, args, cwd, ok=(0,)):
 
 def see(text):
     """//SEE lines -> a wire a_b for each signal a.b inside a submodule. In the
-    solver, a register named here loses its start value, so name a wire."""
+    solver, a register named here loses its start value, so name a wire.
+    //SEE NAME: ... is for designs with the define NAME."""
     out = []
-    for line in re.findall(r'^//SEE (.*)$', text, re.M):
+    for part, line in re.findall(r'^//SEE (?:(\w+): )?(.*)$', text, re.M):
         w = line.split()
+        out.append(f'`ifdef {part}\n' * bool(part))
         for n, s in zip(w[::2], w[1::2]):
             r = f'[{int(n) - 1}:0]'
             out.append(f'wire {r} {s.replace(".", "_")};\n`ifdef FV_SIM\nassign {s.replace(".", "_")} = {s};\n`else\n'
                        f'(* hierconn *) wire {r} \\{s} ;\nassign {s.replace(".", "_")} = \\{s} ;\n`endif\n')
+        out.append('`endif\n' * bool(part))
     return ''.join(out) + text
 
 
@@ -127,7 +136,7 @@ def prove(name, files, work, cpb):
     """Base case from power-up and induction from any state. -> result, names of the assertions, first failure"""
     top = MODULE.get(name, name)
     defs = ' '.join('-D' + x for x in D[name].defines)
-    param = {'uart': 'CLKS_PER_BIT', 'sd_card': 'CLOCK'}.get(name, 'UART_CLKS_PER_BIT')
+    param = {'uart': 'CLKS_PER_BIT', 'sd_card': 'CLOCK', 'uart_buffer': 'SIZE'}.get(name, 'UART_CLKS_PER_BIT')
     if name == 'sd_cache':
         cpb = f'CLOCK {cpb[0]} -set SECTORS {cpb[1]}'
         param, cpb = f'chparam -set {cpb} {top}; ', cpb.replace(' -set ', '_').replace(' ', '')
@@ -200,8 +209,9 @@ def simulate(name, files, work, want=()):
 
 def covers(name, files, work):
     text = ''.join((work / f).read_text() for f in files[1:])
-    if 'RGB_LED' not in D[name].defines:    # the covers of the color LED registers do not exist then
-        text = re.sub(r'^`ifdef RGB_LED\n.*?^`endif\n', '', text, flags=re.M | re.S)
+    for part in ('RGB_LED', 'UART_BUFFER'):     # without its define, the covers of a part do not exist
+        if not any(x.split('=')[0] == part for x in D[name].defines):
+            text = re.sub(r'^`ifdef %s\n.*?^`(else|endif)\n' % part, '', text, flags=re.M | re.S)
     return set(re.findall(r'`COVER\((\w+)', text)) | \
         ({'rom_all_addresses'} if name == 'rom' else set())
 

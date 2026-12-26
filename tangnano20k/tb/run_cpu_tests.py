@@ -51,7 +51,8 @@ os.environ["PATH"] = os.pathsep.join(
     [os.path.join(OSS, "bin"), os.path.join(OSS, "lib"), os.environ["PATH"]])
 
 CPU = ["w65c832.v", "addressing_mode.v", "reg_mode.v"]
-BOARD = CPU + ["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v"]
+BOARD = CPU + ["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v",
+               "uart_buffer.v"]
 
 # name: (image, start, success, done, errvar, test_case)
 KLAUS = {
@@ -377,11 +378,14 @@ def pattern(path, n, fn):
     write(path, "".join("%02x\n" % (fn(i) & 0xFF) for i in range(n)))
 
 
-# name: (module sources, extra bench files, variants of -P parameters)
+# name: (module sources, extra bench files, variants of -P parameters). "-DNAME" is a define.
 MODULES = {
     "uart": (["uart.v"], [], [{"CPB": 1250}, {"CPB": 586}, {"CPB": 234}, {"CPB": 235}, {"CPB": 2812}, {"CPB": 256}]),
     "spi": (["spi.v"], [], [{}]),
     "peripherals": (["peripherals.v", "spi.v", "uart.v"], [], [{}]),
+    "uart_buffer": (["peripherals.v", "spi.v", "uart.v", "uart_buffer.v"], [],
+                    [{"-DUART_BUFFER": size, "CPB": cpb, "ACCESS": access}
+                     for size, cpb in ((4, 16), (16, 32), (2048, 16)) for access in (1, 2)]),
     "rom_ram": (["rom.v", "ram.v"], [], [{}]),
     "memory_bus": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v"],
                    ["sd_card_model.v"], [{}]),
@@ -389,7 +393,7 @@ MODULES = {
     "sd_cache": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_cache.v", "spi.v", "uart.v"], ["sd_card_model.v"],
                  [{"-DSD_SECTORS": 4, "-DRAW_CLK_HZ": 67500000}, {"-DSD_SECTORS": 4, "WAIT": 30},
                   {"-DSD_SECTORS": 2}, {"-DSD_SECTORS": 8, "-DRAW_CLK_HZ": 27000000}]),
-    "reset_bus": (BOARD, [], [{}, {"NO_POWER_UP": 1}]),
+    "reset_bus": (BOARD, [], [{}, {"NO_POWER_UP": 1}, {"-DUART_BUFFER": 16}]),
     "sd_miss": (BOARD, ["sd_card_model.v"], [{}]),
     "decoders": (["addressing_mode.v", "reg_mode.v"], [], [{}]),
 }
@@ -468,6 +472,19 @@ MODULE_MUTANTS = {
     "spi_wrong_bit": ("spi", "spi.v", "mosi <= tx_buffer[7];", "mosi <= tx_buffer[6];"),
     "periph_status_swapped": ("peripherals", "peripherals.v", "data_out <= { rx_ready, tx_busy };",
                               "data_out <= { tx_busy, rx_ready };"),
+    # one byte for each clock of a write
+    "buffer_doubles": ("uart_buffer", "peripherals.v", "(tx_write && !tx_write_last)", "(tx_write)"),
+    "buffer_takes_when_full": ("uart_buffer", "uart_buffer.v", "if (write && !full) count_in", "if (write) count_in"),
+    "buffer_overwrites_when_full": ("uart_buffer", "uart_buffer.v", "if (write && !full) memory", "if (write) memory"),
+    "buffer_ready_too_early": ("uart_buffer", "uart_buffer.v", "count_ready <= count_in;",
+                               "count_ready <= count_in + (write && !full);"),
+    "buffer_full_one_late": ("uart_buffer", "uart_buffer.v", "assign full   = count_in == {",
+                             "assign full   = count_in - 1'b1 == {"),
+    "buffer_full_one_early": ("uart_buffer", "uart_buffer.v", "assign full   = count_in == {",
+                              "assign full   = count_in + 1'b1 == {"),
+    "buffer_all_sent_too_early": ("uart_buffer", "peripherals.v", "tx_busy || !tx_empty", "!tx_empty"),
+    "buffer_all_sent_not_waiting": ("uart_buffer", "peripherals.v", "tx_busy || !tx_empty", "tx_busy"),
+    "buffer_full_is_busy": ("uart_buffer", "peripherals.v", "rx_ready, tx_full }", "rx_ready, tx_busy }"),
     "rom_1kb_only": ("rom_ram", "rom.v", "data_out <= memory[address];", "data_out <= memory[address[9:0]];"),
     "ram_wrong_address": ("rom_ram", "ram.v", "memory[address] <= data_in;",
                           "memory[address ^ 12'h800] <= data_in;"),
@@ -503,6 +520,8 @@ MODULE_MUTANTS = {
 
 
 def mutant_variants(bench):
+    if bench == "uart_buffer":              # the small sizes. 2048 needs a long time
+        return [v for v in MODULES[bench][2] if v["-DUART_BUFFER"] < 100]
     return [{"CPB": 234}] if bench == "uart" else MODULES[bench][2]
 
 

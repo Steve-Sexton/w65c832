@@ -86,8 +86,32 @@ reg [2:0] spi_divisor_1 = 0;
 
 // UART 0.
 wire tx_busy;
+`ifdef UART_BUFFER
+// Bytes to send wait in a buffer of UART_BUFFER bytes. A write to 0x800b can last more
+// than one clock: only the first one puts the byte in.
+wire tx_strobe;
+wire [7:0] tx_data;
+wire tx_full;
+wire tx_empty;
+wire tx_write = write_enable && address == 6'hb;
+reg  tx_write_last = 0;
+always @(posedge raw_clk) tx_write_last <= tx_write;
+
+uart_buffer #(.SIZE (`UART_BUFFER)) uart_buffer_0
+(
+  .clk    (raw_clk),
+  .write  (tx_write && !tx_write_last),
+  .data   (data_in),
+  .full   (tx_full),
+  .empty  (tx_empty),
+  .busy   (tx_busy),
+  .strobe (tx_strobe),
+  .out    (tx_data)
+);
+`else
 reg  tx_strobe = 0;
 reg  [7:0] tx_data;
+`endif
 wire [7:0] rx_data;
 wire rx_ready;
 // Reading 0x800c clears rx_ready on the raw_clk that puts the byte in data_out:
@@ -189,7 +213,9 @@ always @(posedge raw_clk) begin
           endcase
         end
       5'ha: ioport_b <= data_in;
+`ifndef UART_BUFFER
       5'hb: begin tx_data <= data_in; tx_strobe <= 1; end
+`endif
       5'he: spi_tx_buffer_1[7:0] <= data_in;
       5'h10: if (data_in[1] == 1) spi_start_1 <= 1;
       5'h11: spi_cs_1 <= data_in;
@@ -198,7 +224,9 @@ always @(posedge raw_clk) begin
   end else begin
     if (spi_start_0 && spi_busy_0) spi_start_0 <= 0;
     if (spi_start_1 && spi_busy_1) spi_start_1 <= 0;
+`ifndef UART_BUFFER
     if (tx_strobe && tx_busy) tx_strobe <= 0;
+`endif
 
     if (enable) begin
       case (address[5:0])
@@ -210,7 +238,11 @@ always @(posedge raw_clk) begin
         6'h8: data_out <= ioport_a;
         6'ha: data_out <= ioport_b;
         6'hc: data_out <= rx_data;
+`ifdef UART_BUFFER
+        6'hd: data_out <= { tx_busy || !tx_empty, rx_ready, tx_full };
+`else
         6'hd: data_out <= { rx_ready, tx_busy };
+`endif
         6'he: data_out <= spi_tx_buffer_1[7:0];
         6'hf: data_out <= spi_rx_buffer_1[7:0];
         6'h10: data_out <= { 1'b0, spi_busy_1 || spi_start_1 };

@@ -61,6 +61,15 @@ DEFECTS = [
     ('uart', 'uart.v', 'if (rx_ready_clear) rx_ready_flag <= 0;', 'if (rx_ready_clear && rx_state == STATE_IDLE) rx_ready_flag <= 0;', ['P_uart_rx_ready']),
     ('uart', 'uart.v', 'rx_count == 0 && rx_pin == 1', 'rx_count == 0 && rx_pin == 1 && rx_ready', ['P_uart_rx_ready']),
     ('uart', 'uart.v', 'rx_divisor == CLKS_PER_BIT - CLKS_PER_BIT / 2 - 1', 'rx_divisor == CLKS_PER_BIT - CLKS_PER_BIT / 2 - 2', ['P_uart_rx_byte']),
+    # ---- uart_buffer ----
+    ('uart_buffer', 'uart_buffer.v', 'if (write && !full) memory', 'if (write) memory', ['P_buffer_order']),
+    ('uart_buffer', 'uart_buffer.v', 'out <= memory[count_out[BITS-1:0]]', "if (!strobe) out <= memory[count_out[BITS-1:0]]", ['P_buffer_order']),
+    ('uart_buffer', 'uart_buffer.v', 'count_ready <= count_in;', 'count_ready <= count_in + (write && !full);', ['P_buffer_order']),
+    ('uart_buffer', 'uart_buffer.v', 'if (strobe && !busy) count_out', 'if (!busy) count_out', ['P_buffer_empty']),
+    ('uart_buffer', 'uart_buffer.v', 'assign strobe = count_ready != count_out;', "assign strobe = 1'b1;", ['P_buffer_no_extra_byte']),
+    ('uart_buffer', 'uart_buffer.v', 'if (write && !full) count_in', 'if (write) count_in', ['P_buffer_full']),
+    ('uart_buffer', 'uart_buffer.v', 'count_in == count_out;', 'count_in[BITS-1:0] == count_out[BITS-1:0];', ['P_buffer_empty']),
+    ('uart_buffer', 'uart_buffer.v', 'assign strobe = count_ready != count_out;', 'assign strobe = count_ready[BITS-1:0] != count_out[BITS-1:0];', ['P_buffer_goes_on']),
     # ---- sd_card ----
     ('sd_card', 'sd_card.v', 'data_out <= memory[address[8:0]]', "data_out <= memory[{ 1'b0, address[7:0] }]", ['P_sd_byte']),
     ('sd_card', 'sd_card.v', 'memory[mem_count] <= rx_buffer', "memory[mem_count] <= rx_buffer | (mem_count == 9'h1c3)", ['P_sd_byte']),
@@ -152,6 +161,13 @@ DEFECTS = [
     ('peripherals', 'peripherals.v', 'speaker_value_curr >= speaker_value_high[15:1]', 'speaker_value_curr == speaker_value_high[15:1]', ['P_tone_changes_in_time']),
     ('peripherals', 'peripherals.v', 'reg [2:0] spi_divisor_1', 'reg [1:0] spi_divisor_1', ['P_spi_divisor_0_to_7']),
     ('peripherals', 'peripherals.v', 'default: speaker_value_high <= 0;', 'default: ;', ['P_tone_stops']),
+    # ---- peripherals with UART_BUFFER ----
+    ('peripherals_parts', 'peripherals.v', '(tx_write && !tx_write_last)', '(tx_write)', ['P_uart_one_byte_per_write']),
+    ('peripherals_parts', 'peripherals.v', "write_enable && address == 6'hb", "write_enable && address[4:0] == 5'hb", ['P_uart_one_byte_per_write']),
+    ('peripherals_parts', 'peripherals.v', 'tx_busy || !tx_empty', 'tx_busy', ['P_read_800d_uart_ctrl']),
+    ('peripherals_parts', 'peripherals.v', 'tx_busy || !tx_empty', '!tx_empty', ['P_read_800d_uart_ctrl']),
+    ('peripherals_parts', 'peripherals.v', 'rx_ready, tx_full }', 'rx_ready, tx_busy }', ['P_read_800d_uart_ctrl']),
+    ('peripherals_parts', 'peripherals.v', '.out    (tx_data)', '.out    ({ tx_data[0], tx_data[7:1] })', ['P_uart_frame_is_oldest_byte']),
     # ---- peripherals with RGB_LED: the color LED registers ----
     ('peripherals_rgb', 'peripherals.v', "6'h14: rgb_value[23:16] <= data_in;", "6'h14: rgb_value[23:16] <= { data_in[6:0], 1'b0 };", ['P_read_8014_led_red', 'P_pin_rgb']),
     ('peripherals_rgb', 'peripherals.v', "6'h15: rgb_value[15:8]  <= data_in;", "6'h15: rgb_value[23:16] <= data_in;", ['P_read_8015_led_green', 'P_pin_rgb']),

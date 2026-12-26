@@ -59,6 +59,18 @@ uart #(.CLKS_PER_BIT(`CPB)) dut (.raw_clk(clk), .tx_data(tx), .tx_strobe(strobe)
   .rx_pin(dut.f_free ? r[5] : dut.f_line), .tx_busy(), .tx_pin(), .rx_data(), .rx_ready());
 `endif
 
+`ifdef SIM_uart_buffer
+// Phases: more bytes come than go, more go than come, and near empty.
+reg wr = 0, busy = 0; reg [7:0] d = 0; reg [3:0] count = 0;
+wire strobe;
+always @(posedge clk) begin
+  wr <= n[13:12] == 0 ? r[1:0] == 0 : n[13:12] == 1 ? r[4:0] == 0 : r[1:0] != 0; d <= r[31:24];
+  if (strobe && !busy) begin busy <= 1; count <= r[11:8]; end
+  else if (count == 0) busy <= n[14] && r[14:12] != 0; else count <= count - 4'd1;
+end
+uart_buffer #(.SIZE(`CPB)) dut (.clk(clk), .write(wr), .data(d), .full(), .empty(), .busy(busy), .strobe(strobe), .out());
+`endif
+
 // ---- everything below is on the CPU bus ----
 `ifdef SIM_BUS
 reg reset = 1, enable = 0, we = 0, waited = 0;
@@ -123,6 +135,9 @@ always @* begin
 `endif
   if (r2[8] && r2[15:9] < 60) next = r2[9] ? 24'h03 : r2[10] ? 24'h10 : r2[11] ? 24'h0c : 24'h0d;
   next_we = r2[16];
+`ifdef UART_BUFFER
+  if (n[13:12] == 1 && r2[17]) begin next = r2[18] ? 24'h0b : 24'h0d; next_we = r2[18]; end      // fill the buffer
+`endif
 end
 always @(posedge clk) begin
   if (r[25:20] == 0) btn <= ~btn;

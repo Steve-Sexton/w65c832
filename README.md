@@ -702,13 +702,32 @@ The peripherals area contains the following:
 * 0x800a: ioport1 to ioport4 outputs (bits 0 to 3)
 * 0x800b: UART TX buffer
 * 0x800c: UART RX buffer
-* 0x800d: UART CTRL - bit 1: rx_ready, bit 0: tx_busy
+* 0x800d: UART CTRL - bit 2: sending, bit 1: rx_ready, bit 0: tx_busy. See below
 * 0x800e: SPI_TX1
 * 0x800f: SPI_RX1
 * 0x8010: SPI_CTRL1: write bit 1: SPI start, read bit 0: busy
 * 0x8011: SPI_IO1: bit 0: cs
 * 0x8012: SPI_DIVISOR1: 0 to 7
 * 0x8013: SD card load count (number of times a page was loaded)
+
+UART CTRL, read only:
+
+| Bit | Name | Without a send buffer | With a send buffer (define `UART_BUFFER`) |
+|---|---|---|---|
+| 0 | tx_busy | 1 while a byte is sent | 1 while there is no room for a byte |
+| 1 | rx_ready | 1 when a byte came | The same |
+| 2 | sending | Always 0 | 1 until all bytes have left the pin |
+
+* **Before each byte, wait until bit 0 is 0.** Then the program is right with and without a buffer.
+  A byte that is written while bit 0 is 1 is lost.
+* **Do you need to know that all bytes are sent?** Wait until bits 0 and 2 are both 0
+  (`and.b #5`). This is also right with and without a buffer.
+* The buffer is off without the define. Its value is the number of bytes, a power of 2:
+  `-DUART_BUFFER=2048`, and add `src/uart_buffer.v` to the sources. `tangnano20k/build.py` does this
+  for `system` and `iotest`. 2048 bytes need one block RAM.
+* When nothing waits, a program can write 2049 bytes with no wait: 2048 in the buffer and one on the line.
+* The buffer does not make the line faster. It only takes away the wait for it.
+* A reset of the CPU does not delete the bytes that wait. They still go out.
 
 SPI clock: raw_clk / 2 with divisor 0, raw_clk / 2^(n + 2) with divisor n = 1
 to 7.

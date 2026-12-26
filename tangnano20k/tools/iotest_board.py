@@ -44,7 +44,7 @@ def sector(n):
     return 0xc000 if n == 0 else 0xfe00 if n == 1 else 0x800000 >> n - 2 ^ 0x01c000
 
 
-def judge(text, first_note=60, sectors=17, show=print):
+def judge(text, first_note=60, sectors=17, fill=2300, show=print):
     """Shows a line for each group, returns the numbers of the failed groups."""
     lines = text.split("\r\n")
     failed, groups = [], []
@@ -95,6 +95,16 @@ def judge(text, first_note=60, sectors=17, show=print):
     ok = got == [want, [["00"]], [["00001000"]]]
     check("color LED: 4 colors, registers and pin, timing, green at the end", ok,
           "" if ok else " %s" % got)
+    # Bytes that are written with no wait must all come, and bit 2 of 0x800D must be 1 as long as
+    # they need. The clocks for a pass and for a bit are not known here, so compare 8 bytes with 1.
+    dots, sent, waits = lines.count("." * 9), sum(values("sent"), []), sum(values("waits"), [])
+    pattern = "".join(chr(48 + n % 75) for n in range(fill))
+    one, eight, state = [int(x, 16) for x in sent] if len(sent) == 3 else (0, 0, 0)
+    filled = values("fill") == [[pattern]]
+    check("send buffer: %d bytes with no wait and %d with the wait for room, all sent" % (9, fill),
+          dots == 1 and 0 < one * 6 < eight < one * 10 and state == 4 and filled and len(waits) == 1 and int(waits[0], 16) > 0,
+          ", 8 bytes take %.2f times as long as 1, %s bytes had to wait" % (
+              eight / max(one, 1), int(waits[0], 16) if waits else "?") + ("" if filled else ", bytes are wrong or missing"))
     return failed
 
 
