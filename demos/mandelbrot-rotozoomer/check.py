@@ -66,8 +66,7 @@ MARGIN = 0.02                           # so much of this time must be free
 BYTE = 19                               # clocks for one byte on the SPI port
 OLD_RAM = random.Random(65832).randbytes(0x2000)  # the same bytes in each run
 # The memory of the LCD keeps the picture of the program before. In the simulation it starts with 0.
-OLD_PICTURE = ("rtl/lcd_ssd1331.v", "memory[n] = 0;", "memory[n] = n * 37 + 85;")
-OLD = [((n % 2048) * 37 + 85 & 255) * 0x101 for n in range(6144)]
+OLD_PICTURE, OLD = run_lcd_tb.OLD_PICTURE, run_lcd_tb.OLD_COLORS
 BLACK = [run_lcd_tb.BLACK] * 6144
 
 

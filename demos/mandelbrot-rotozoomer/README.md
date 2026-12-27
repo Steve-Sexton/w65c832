@@ -3,7 +3,8 @@
 The color LCD of page 2 (96 x 64 pixels) shows the Mandelbrot set. The picture turns and zooms in, and it
 never stops. It shows 30.36 pictures each second, and no screen has parts of two pictures.
 
-**State:** passed in simulation, not seen on the board yet.
+**State:** the demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923). A person saw it
+there: it looks great, and both buttons work.
 
 ## What is live, and what is not
 
@@ -100,7 +101,7 @@ All numbers come from the simulation of the complete monitor design. The clocks 
 
 | What | Number |
 |---|---|
-| Clocks from pixel to pixel in the loop | 120 (mean). The shortest time is 74, the longest 188 |
+| Clocks from pixel to pixel in the loop | 120 (mean). The shortest time is 74, the longest 192 |
 | Clocks of work for one picture | 840,899 (mean of 7 pictures), 840,902 (the most) |
 | Clocks in 2 screens | 889,200 |
 | Free | 5.4 % |
@@ -138,7 +139,7 @@ Before the reset, the test fills the 8 KB RAM with random bytes, and the LCD has
 
 **Not tested:**
 
-- The real board, and the look on a real screen.
+- On the board: each pixel. There was only a look.
 - IRQ and NMI in the first instructions, before the 65832 mode is on.
 - The start of the number of the zoom at 0 again is tested, but not a run of 6 days.
 
