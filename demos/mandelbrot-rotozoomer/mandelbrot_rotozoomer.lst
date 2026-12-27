@@ -1,0 +1,3051 @@
+;; Endless zoom into the Mandelbrot set for the monitor design, on the color LCD of page 2.
+;;
+;; The program does not calculate the Mandelbrot set. make_tables.py did that on the PC and made the
+;; texture. The program turns and zooms the texture live. The zoom has no end, because the set looks
+;; the same again after each "step": a zoom of 1.3283 and a turn of 119.55 degrees. The texture is
+;; one step.
+;;
+;; The texture has rows (the distance to the middle, logarithm) and columns (the angle). So a zoom is an
+;; addition to the row, and a turn is an addition to the column. make_tables.py gives each place one
+;; number from 0 to 16383, in such a way that ONE addition does both, and one AND does all edges.
+;;
+;; For each 2 pixels, the program does:
+;;
+;;   1 LDA of 32 bits    the numbers of 2 pixels, from the map
+;;   1 ADC of 32 bits    zoom and turn, for both pixels
+;;   1 AND of 32 bits    the edges of the texture, for both pixels
+;;   1 STA of 32 bits    2 pointers of 16 bits
+;; and then for each pixel:
+;;   1 LDA of 32 bits    the texture byte
+;;   1 AND, 1 ORA        the colors of S1, and the start bit
+;;   1 STA of 32 bits    0x8001 gets the pixel, 0x8003 gets the start bit of the SPI port
+;;
+;; Near the middle a pixel covers a large part of a turn. There the program uses smaller textures: 5
+;; levels, each has half of the rows and columns of the one before. A "run" is a row of pixels with
+;; the same level.
+;;
+;; The map is only for the upper half of the LCD. The pixel on the other side of the middle has the same
+;; distance and the opposite angle. So the program reads the map forward, then backward.
+;;
+;; No tearing: the color LCD has two pictures (remap 0xf2). The program sends one of them while the
+;; screen shows the other one. See "Pictures without tearing" in docs/hdmi-monitor.md.
+;;
+;; S1 (IRQ): other colors. S2 (NMI): turn the other way. The zoom always goes in.
+;;
+;; Memory:
+;;   0x0010  variables, see below
+;;   0x0300  the text for the text LCD, and 0x0350 the line for the serial port
+;;   0x4000  texture, level 0: 16384 bytes, RRRGGGBB. The monitor starts a program at 0x4000 if it has
+;;           a byte there. This one has none, so it starts at 0xc000. The monitor writes 0 to 0x4000,
+;;           and this pixel of the texture is black
+;;   0xc000  this program, the small textures, the map and the text
+
+.65832
+
+SPI_TX_0  equ 0x8001
+SPI_CTL_0 equ 0x8003
+SPI_RX_0  equ 0x8004
+SPI_DIV_0 equ 0x8005
+PORT1     equ 0x800a     ; bit 0 LCD reset (0 = reset), bit 1 D/C, bit 2 CS (0 = on)
+UART_TX   equ 0x800b
+UART_CTL  equ 0x800d
+SPI_TX_1  equ 0x800e
+SPI_CTL_1 equ 0x8010
+SPI_CS_1  equ 0x8011
+SPI_DIV_1 equ 0x8012
+
+;; Variables, 32 bits each, direct page. D is always 0. check.py reads ZOOMED to TURN.
+P       equ 0x10         ; 2 pointers of 16 bits
+ZOOMED  equ 0x20         ; the zoom since the start is 10^(ZOOMED / 1000). Decimal
+STEPS   equ 0x24         ; the same in steps, 16.16
+SPIN    equ 0x28         ; the turn. 2^32 = one turn
+COLORS  equ 0x2c         ; + 1 for each press of S1
+TURN    equ 0x30         ; + 1 for each press of S2
+
+OFFSET  equ 0x34         ; for the level of this run: zoom and turn, two times
+MASK    equ 0x38         ; and the size of the texture - 1, two times
+END     equ 0x3c         ; the end of this run in the map
+RUN     equ 0x40         ; its place in the list
+PLACE   equ 0x44         ; keeps X
+FILTER  equ 0x48         ; the color bits that stay
+SERIAL  equ 0x4c         ; the next character for the serial port
+ROW     equ 0x50         ; 16.16
+COLUMN  equ 0x54         ; 16.16
+FACTOR  equ 0x58
+BITS    equ 0x5c
+PART    equ 0x60
+OFFSETS equ 0x64         ; OFFSET for each level. 0x64 to 0x79 are in use
+
+TEXT    equ 0x0300       ; the 80 characters of the text LCD
+NUMBER  equ 0x031c       ; the digits in it: 5, a point, 3
+SERIAL_TEXT equ 0x0350   ; a return, and a copy of the second line
+SERIAL_SIZE equ 18
+TEXTURE equ 0x4000
+
+.org 0x4001
+.include "texture.inc"
+
+.org 0xc000
+  jmp begin
+0xc000: 4c ce f1         jmp 0xf1ce                               cycles: ?
+
+
+;; Tables and data are before the code that reads them (docs/naken-asm.md).
+.include "tables.inc"
+
+textures:
+  .dc32 TEXTURE, texture_1, texture_2, texture_3, texture_4
+
+;; Set up the LCD: one picture, one byte for each pixel (remap 0x32).
+lcd_setup:
+  .db 0xae, 0xa0, 0x32, 0xa1, 0x00, 0xa2, 0x00, 0xa4, 0xa8, 0x3f, 0xad, 0x8e, 0xb0, 0x0b
+  .db 0xb1, 0x31, 0xb3, 0xf0, 0x8a, 0x64, 0x8b, 0x78, 0x8c, 0x64, 0xbb, 0x3a, 0xbe, 0x3e
+  .db 0x87, 0x06, 0x81, 0x91, 0x82, 0x50, 0x83, 0x7d, 0xaf
+lcd_setup_end:
+
+;; The pointer of the LCD goes to the first pixel.
+lcd_window:
+  .db 0x15, 0, 95, 0x75, 0, 63
+lcd_window_end:
+
+lcd_text:
+  .db "MANDELBROT ROTOZOOM "
+  .db "zoom 10^00000.000   "
+  .db "30.4 pictures/second"
+  .db "S1 color    S2 turn "
+  .db 13, "zoom 10^00000.000", 0, 0
+TEXT_SIZE equ 100
+
+serial_text:
+  .db 13, 10, "The Mandelbrot set turns and zooms in. The zoom never ends.", 13, 10
+  .db "The PC made the texture. The CPU does NOT calculate the set here.", 13, 10
+  .db "The CPU turns and zooms the texture live, 30.4 pictures each second.", 13, 10
+  .db "Why no end: deep in the set, at this place, it looks the same again after", 13, 10
+  .db "a zoom of 1.3283 and a turn of 119.55 degrees. The texture is one such step.", 13, 10
+  .db "One addition of 32 bits does zoom and turn for 2 pixels.", 13, 10
+  .db "S1: other colors   S2: turn the other way", 13, 10, 10, 0
+
+logs:                    ; ROWS of the 5 levels: 2^5, 2^4, ...
+  .dc32 5, 4, 3, 2, 1
+
+filters:                 ; all colors, no blue, no red, no green
+  .dc32 0xff, 0xfc, 0x1f, 0xe3
+
+begin:                   ; 6502 emulation, A, X and Y have 8 bits
+  clc
+0xf1ce: 18               clc                                      cycles: ?
+
+  xce
+0xf1cf: fb               xce                                      cycles: ?
+
+  sec
+0xf1d0: 38               sec                                      cycles: ?
+
+  clv
+0xf1d1: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: 65832 mode with E8 = 1
+  rep #0x30              ; A, X and Y have 32 bits
+0xf1d4: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x01ff
+0xf1d6: a2 ff 01 00 00   ldx #0x01ff                              cycles: ?
+
+  txs
+0xf1db: 9a               txs                                      cycles: ?
+
+
+  stz ZOOMED
+0xf1dc: 64 20            stz 0x20                                 cycles: ?
+
+  stz STEPS
+0xf1de: 64 24            stz 0x24                                 cycles: ?
+
+  stz SPIN
+0xf1e0: 64 28            stz 0x28                                 cycles: ?
+
+  stz COLORS
+0xf1e2: 64 2c            stz 0x2c                                 cycles: ?
+
+  stz TURN
+0xf1e4: 64 30            stz 0x30                                 cycles: ?
+
+  cli
+0xf1e6: 58               cli                                      cycles: ?
+
+
+  ldx.l #TEXT_SIZE-4
+0xf1e7: a2 60 00 00 00   ldx #0x0060                              cycles: ?
+
+copy_text:
+  lda lcd_text,x
+0xf1ec: bd 7e ef         lda 0xef7e,x                             cycles: ?
+
+  sta TEXT,x
+0xf1ef: 9d 00 03         sta 0x0300,x                             cycles: ?
+
+  dex
+0xf1f2: ca               dex                                      cycles: ?
+
+  dex
+0xf1f3: ca               dex                                      cycles: ?
+
+  dex
+0xf1f4: ca               dex                                      cycles: ?
+
+  dex
+0xf1f5: ca               dex                                      cycles: ?
+
+  bpl copy_text
+0xf1f6: 10 f4            bpl 0xf1ec (offset=-12)                  cycles: ?
+
+
+  sep #0x20              ; 8 bit A
+0xf1f8: e2 20            sep #0x20                                cycles: ?
+
+  stz SPI_DIV_0          ; the fastest SPI clock
+0xf1fa: 9c 05 80         stz 0x8005                               cycles: ?
+
+  stz SPI_DIV_1
+0xf1fd: 9c 12 80         stz 0x8012                               cycles: ?
+
+  stz SPI_CS_1
+0xf200: 9c 11 80         stz 0x8011                               cycles: ?
+
+
+  ldx.l #0
+0xf203: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_serial:
+  lda serial_text,x
+0xf208: bd e2 ef         lda 0xefe2,x                             cycles: ?
+
+  beq serial_done
+0xf20b: f0 10            beq 0xf21d (offset=16)                   cycles: ?
+
+putc_wait:
+  lda UART_CTL
+0xf20d: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #1
+0xf210: 29 01            and #0x0001                              cycles: ?
+
+  bne putc_wait
+0xf212: d0 f9            bne 0xf20d (offset=-7)                   cycles: ?
+
+  lda serial_text,x
+0xf214: bd e2 ef         lda 0xefe2,x                             cycles: ?
+
+  sta UART_TX
+0xf217: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  inx
+0xf21a: e8               inx                                      cycles: ?
+
+  bra send_serial
+0xf21b: 80 eb            bra 0xf208 (offset=-21)                  cycles: ?
+
+serial_done:
+
+  stz PORT1              ; reset of the LCD
+0xf21d: 9c 0a 80         stz 0x800a                               cycles: ?
+
+  ldx.l #1000
+0xf220: a2 e8 03 00 00   ldx #0x03e8                              cycles: ?
+
+reset_time:
+  dex
+0xf225: ca               dex                                      cycles: ?
+
+  bne reset_time
+0xf226: d0 fd            bne 0xf225 (offset=-3)                   cycles: ?
+
+  lda.b #1
+0xf228: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1
+0xf22a: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #1000
+0xf22d: a2 e8 03 00 00   ldx #0x03e8                              cycles: ?
+
+reset_end:
+  dex
+0xf232: ca               dex                                      cycles: ?
+
+  bne reset_end
+0xf233: d0 fd            bne 0xf232 (offset=-3)                   cycles: ?
+
+  ldx.l #0
+0xf235: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_setup:
+  lda lcd_setup,x
+0xf23a: bd 53 ef         lda 0xef53,x                             cycles: ?
+
+  jsr lcd_send
+0xf23d: 20 d9 f4         jsr 0xf4d9                               cycles: ?
+
+  inx
+0xf240: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_setup_end-lcd_setup
+0xf241: e0 25 00 00 00   cpx #0x0025                              cycles: ?
+
+  bne send_setup
+0xf246: d0 f2            bne 0xf23a (offset=-14)                  cycles: ?
+
+
+  ;; The LCD keeps the picture of the program before. Make it black. Then change to the mode with
+  ;; two pictures: both are black.
+  lda.b #3               ; D/C = 1: pixels
+0xf248: a9 03            lda #0x0003                              cycles: ?
+
+  sta PORT1
+0xf24a: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #6144
+0xf24d: a2 00 18 00 00   ldx #0x1800                              cycles: ?
+
+clear:
+  lda.b #0
+0xf252: a9 00            lda #0x0100                              cycles: ?
+
+  jsr lcd_send
+0xf254: 20 d9 f4         jsr 0xf4d9                               cycles: ?
+
+  dex
+0xf257: ca               dex                                      cycles: ?
+
+  bne clear
+0xf258: d0 f8            bne 0xf252 (offset=-8)                   cycles: ?
+
+  lda.b #1               ; D/C = 0: commands
+0xf25a: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1
+0xf25c: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  lda.b #0xa0
+0xf25f: a9 a0            lda #0x01a0                              cycles: ?
+
+  jsr lcd_send
+0xf261: 20 d9 f4         jsr 0xf4d9                               cycles: ?
+
+  lda.b #0xf2
+0xf264: a9 f2            lda #0x01f2                              cycles: ?
+
+  jsr lcd_send
+0xf266: 20 d9 f4         jsr 0xf4d9                               cycles: ?
+
+  rep #0x20
+0xf269: c2 20            rep #0x20                                cycles: ?
+
+
+;; ---- One picture ----
+picture:
+  lda COLORS
+0xf26b: a5 2c            lda 0x2c                                 cycles: ?
+
+  and.l #3
+0xf26d: 29 03 00 00 00   and #0x0003                              cycles: ?
+
+  asl
+0xf272: 0a               asl                                      cycles: ?
+
+  asl
+0xf273: 0a               asl                                      cycles: ?
+
+  tax
+0xf274: aa               tax                                      cycles: ?
+
+  lda filters,x
+0xf275: bd be f1         lda 0xf1be,x                             cycles: ?
+
+  sta FILTER
+0xf278: 85 48            sta 0x48                                 cycles: ?
+
+
+  ;; For each level, the number of rows and columns that the picture moved, as one number. The step
+  ;; that is not complete counts: one step is all rows forward and SHIFT columns back.
+  ;; ROW and COLUMN have 16 bits after the point.
+  lda STEPS
+0xf27a: a5 24            lda 0x24                                 cycles: ?
+
+  and.l #0xffff
+0xf27c: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  asl
+0xf281: 0a               asl                                      cycles: ?
+
+  asl
+0xf282: 0a               asl                                      cycles: ?
+
+  asl
+0xf283: 0a               asl                                      cycles: ?
+
+  asl
+0xf284: 0a               asl                                      cycles: ?
+
+  asl
+0xf285: 0a               asl                                      cycles: ?
+
+  sta ROW                ; x 32 rows
+0xf286: 85 50            sta 0x50                                 cycles: ?
+
+  lda SPIN
+0xf288: a5 28            lda 0x28                                 cycles: ?
+
+  lsr
+0xf28a: 4a               lsr                                      cycles: ?
+
+  lsr
+0xf28b: 4a               lsr                                      cycles: ?
+
+  lsr
+0xf28c: 4a               lsr                                      cycles: ?
+
+  lsr
+0xf28d: 4a               lsr                                      cycles: ?
+
+  lsr
+0xf28e: 4a               lsr                                      cycles: ?
+
+  lsr
+0xf28f: 4a               lsr                                      cycles: ?
+
+  lsr
+0xf290: 4a               lsr                                      cycles: ?
+
+  sta COLUMN             ; x 512 columns
+0xf291: 85 54            sta 0x54                                 cycles: ?
+
+  ldx.l #0
+0xf293: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+level:
+  lda STEPS
+0xf298: a5 24            lda 0x24                                 cycles: ?
+
+  and.l #0xffff
+0xf29a: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  jsr times_shift
+0xf29f: 20 bf f4         jsr 0xf4bf                               cycles: ?
+
+  eor.l #0xffffffff
+0xf2a2: 49 ff ff ff ff   eor #0xffff                              cycles: ?
+
+  sec
+0xf2a7: 38               sec                                      cycles: ?
+
+  adc COLUMN             ; COLUMN - part of the step x SHIFT
+0xf2a8: 65 54            adc 0x54                                 cycles: ?
+
+  sta BITS
+0xf2aa: 85 5c            sta 0x5c                                 cycles: ?
+
+  lda BITS+2             ; an unaligned read gives the integer part, with no shift
+0xf2ac: a5 5e            lda 0x5e                                 cycles: ?
+
+  ldy logs,x
+0xf2ae: bc aa f1         ldy 0xf1aa,x                             cycles: ?
+
+times_rows:
+  asl
+0xf2b1: 0a               asl                                      cycles: ?
+
+  dey
+0xf2b2: 88               dey                                      cycles: ?
+
+  bne times_rows
+0xf2b3: d0 fc            bne 0xf2b1 (offset=-4)                   cycles: ?
+
+  sta PART
+0xf2b5: 85 60            sta 0x60                                 cycles: ?
+
+  lda ROW+2
+0xf2b7: a5 52            lda 0x52                                 cycles: ?
+
+  and.l #0xffff
+0xf2b9: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  jsr times_shift
+0xf2be: 20 bf f4         jsr 0xf4bf                               cycles: ?
+
+  clc
+0xf2c1: 18               clc                                      cycles: ?
+
+  adc PART               ; SHIFT x row + ROWS x column
+0xf2c2: 65 60            adc 0x60                                 cycles: ?
+
+  and.l #0xffff
+0xf2c4: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  and masks,x
+0xf2c9: 3d 03 ef         and 0xef03,x                             cycles: ?
+
+  sta OFFSETS,x          ; two stores that overlap: the number for both pixels
+0xf2cc: 95 64            sta 0x64,x                               cycles: ?
+
+  sta OFFSETS+2,x
+0xf2ce: 95 66            sta 0x66,x                               cycles: ?
+
+  lsr ROW                ; the next level has half of the rows and columns
+0xf2d0: 46 50            lsr 0x50                                 cycles: ?
+
+  lsr COLUMN
+0xf2d2: 46 54            lsr 0x54                                 cycles: ?
+
+  inx
+0xf2d4: e8               inx                                      cycles: ?
+
+  inx
+0xf2d5: e8               inx                                      cycles: ?
+
+  inx
+0xf2d6: e8               inx                                      cycles: ?
+
+  inx
+0xf2d7: e8               inx                                      cycles: ?
+
+  cpx.l #20
+0xf2d8: e0 14 00 00 00   cpx #0x0014                              cycles: ?
+
+  bne level
+0xf2dd: d0 b9            bne 0xf298 (offset=-71)                  cycles: ?
+
+
+  ;; The digits of the zoom.
+  lda ZOOMED
+0xf2df: a5 20            lda 0x20                                 cycles: ?
+
+  sta BITS
+0xf2e1: 85 5c            sta 0x5c                                 cycles: ?
+
+  ldx.l #8
+0xf2e3: a2 08 00 00 00   ldx #0x0008                              cycles: ?
+
+digits:
+  lda BITS
+0xf2e8: a5 5c            lda 0x5c                                 cycles: ?
+
+  and.l #0x0f
+0xf2ea: 29 0f 00 00 00   and #0x000f                              cycles: ?
+
+  ora.l #0x30
+0xf2ef: 09 30 00 00 00   ora #0x0030                              cycles: ?
+
+  sep #0x20
+0xf2f4: e2 20            sep #0x20                                cycles: ?
+
+  sta NUMBER,x
+0xf2f6: 9d 1c 03         sta 0x031c,x                             cycles: ?
+
+  sta SERIAL_TEXT+9,x
+0xf2f9: 9d 59 03         sta 0x0359,x                             cycles: ?
+
+  rep #0x20
+0xf2fc: c2 20            rep #0x20                                cycles: ?
+
+  lsr BITS
+0xf2fe: 46 5c            lsr 0x5c                                 cycles: ?
+
+  lsr BITS
+0xf300: 46 5c            lsr 0x5c                                 cycles: ?
+
+  lsr BITS
+0xf302: 46 5c            lsr 0x5c                                 cycles: ?
+
+  lsr BITS
+0xf304: 46 5c            lsr 0x5c                                 cycles: ?
+
+  dex
+0xf306: ca               dex                                      cycles: ?
+
+  cpx.l #5               ; the point
+0xf307: e0 05 00 00 00   cpx #0x0005                              cycles: ?
+
+  bne no_point
+0xf30c: d0 01            bne 0xf30f (offset=1)                    cycles: ?
+
+  dex
+0xf30e: ca               dex                                      cycles: ?
+
+no_point:
+  txa                    ; sets N
+0xf30f: 8a               txa                                      cycles: ?
+
+  bpl digits
+0xf310: 10 d6            bpl 0xf2e8 (offset=-42)                  cycles: ?
+
+
+  ;; All 80 characters of the text LCD. After the last one, the LCD goes back to the first place.
+  sep #0x20
+0xf312: e2 20            sep #0x20                                cycles: ?
+
+  ldx.l #0
+0xf314: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_text:
+  lda TEXT,x
+0xf319: bd 00 03         lda 0x0300,x                             cycles: ?
+
+  sta SPI_TX_1
+0xf31c: 8d 0e 80         sta 0x800e                               cycles: ?
+
+  lda.b #2
+0xf31f: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_1
+0xf321: 8d 10 80         sta 0x8010                               cycles: ?
+
+wait_text:
+  lda SPI_CTL_1
+0xf324: ad 10 80         lda 0x8010                               cycles: ?
+
+  and.b #1
+0xf327: 29 01            and #0x0001                              cycles: ?
+
+  bne wait_text
+0xf329: d0 f9            bne 0xf324 (offset=-7)                   cycles: ?
+
+  inx
+0xf32b: e8               inx                                      cycles: ?
+
+  cpx.l #80
+0xf32c: e0 50 00 00 00   cpx #0x0050                              cycles: ?
+
+  bne send_text
+0xf331: d0 e6            bne 0xf319 (offset=-26)                  cycles: ?
+
+
+  ;; The picture before this one is sent. Wait until it is on the screen. The pixels that come
+  ;; before that are lost. To ask, send a byte with CS = 1: the answer is 0xff when it is there.
+last_pixel:              ; CS = 1 stops a byte that is not complete
+  lda SPI_CTL_0
+0xf333: ad 03 80         lda 0x8003                               cycles: ?
+
+  and.b #1
+0xf336: 29 01            and #0x0001                              cycles: ?
+
+  bne last_pixel
+0xf338: d0 f9            bne 0xf333 (offset=-7)                   cycles: ?
+
+  lda.b #5               ; CS = 1
+0xf33a: a9 05            lda #0x0005                              cycles: ?
+
+  sta PORT1
+0xf33c: 8d 0a 80         sta 0x800a                               cycles: ?
+
+not_shown:
+  lda.b #0
+0xf33f: a9 00            lda #0x0100                              cycles: ?
+
+  jsr lcd_send
+0xf341: 20 d9 f4         jsr 0xf4d9                               cycles: ?
+
+  lda SPI_RX_0
+0xf344: ad 04 80         lda 0x8004                               cycles: ?
+
+  cmp.b #0xff
+0xf347: c9 ff            cmp #0x00ff                              cycles: ?
+
+  bne not_shown
+0xf349: d0 f4            bne 0xf33f (offset=-12)                  cycles: ?
+
+
+  lda.b #1               ; CS = 0, D/C = 0: commands
+0xf34b: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1
+0xf34d: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #0
+0xf350: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_window:
+  lda lcd_window,x
+0xf355: bd 78 ef         lda 0xef78,x                             cycles: ?
+
+  jsr lcd_send
+0xf358: 20 d9 f4         jsr 0xf4d9                               cycles: ?
+
+  inx
+0xf35b: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_window_end-lcd_window
+0xf35c: e0 06 00 00 00   cpx #0x0006                              cycles: ?
+
+  bne send_window
+0xf361: d0 f2            bne 0xf355 (offset=-14)                  cycles: ?
+
+  lda.b #3               ; D/C = 1: pixels
+0xf363: a9 03            lda #0x0003                              cycles: ?
+
+  sta PORT1
+0xf365: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  rep #0x20
+0xf368: c2 20            rep #0x20                                cycles: ?
+
+
+  ;; The upper half: the map forward. After each of the first runs, one character can go to the
+  ;; serial port.
+  stz SERIAL
+0xf36a: 64 4c            stz 0x4c                                 cycles: ?
+
+  stz PLACE
+0xf36c: 64 44            stz 0x44                                 cycles: ?
+
+  ldx.l #0
+0xf36e: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+upper_run:
+  stx RUN
+0xf373: 86 40            stx 0x40                                 cycles: ?
+
+  lda runs,x
+0xf375: bd 47 ed         lda 0xed47,x                             cycles: ?
+
+  jsr start_run
+0xf378: 20 82 f4         jsr 0xf482                               cycles: ?
+
+  clc
+0xf37b: 18               clc                                      cycles: ?
+
+upper:
+  lda map,x
+0xf37c: bd 43 d5         lda 0xd543,x                             cycles: ?
+
+  adc OFFSET             ; C is 0 here, and stays 0: the numbers have only 14 of 16 bits
+0xf37f: 65 34            adc 0x34                                 cycles: ?
+
+  and MASK
+0xf381: 25 38            and 0x38                                 cycles: ?
+
+  sta P                  ; one store, two pointers
+0xf383: 85 10            sta 0x10                                 cycles: ?
+
+  lda (P),y              ; the pixel is in bits 7:0
+0xf385: b1 10            lda (0x10),y                             cycles: ?
+
+  and FILTER
+0xf387: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000      ; bits 23:16 go to 0x8003: start
+0xf389: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf38e: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda (P+2),y
+0xf391: b1 12            lda (0x12),y                             cycles: ?
+
+  and FILTER
+0xf393: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000
+0xf395: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf39a: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda map+4,x
+0xf39d: bd 47 d5         lda 0xd547,x                             cycles: ?
+
+  adc OFFSET
+0xf3a0: 65 34            adc 0x34                                 cycles: ?
+
+  and MASK
+0xf3a2: 25 38            and 0x38                                 cycles: ?
+
+  sta P
+0xf3a4: 85 10            sta 0x10                                 cycles: ?
+
+  lda (P),y
+0xf3a6: b1 10            lda (0x10),y                             cycles: ?
+
+  and FILTER
+0xf3a8: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000
+0xf3aa: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf3af: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda (P+2),y
+0xf3b2: b1 12            lda (0x12),y                             cycles: ?
+
+  and FILTER
+0xf3b4: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000
+0xf3b6: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf3bb: 8d 01 80         sta 0x8001                               cycles: ?
+
+  txa
+0xf3be: 8a               txa                                      cycles: ?
+
+  adc.l #8
+0xf3bf: 69 08 00 00 00   adc #0x0008                              cycles: ?
+
+  tax
+0xf3c4: aa               tax                                      cycles: ?
+
+  cpx END                ; C = 0 if X is smaller
+0xf3c5: e4 3c            cpx 0x3c                                 cycles: ?
+
+  bne upper
+0xf3c7: d0 b3            bne 0xf37c (offset=-77)                  cycles: ?
+
+  stx PLACE
+0xf3c9: 86 44            stx 0x44                                 cycles: ?
+
+  jsr serial_character
+0xf3cb: 20 a1 f4         jsr 0xf4a1                               cycles: ?
+
+  ldx RUN
+0xf3ce: a6 40            ldx 0x40                                 cycles: ?
+
+  inx
+0xf3d0: e8               inx                                      cycles: ?
+
+  inx
+0xf3d1: e8               inx                                      cycles: ?
+
+  inx
+0xf3d2: e8               inx                                      cycles: ?
+
+  inx
+0xf3d3: e8               inx                                      cycles: ?
+
+  cpx.l #runs_end-runs
+0xf3d4: e0 bc 01 00 00   cpx #0x01bc                              cycles: ?
+
+  bne upper_run
+0xf3d9: d0 98            bne 0xf373 (offset=-104)                 cycles: ?
+
+
+  ;; The lower half is the upper half after a half turn.
+  ldx.l #16
+0xf3db: a2 10 00 00 00   ldx #0x0010                              cycles: ?
+
+half_turn:
+  lda OFFSETS,x          ; this read is right for all levels, also the last one
+0xf3e0: b5 64            lda 0x64,x                               cycles: ?
+
+  eor halves,x
+0xf3e2: 5d 17 ef         eor 0xef17,x                             cycles: ?
+
+  sta OFFSETS,x
+0xf3e5: 95 64            sta 0x64,x                               cycles: ?
+
+  dex
+0xf3e7: ca               dex                                      cycles: ?
+
+  dex
+0xf3e8: ca               dex                                      cycles: ?
+
+  dex
+0xf3e9: ca               dex                                      cycles: ?
+
+  dex
+0xf3ea: ca               dex                                      cycles: ?
+
+  bpl half_turn
+0xf3eb: 10 f3            bpl 0xf3e0 (offset=-13)                  cycles: ?
+
+
+  ;; The map backward. The end of a run is the end of the run before it in the list.
+  ldx.l #runs_end-runs-4
+0xf3ed: a2 b8 01 00 00   ldx #0x01b8                              cycles: ?
+
+lower_run:
+  stx RUN
+0xf3f2: 86 40            stx 0x40                                 cycles: ?
+
+  lda runs-4,x
+0xf3f4: bd 43 ed         lda 0xed43,x                             cycles: ?
+
+  jsr start_run
+0xf3f7: 20 82 f4         jsr 0xf482                               cycles: ?
+
+lower:
+  clc
+0xf3fa: 18               clc                                      cycles: ?
+
+  lda map-4,x
+0xf3fb: bd 3f d5         lda 0xd53f,x                             cycles: ?
+
+  adc OFFSET
+0xf3fe: 65 34            adc 0x34                                 cycles: ?
+
+  and MASK
+0xf400: 25 38            and 0x38                                 cycles: ?
+
+  sta P
+0xf402: 85 10            sta 0x10                                 cycles: ?
+
+  lda (P+2),y
+0xf404: b1 12            lda (0x12),y                             cycles: ?
+
+  and FILTER
+0xf406: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000
+0xf408: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf40d: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda (P),y
+0xf410: b1 10            lda (0x10),y                             cycles: ?
+
+  and FILTER
+0xf412: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000
+0xf414: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf419: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda map-8,x
+0xf41c: bd 3b d5         lda 0xd53b,x                             cycles: ?
+
+  adc OFFSET
+0xf41f: 65 34            adc 0x34                                 cycles: ?
+
+  and MASK
+0xf421: 25 38            and 0x38                                 cycles: ?
+
+  sta P
+0xf423: 85 10            sta 0x10                                 cycles: ?
+
+  lda (P+2),y
+0xf425: b1 12            lda (0x12),y                             cycles: ?
+
+  and FILTER
+0xf427: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000
+0xf429: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf42e: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda (P),y
+0xf431: b1 10            lda (0x10),y                             cycles: ?
+
+  and FILTER
+0xf433: 25 48            and 0x48                                 cycles: ?
+
+  ora.l #0x00020000
+0xf435: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xf43a: 8d 01 80         sta 0x8001                               cycles: ?
+
+  txa
+0xf43d: 8a               txa                                      cycles: ?
+
+  adc.l #0-8
+0xf43e: 69 f8 ff ff ff   adc #0xfff8                              cycles: ?
+
+  tax
+0xf443: aa               tax                                      cycles: ?
+
+  cpx END
+0xf444: e4 3c            cpx 0x3c                                 cycles: ?
+
+  bne lower
+0xf446: d0 b2            bne 0xf3fa (offset=-78)                  cycles: ?
+
+  stx PLACE
+0xf448: 86 44            stx 0x44                                 cycles: ?
+
+  jsr serial_character
+0xf44a: 20 a1 f4         jsr 0xf4a1                               cycles: ?
+
+  ldx RUN
+0xf44d: a6 40            ldx 0x40                                 cycles: ?
+
+  dex
+0xf44f: ca               dex                                      cycles: ?
+
+  dex
+0xf450: ca               dex                                      cycles: ?
+
+  dex
+0xf451: ca               dex                                      cycles: ?
+
+  dex
+0xf452: ca               dex                                      cycles: ?
+
+  bpl lower_run
+0xf453: 10 9d            bpl 0xf3f2 (offset=-99)                  cycles: ?
+
+
+  ;; Move to the next picture.
+  lda TURN
+0xf455: a5 30            lda 0x30                                 cycles: ?
+
+  lsr
+0xf457: 4a               lsr                                      cycles: ?
+
+  lda.l #SPIN_LEFT
+0xf458: a9 9b e1 c6 04   lda #0xe19b                              cycles: ?
+
+  bcc turn
+0xf45d: 90 05            bcc 0xf464 (offset=5)                    cycles: ?
+
+  lda.l #SPIN_RIGHT
+0xf45f: a9 87 33 7f 03   lda #0x3387                              cycles: ?
+
+turn:
+  clc
+0xf464: 18               clc                                      cycles: ?
+
+  adc SPIN
+0xf465: 65 28            adc 0x28                                 cycles: ?
+
+  sta SPIN
+0xf467: 85 28            sta 0x28                                 cycles: ?
+
+  lda STEPS
+0xf469: a5 24            lda 0x24                                 cycles: ?
+
+  clc
+0xf46b: 18               clc                                      cycles: ?
+
+  adc.l #ZOOM_STEP
+0xf46c: 69 75 0c 00 00   adc #0x0c75                              cycles: ?
+
+  sta STEPS
+0xf471: 85 24            sta 0x24                                 cycles: ?
+
+  sed                    ; 8 decimal digits in one ADC
+0xf473: f8               sed                                      cycles: ?
+
+  clc
+0xf474: 18               clc                                      cycles: ?
+
+  lda ZOOMED
+0xf475: a5 20            lda 0x20                                 cycles: ?
+
+  adc.l #6
+0xf477: 69 06 00 00 00   adc #0x0006                              cycles: ?
+
+  cld
+0xf47c: d8               cld                                      cycles: ?
+
+  sta ZOOMED             ; check.py stops here
+0xf47d: 85 20            sta 0x20                                 cycles: ?
+
+  jmp picture
+0xf47f: 4c 6b f2         jmp 0xf26b                               cycles: ?
+
+
+;; Start a run. A = END in bits 15:0, X = the place in the list of runs. Gives X = the place in the map.
+start_run:
+  and.l #0xffff
+0xf482: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  sta END
+0xf487: 85 3c            sta 0x3c                                 cycles: ?
+
+  lda runs+2,x           ; an unaligned read gives the level x 4
+0xf489: bd 49 ed         lda 0xed49,x                             cycles: ?
+
+  and.l #0xff
+0xf48c: 29 ff 00 00 00   and #0x00ff                              cycles: ?
+
+  tax
+0xf491: aa               tax                                      cycles: ?
+
+  lda OFFSETS,x
+0xf492: b5 64            lda 0x64,x                               cycles: ?
+
+  sta OFFSET
+0xf494: 85 34            sta 0x34                                 cycles: ?
+
+  lda masks,x
+0xf496: bd 03 ef         lda 0xef03,x                             cycles: ?
+
+  sta MASK
+0xf499: 85 38            sta 0x38                                 cycles: ?
+
+  ldy textures,x
+0xf49b: bc 3f ef         ldy 0xef3f,x                             cycles: ?
+
+  ldx PLACE
+0xf49e: a6 44            ldx 0x44                                 cycles: ?
+
+  rts
+0xf4a0: 60               rts                                      cycles: ?
+
+
+;; Send the next character of the second line of the text, if the serial port is free.
+serial_character:
+  ldx SERIAL
+0xf4a1: a6 4c            ldx 0x4c                                 cycles: ?
+
+  cpx.l #SERIAL_SIZE
+0xf4a3: e0 12 00 00 00   cpx #0x0012                              cycles: ?
+
+  bcs serial_end
+0xf4a8: b0 14            bcs 0xf4be (offset=20)                   cycles: ?
+
+  sep #0x20
+0xf4aa: e2 20            sep #0x20                                cycles: ?
+
+  lda UART_CTL
+0xf4ac: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #1
+0xf4af: 29 01            and #0x0001                              cycles: ?
+
+  bne serial_busy
+0xf4b1: d0 09            bne 0xf4bc (offset=9)                    cycles: ?
+
+  lda SERIAL_TEXT,x
+0xf4b3: bd 50 03         lda 0x0350,x                             cycles: ?
+
+  sta UART_TX
+0xf4b6: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  inx
+0xf4b9: e8               inx                                      cycles: ?
+
+  stx SERIAL
+0xf4ba: 86 4c            stx 0x4c                                 cycles: ?
+
+serial_busy:
+  rep #0x20
+0xf4bc: c2 20            rep #0x20                                cycles: ?
+
+serial_end:
+  rts
+0xf4be: 60               rts                                      cycles: ?
+
+
+;; A = A x SHIFT of the level X.
+times_shift:
+  sta FACTOR
+0xf4bf: 85 58            sta 0x58                                 cycles: ?
+
+  lda shifts,x
+0xf4c1: bd 2b ef         lda 0xef2b,x                             cycles: ?
+
+  sta BITS
+0xf4c4: 85 5c            sta 0x5c                                 cycles: ?
+
+  lda.l #0
+0xf4c6: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+times_bit:
+  lsr BITS
+0xf4cb: 46 5c            lsr 0x5c                                 cycles: ?
+
+  bcc times_next
+0xf4cd: 90 03            bcc 0xf4d2 (offset=3)                    cycles: ?
+
+  clc
+0xf4cf: 18               clc                                      cycles: ?
+
+  adc FACTOR
+0xf4d0: 65 58            adc 0x58                                 cycles: ?
+
+times_next:
+  asl FACTOR
+0xf4d2: 06 58            asl 0x58                                 cycles: ?
+
+  ldy BITS
+0xf4d4: a4 5c            ldy 0x5c                                 cycles: ?
+
+  bne times_bit
+0xf4d6: d0 f3            bne 0xf4cb (offset=-13)                  cycles: ?
+
+  rts
+0xf4d8: 60               rts                                      cycles: ?
+
+
+;; Send A (8 bits) on the SPI port of the color LCD, and wait for the end of the byte.
+lcd_send:
+  sta SPI_TX_0
+0xf4d9: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda.b #2
+0xf4dc: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_0
+0xf4de: 8d 03 80         sta 0x8003                               cycles: ?
+
+wait_byte:
+  lda SPI_CTL_0
+0xf4e1: ad 03 80         lda 0x8003                               cycles: ?
+
+  and.b #1
+0xf4e4: 29 01            and #0x0001                              cycles: ?
+
+  bne wait_byte
+0xf4e6: d0 f9            bne 0xf4e1 (offset=-7)                   cycles: ?
+
+  rts
+0xf4e8: 60               rts                                      cycles: ?
+
+
+;; The handlers change no register. INC has the size of A of the program, both sizes are right.
+irq_handler:
+  inc COLORS
+0xf4e9: e6 2c            inc 0x2c                                 cycles: ?
+
+  rti
+0xf4eb: 40               rti                                      cycles: ?
+
+nmi_handler:
+  inc TURN
+0xf4ec: e6 30            inc 0x30                                 cycles: ?
+
+none:
+  rti
+0xf4ee: 40               rti                                      cycles: ?
+
+
+.org 0xffd4              ; 65832
+  .dw none, none, none, nmi_handler, none, irq_handler
+.org 0xffe4              ; 65816
+  .dw none, none, none, nmi_handler, none, irq_handler
+.org 0xfff4              ; 6502 emulation
+  .dw none, none, none, nmi_handler, begin, irq_handler
+data sections:
+4001: 00 01 22 c9 f0 a6 ff 42 01 00 00 01 01 42 a6 ff  .."....B.....B..
+4011: c9 fa 21 01 00 00 01 21 a2 a2 f0 fe a2 01 00 00  ..!....!........
+4021: 00 01 21 c9 ed a6 ff 42 01 00 00 00 01 42 a6 fa  ..!....B.....B..
+4031: c9 f9 21 01 00 00 01 21 82 a2 f4 f5 a6 01 00 00  ..!....!........
+4041: 00 01 21 cd c9 a6 ff 42 01 00 00 00 01 42 ca f4  ..!....B.....B..
+4051: c9 f9 21 01 00 00 01 21 82 a6 f5 f0 c9 01 00 00  ..!....!........
+4061: 00 01 21 c9 c9 ca ff 42 01 00 00 00 01 42 c9 f0  ..!....B.....B..
+4071: c9 fa 21 01 00 00 01 01 62 a6 fa ed f1 21 00 00  ..!.....b....!..
+4081: 00 01 21 c9 a6 c9 ff 62 01 00 00 00 01 22 c9 f0  ..!....b....."..
+4091: ca fe 22 01 00 00 01 01 62 a6 ff ed f5 21 01 00  ..".....b....!..
+40a1: 00 01 21 a6 a6 ed ff 82 01 00 00 00 01 22 cd ed  ..!.........."..
+40b1: a6 ff 42 01 00 00 01 01 42 ca ff ed f5 21 01 00  ..B.....B....!..
+40c1: 00 01 21 a6 a6 f1 fa 82 01 00 00 00 01 21 ed c9  ..!..........!..
+40d1: a6 ff 42 01 00 00 00 01 42 c9 fa cd f0 21 01 00  ..B.....B....!..
+40e1: 00 01 21 82 a6 f9 f4 a6 01 00 00 00 01 21 f1 c9  ..!..........!..
+40f1: a6 ff 42 01 00 00 00 01 42 c9 f5 c9 f4 21 01 00  ..B.....B....!..
+4101: 00 01 21 82 a6 fa f0 ca 01 00 00 00 01 21 f1 ca  ..!..........!..
+4111: ca ff 42 01 00 00 00 01 42 c9 f0 c9 f9 21 01 00  ..B.....B....!..
+4121: 00 01 01 82 a6 fe f0 cd 21 00 00 00 01 21 cd a6  ........!....!..
+4131: c9 ff 62 01 00 00 00 01 22 ed ed c9 f9 22 01 00  ..b....."...."..
+4141: 00 01 01 62 c9 ff ed ed 21 01 00 00 01 21 c9 a6  ...b....!....!..
+4151: ed fe 82 01 00 00 00 01 22 ed ed ca fe 42 01 00  ........"....B..
+4161: 00 01 01 42 c9 ff ed ed 21 01 00 00 01 21 a6 a6  ...B....!....!..
+4171: f5 f9 82 01 00 00 00 01 22 f5 c9 a6 ff 42 01 00  ........"....B..
+4181: 00 00 01 42 ed fa f1 f0 21 01 00 00 01 21 a6 a6  ...B....!....!..
+4191: fa f5 a2 01 00 00 00 01 21 fa c9 c6 ff 42 01 00  ........!....B..
+41a1: 00 00 01 42 ed f9 f1 f0 21 01 00 00 01 21 82 a6  ...B....!....!..
+41b1: ff f0 a6 01 00 00 00 01 21 f6 ca ca ff 42 01 00  ........!....B..
+41c1: 00 00 01 42 f1 f5 ed f5 21 01 00 00 01 21 82 c9  ...B....!....!..
+41d1: ff f5 c9 21 00 00 00 01 21 f1 a6 c9 ff 62 01 00  ...!....!....b..
+41e1: 00 00 01 42 ed ed c9 fa 22 01 00 00 01 01 62 c9  ...B....".....b.
+41f1: ff f5 c9 21 01 00 00 01 21 cd a6 ed fe 62 01 00  ...!....!....b..
+4201: 00 00 01 22 f0 e9 c9 ff 42 01 00 00 01 01 62 ed  ..."....B.....b.
+4211: ff f5 e9 21 01 00 00 01 21 c9 a6 f5 fa 82 01 00  ...!....!.......
+4221: 00 00 01 22 fa c9 ca ff 42 01 00 00 01 01 42 f1  ..."....B.....B.
+4231: ff f5 ed 21 01 00 00 01 21 a6 a6 fa fa 82 01 00  ...!....!.......
+4241: 00 00 01 21 ff c9 ca ff 42 01 00 00 00 01 42 f5  ...!....B.....B.
+4251: fe f6 f1 21 01 00 00 01 21 a6 c9 ff f5 a6 21 00  ...!....!.....!.
+4261: 00 00 01 21 fa ca ca ff 42 01 00 00 00 01 42 f5  ...!....B.....B.
+4271: f5 f5 fa 21 01 00 00 01 21 82 c9 ff f9 a6 21 00  ...!....!.....!.
+4281: 00 00 01 21 f0 a6 c9 ff 62 01 00 00 00 01 42 f0  ...!....b.....B.
+4291: ec ed ff 22 01 00 00 01 01 82 ed ff fa c9 21 01  ..."..........!.
+42a1: 00 00 01 21 ed a6 ed ff 62 01 00 00 00 01 22 f4  ...!....b.....".
+42b1: e9 c9 ff 22 01 00 00 01 01 62 f0 ff f9 c9 21 01  ...".....b....!.
+42c1: 00 00 01 21 cd a6 f0 ff 82 01 00 00 00 01 22 fa  ...!..........".
+42d1: c9 c9 ff 42 01 00 00 01 01 42 f5 ff fa ed 21 01  ...B.....B....!.
+42e1: 00 00 01 21 c9 ca f9 ff 82 01 00 00 00 01 21 ff  ...!..........!.
+42f1: ca ca ff 42 01 00 00 00 01 42 fa fe fe f5 21 01  ...B.....B....!.
+4301: 00 00 01 21 a6 c9 ff fa a2 21 00 00 00 01 21 fa  ...!.....!....!.
+4311: ca c9 ff 42 01 00 00 00 01 42 fa f9 f5 fa 21 01  ...B.....B....!.
+4321: 00 00 01 21 82 ed ff fa a6 21 00 00 00 01 21 f5  ...!.....!....!.
+4331: a6 c9 ff 42 01 00 00 00 01 42 f5 f0 ed ff 22 01  ...B.....B....".
+4341: 00 00 01 21 82 f5 ff ff a6 21 01 00 00 01 21 f5  ...!.....!....!.
+4351: ca ed ff 62 01 00 00 00 01 22 f9 ed c9 ff 22 01  ...b....."....".
+4361: 00 00 01 01 62 f9 ff fe c9 21 01 00 00 01 21 f1  ....b....!....!.
+4371: ca f0 ff 62 01 00 00 00 01 22 fe c9 c9 fe 42 01  ...b....."....B.
+4381: 00 00 01 01 62 f9 ff ff c9 21 01 00 00 01 21 cd  ....b....!....!.
+4391: c9 fa ff 82 01 00 00 00 01 22 ff c9 c9 ff 42 01  ........."....B.
+43a1: 00 00 00 01 42 ff fe ff f1 21 01 00 00 01 21 ca  ....B....!....!.
+43b1: c9 ff fe 82 21 00 00 00 01 21 fe ca c9 fe 42 01  ....!....!....B.
+43c1: 00 00 00 01 42 ff fa f9 fa 21 01 00 00 01 21 a6  ....B....!....!.
+43d1: f1 ff fe a2 21 00 00 00 01 21 fa ca c9 fe 42 01  ....!....!....B.
+43e1: 00 00 00 01 42 f9 f5 ed fa 22 01 00 00 01 21 82  ....B...."....!.
+43f1: fa ff ff a6 21 01 00 00 01 21 fa ca ed ff 62 01  ....!....!....b.
+4401: 00 00 00 01 42 fa ed e9 fa 22 01 00 00 01 01 62  ....B....".....b
+4411: fe ff fe ca 21 01 00 00 01 21 f5 c9 f0 ff 62 01  ....!....!....b.
+4421: 00 00 00 01 22 ff c9 c9 fe 42 01 00 00 01 01 62  ...."....B.....b
+4431: fe ff ff c9 21 01 00 00 01 21 ed c9 fa ff 82 01  ....!....!......
+4441: 00 00 00 01 22 ff c9 c9 ff 42 01 00 00 00 01 42  ...."....B.....B
+4451: ff ff ff ed 21 01 00 00 01 21 c9 ed ff ff 82 21  ....!....!.....!
+4461: 00 00 00 01 21 ff ca c9 fe 42 01 00 00 00 01 42  ....!....B.....B
+4471: ff ff f5 f5 22 01 00 00 01 21 a6 f0 ff ff 82 21  ...."....!.....!
+4481: 00 00 00 01 21 ff c9 c9 f9 42 01 00 00 00 01 42  ....!....B.....B
+4491: fe f5 f0 f5 22 01 00 00 01 21 82 fa ff ff a2 21  ...."....!.....!
+44a1: 01 00 00 01 21 ff c9 ed fa 62 01 00 00 00 01 42  ....!....b.....B
+44b1: ff ed ed f9 22 01 00 00 01 21 62 ff ff ff a6 21  ...."....!b....!
+44c1: 01 00 00 01 21 fa c9 f0 ff 62 01 00 00 00 01 22  ....!....b....."
+44d1: ff c9 c9 fe 42 01 00 00 01 01 62 ff fe ff ca 21  ....B.....b....!
+44e1: 01 00 00 01 21 f1 ed f5 ff 82 01 00 00 00 01 22  ....!.........."
+44f1: ff c9 c9 ff 42 01 00 00 01 01 42 ff ff fa c9 21  ....B.....B....!
+4501: 01 00 00 01 21 c9 ed fa ff 82 21 00 00 00 01 22  ....!.....!...."
+4511: ff c9 c9 fa 42 01 00 00 00 01 42 ff fa f5 ed 22  ....B.....B...."
+4521: 01 00 00 01 21 a6 f0 fe ff 82 21 00 00 00 01 21  ....!.....!....!
+4531: ff c9 c9 f5 42 01 00 00 00 01 42 ff f5 f0 f0 22  ....B.....B...."
+4541: 01 00 00 01 21 82 f9 ff ff a2 21 01 00 00 01 21  ....!.....!....!
+4551: ff c9 e9 f9 62 01 00 00 00 01 42 ff ed ed f5 22  ....b.....B...."
+4561: 01 00 00 01 21 82 ff ff ff a6 21 01 00 00 01 21  ....!.....!....!
+4571: fa ed ed fa 62 01 00 00 00 01 22 ff c9 ed fe 42  ....b....."....B
+4581: 01 00 00 01 01 62 ff fa ff a6 21 01 00 00 01 21  .....b....!....!
+4591: f5 f1 f4 fe 62 01 00 00 00 01 22 fa c9 ed ff 42  ....b....."....B
+45a1: 01 00 00 01 01 42 ff fa f9 c9 21 01 00 00 01 21  .....B....!....!
+45b1: c9 f1 f9 ff 82 21 00 00 00 01 22 fa c9 c9 fa 42  .....!...."....B
+45c1: 01 00 00 00 01 42 ff f5 f4 c9 22 01 00 00 01 21  .....B...."....!
+45d1: a6 f4 fa ff 82 21 00 00 00 01 21 fa c9 c9 f4 42  .....!....!....B
+45e1: 01 00 00 00 01 42 ff f1 f0 ed 22 01 00 00 01 21  .....B...."....!
+45f1: 82 f5 ff ff 82 21 01 00 00 01 21 fa ed e9 f4 62  .....!....!....b
+4601: 01 00 00 00 01 42 ff ed f0 f1 22 01 00 00 01 21  .....B...."....!
+4611: 82 fe ff ff a2 21 01 00 00 01 21 f6 f0 ed f9 62  .....!....!....b
+4621: 01 00 00 00 01 42 fe c9 f0 fa 42 01 00 00 01 21  .....B....B....!
+4631: 62 ff f9 fe a6 21 01 00 00 01 21 f1 f5 f0 fe 62  b....!....!....b
+4641: 01 00 00 00 01 22 f9 c9 f1 fa 42 01 00 00 01 01  ....."....B.....
+4651: 42 ff f5 f9 a6 21 01 00 00 01 21 c9 fa fa ff 82  B....!....!.....
+4661: 21 00 00 00 01 22 f5 c9 ed f5 42 01 00 00 00 01  !...."....B.....
+4671: 42 ff f0 f5 c9 22 01 00 00 01 21 a6 f5 fe ff 82  B...."....!.....
+4681: 21 00 00 00 01 22 f5 ed e9 f0 42 01 00 00 00 01  !...."....B.....
+4691: 42 ff ed f5 c9 22 01 00 00 01 21 82 f9 ff ff 82  B...."....!.....
+46a1: 21 01 00 00 01 21 f1 f1 e9 f4 42 01 00 00 00 01  !....!....B.....
+46b1: 42 fe ed f5 ed 42 01 00 00 01 21 82 fe ff ff 82  B....B....!.....
+46c1: 21 01 00 00 01 21 f1 f5 ed fa 62 01 00 00 00 01  !....!....b.....
+46d1: 42 fa c9 f5 f1 42 01 00 00 01 21 62 ff fa ff a2  B....B....!b....
+46e1: 21 01 00 00 01 21 cd fa f1 ff 62 01 00 00 00 01  !....!....b.....
+46f1: 22 f5 c9 f5 f1 42 01 00 00 01 01 42 ff f5 fe a6  "....B.....B....
+4701: 21 01 00 00 01 21 ca fe fa ff 62 21 00 00 00 01  !....!....b!....
+4711: 22 f0 ed f1 f0 42 01 00 00 00 01 42 ff f0 fa c6  "....B.....B....
+4721: 22 01 00 00 01 21 a6 f9 ff ff 82 21 01 00 00 01  "....!.....!....
+4731: 22 f0 ed ed f0 42 01 00 00 00 01 42 ff ed fa c9  "....B.....B....
+4741: 22 01 00 00 01 21 82 fa ff ff 82 21 01 00 00 01  "....!.....!....
+4751: 21 ed f5 ed f5 42 01 00 00 00 01 42 ff e9 fa c9  !....B.....B....
+4761: 42 01 00 00 01 21 82 ff ff ff 82 21 01 00 00 01  B....!.....!....
+4771: 21 cd fa ed fa 62 01 00 00 00 01 42 fa c9 fe ed  !....b.....B....
+4781: 42 01 00 00 01 21 62 ff fe ff a2 21 01 00 00 01  B....!b....!....
+4791: 21 c9 fe f1 ff 62 01 00 00 00 01 42 f0 e9 fa ed  !....b.....B....
+47a1: 42 01 00 00 01 21 62 ff f9 ff a6 21 01 00 00 01  B....!b....!....
+47b1: 21 a6 ff fa fe 62 21 00 00 00 01 22 ed ed f0 ed  !....b!...."....
+47c1: 42 01 00 00 01 01 42 ff f0 fe a6 22 01 00 00 01  B.....B...."....
+47d1: 21 a2 fe ff ff 82 21 01 00 00 01 22 ed f0 ed ed  !.....!...."....
+47e1: 42 01 00 00 00 01 42 ff ed ff a6 22 01 00 00 01  B.....B...."....
+47f1: 21 82 ff ff ff 82 21 01 00 00 01 22 c9 fa ed f1  !.....!...."....
+4801: 42 01 00 00 00 01 42 ff ed ff c9 42 01 00 00 01  B.....B....B....
+4811: 21 82 ff ff fe 82 21 01 00 00 01 21 c9 ff ed fa  !.....!....!....
+4821: 62 01 00 00 00 01 42 fa e9 ff c9 42 01 00 00 01  b.....B....B....
+4831: 21 62 ff ff ff 82 21 01 00 00 01 21 a6 ff f0 fa  !b....!....!....
+4841: 62 21 00 00 00 01 42 f0 ed fa c9 42 01 00 00 01  b!....B....B....
+4851: 21 62 ff fa ff a2 21 01 00 00 01 21 a6 ff fa fe  !b....!....!....
+4861: 62 21 00 00 00 01 22 ed ec f0 c9 42 01 00 00 01  b!...."....B....
+4871: 21 42 ff f1 ff a6 22 01 00 00 01 21 82 ff ff ff  !B...."....!....
+4881: 82 21 01 00 00 01 22 c9 f4 ec ed 42 01 00 00 00  .!...."....B....
+4891: 01 42 ff ed ff a6 22 01 00 00 01 21 82 ff ff fe  .B...."....!....
+48a1: 82 21 01 00 00 01 22 c9 fa ec ed 62 01 00 00 00  .!...."....b....
+48b1: 01 42 fe ed ff a6 42 01 00 00 01 21 82 ff ff fa  .B....B....!....
+48c1: 82 21 01 00 00 01 22 ca ff ec f5 62 01 00 00 00  .!...."....b....
+48d1: 01 42 f9 ed ff ca 42 01 00 00 01 21 62 fe ff fe  .B....B....!b...
+48e1: 82 21 01 00 00 01 21 a6 ff f0 f5 62 21 00 00 00  .!....!....b!...
+48f1: 01 42 f0 f0 fa ca 42 01 00 00 01 21 62 fa fa ff  .B....B....!b...
+4901: 82 22 01 00 00 01 21 a2 ff fa fa 62 21 00 00 00  ."....!....b!...
+4911: 01 42 ed f5 f4 c9 42 01 00 00 01 21 42 ff f5 ff  .B....B....!B...
+4921: a2 22 01 00 00 01 21 82 ff fe ff 82 21 01 00 00  ."....!.....!...
+4931: 01 22 c9 f5 f0 c9 42 01 00 00 00 01 42 ff ec ff  ."....B.....B...
+4941: a6 22 01 00 00 01 21 82 ff ff fa 82 21 01 00 00  ."....!.....!...
+4951: 01 22 ca f9 f0 ed 62 01 00 00 00 01 42 fe ed ff  ."....b.....B...
+4961: a6 42 01 00 00 01 21 62 ff ff f9 82 21 01 00 00  .B....!b....!...
+4971: 01 22 a6 fe f0 ed 62 01 00 00 00 01 42 f5 ec fe  ."....b.....B...
+4981: a6 42 01 00 00 01 21 62 fa fe f9 82 21 01 00 00  .B....!b....!...
+4991: 01 21 a6 ff f0 f0 62 21 00 00 00 01 42 ed f5 f9  .!....b!....B...
+49a1: a6 42 01 00 00 01 21 62 f9 f9 fe 82 22 01 00 00  .B....!b...."...
+49b1: 01 21 82 ff f5 f5 62 21 00 00 00 01 42 c9 fa f5  .!....b!....B...
+49c1: ca 42 01 00 00 01 21 42 fe f0 ff a2 22 01 00 00  .B....!B...."...
+49d1: 01 21 82 ff fe fa 82 21 01 00 00 01 42 c9 fa f5  .!.....!....B...
+49e1: c9 42 01 00 00 00 21 42 ff ec ff a2 42 01 00 00  .B....!B....B...
+49f1: 01 21 82 ff ff f5 82 21 01 00 00 01 22 a6 fa f5  .!.....!...."...
+4a01: c9 62 01 00 00 00 01 42 ff ec ff a2 42 01 00 00  .b.....B....B...
+4a11: 01 21 62 fa ff f4 82 21 01 00 00 01 22 a6 fe f0  .!b....!...."...
+4a21: c9 62 01 00 00 00 01 42 f5 f1 ff a6 42 01 00 00  .b.....B....B...
+4a31: 01 21 62 f5 f9 fa 82 21 01 00 00 01 22 a2 ff f0  .!b....!...."...
+4a41: ed 62 21 00 00 00 01 42 ed f9 fe a6 42 01 00 00  .b!....B....B...
+4a51: 01 21 62 f5 f5 ff 82 22 01 00 00 01 21 82 ff f5  .!b...."....!...
+4a61: f1 62 21 00 00 00 01 42 c9 fe fa a6 42 01 00 00  .b!....B....B...
+4a71: 01 21 42 fa f0 ff 82 22 01 00 00 01 21 82 ff fe  .!B...."....!...
+4a81: f5 82 21 01 00 00 01 42 ca fe fa ca 62 01 00 00  ..!....B....b...
+4a91: 01 21 42 fe f0 ff a2 42 01 00 00 01 21 82 ff ff  .!B....B....!...
+4aa1: f0 82 21 01 00 00 01 42 a6 fe fa c9 62 01 00 00  ..!....B....b...
+4ab1: 00 01 42 ff f0 ff a2 42 01 00 00 01 21 62 fa ff  ..B....B....!b..
+4ac1: f0 82 21 01 00 00 01 22 a2 ff f0 c9 62 01 00 00  ..!...."....b...
+4ad1: 00 01 42 f5 f5 ff a2 42 01 00 00 01 21 62 f5 fa  ..B....B....!b..
+4ae1: fa 82 21 01 00 00 01 22 82 ff f0 c9 62 21 00 00  ..!...."....b!..
+4af1: 00 01 42 ed fe ff a6 42 01 00 00 01 21 62 f0 f5  ..B....B....!b..
+4b01: fe 82 22 01 00 00 01 22 82 ff f5 ed 82 21 00 00  .."....".....!..
+4b11: 00 01 42 c9 ff ff a6 62 01 00 00 01 21 62 f5 f0  ..B....b....!b..
+4b21: ff 82 22 01 00 00 01 21 82 ff ff ed 82 21 01 00  .."....!.....!..
+4b31: 00 01 42 a6 ff ff a6 62 01 00 00 01 21 42 f9 f0  ..B....b....!B..
+4b41: ff a2 42 01 00 00 01 21 82 ff ff ed 82 21 01 00  ..B....!.....!..
+4b51: 00 01 42 a6 ff fa ca 62 01 00 00 00 21 42 fa f4  ..B....b....!B..
+4b61: fe a2 42 01 00 00 01 21 62 fa ff f0 82 21 01 00  ..B....!b....!..
+4b71: 00 01 42 a2 ff f4 ca 62 01 00 00 00 01 42 f5 f9  ..B....b.....B..
+4b81: ff a2 42 01 00 00 01 21 62 f4 fe f5 82 22 01 00  ..B....!b...."..
+4b91: 00 01 22 82 ff f4 c9 82 21 00 00 00 01 42 cd ff  ..".....!....B..
+4ba1: ff a6 42 01 00 00 01 21 62 f0 f5 f9 82 22 01 00  ..B....!b...."..
+4bb1: 00 01 22 82 ff f5 c9 82 21 00 00 00 01 42 c9 ff  ..".....!....B..
+4bc1: ff a6 62 01 00 00 01 21 62 f0 f0 fe 82 42 01 00  ..b....!b....B..
+4bd1: 00 01 22 82 ff fe c9 82 21 01 00 00 01 42 a6 ff  ..".....!....B..
+4be1: ff a6 62 01 00 00 01 21 62 f0 f5 fe a2 42 01 00  ..b....!b....B..
+4bf1: 00 01 21 82 fe ff e9 82 21 01 00 00 01 42 a2 ff  ..!.....!....B..
+4c01: fa a6 62 01 00 00 00 21 42 f1 f9 fa a2 42 01 00  ..b....!B....B..
+4c11: 00 01 21 62 f9 ff ed 82 21 01 00 00 01 42 a2 ff  ..!b....!....B..
+4c21: f9 ca 82 01 00 00 00 01 42 ed fa ff a2 42 01 00  ........B....B..
+4c31: 00 01 21 62 f0 fa f0 82 22 01 00 00 01 42 82 fa  ..!b...."....B..
+4c41: f5 ca 82 21 00 00 00 01 42 c9 ff ff a6 62 01 00  ...!....B....b..
+4c51: 00 01 21 62 ed f5 f5 82 22 01 00 00 01 22 82 fe  ..!b...."...."..
+4c61: f5 c9 82 21 00 00 00 01 42 ca ff ff a6 62 01 00  ...!....B....b..
+4c71: 00 01 21 62 ed f4 f9 a2 42 01 00 00 01 22 82 ff  ..!b....B...."..
+4c81: fa c9 82 21 01 00 00 01 42 a6 ff ff a6 82 01 00  ...!....B.......
+4c91: 00 01 21 62 ed f9 f9 a2 42 01 00 00 01 22 82 fe  ..!b....B...."..
+4ca1: ff c9 82 21 01 00 00 01 42 a2 ff fe a6 82 01 00  ...!....B.......
+4cb1: 00 00 21 62 ed fe f9 a2 42 01 00 00 01 21 82 f5  ..!b....B....!..
+4cc1: ff c9 82 21 01 00 00 01 42 82 fe fe a6 82 01 00  ...!....B.......
+4cd1: 00 00 21 42 c9 ff fe a6 42 01 00 00 01 21 62 ed  ..!B....B....!b.
+4ce1: f9 ed 82 22 01 00 00 01 42 82 f9 fa ca 82 21 00  ..."....B.....!.
+4cf1: 00 00 01 42 c9 ff ff a6 62 01 00 00 01 21 62 ed  ...B....b....!b.
+4d01: f4 ed a2 22 01 00 00 01 42 82 fa f5 ca 82 21 00  ..."....B.....!.
+4d11: 00 00 01 42 a6 ff ff a6 62 01 00 00 01 21 62 c9  ...B....b....!b.
+4d21: f5 f0 a2 42 01 00 00 01 22 82 ff fa c9 82 21 01  ...B....".....!.
+4d31: 00 00 01 42 a6 ff ff a6 82 01 00 00 01 21 62 c9  ...B.........!b.
+4d41: fa f0 a6 42 01 00 00 01 22 82 fe ff c9 82 21 01  ...B....".....!.
+4d51: 00 00 01 42 a2 ff ff a6 82 01 00 00 01 21 62 c9  ...B.........!b.
+4d61: ff f5 a6 42 01 00 00 01 22 82 f5 ff c9 82 21 01  ...B....".....!.
+4d71: 00 00 01 42 82 fa ff a6 82 21 00 00 00 21 62 c9  ...B.....!...!b.
+4d81: ff fa a6 62 01 00 00 01 21 82 ed fa c9 a2 22 01  ...b....!.....".
+4d91: 00 00 01 42 82 f5 fe ca 82 21 00 00 00 21 62 a6  ...B.....!...!b.
+4da1: ff fe a6 62 01 00 00 01 21 62 c9 f5 ed a2 42 01  ...b....!b....B.
+4db1: 00 00 01 42 82 f5 f9 ca a2 21 00 00 00 01 62 a6  ...B.....!....b.
+4dc1: ff fe a6 82 01 00 00 01 21 62 c9 fa ed a6 42 01  ........!b....B.
+4dd1: 00 00 01 42 82 fa fa c9 a2 21 01 00 00 01 42 a2  ...B.....!....B.
+4de1: ff ff a6 82 01 00 00 01 21 62 c9 ff ec a6 42 01  ........!b....B.
+4df1: 00 00 01 22 82 fa ff c9 a2 21 01 00 00 01 42 a2  ...".....!....B.
+4e01: ff ff a6 a2 01 00 00 01 21 62 ca ff f0 a6 42 01  ........!b....B.
+4e11: 00 00 01 22 82 f1 ff c9 a2 21 01 00 00 01 42 82  ...".....!....B.
+4e21: fa ff a6 a6 21 00 00 00 21 62 a6 ff f5 ca 62 01  ....!...!b....b.
+4e31: 00 00 01 22 82 ed f9 c9 a6 22 01 00 00 01 42 82  ..."....."....B.
+4e41: f0 ff ca a6 21 00 00 00 21 62 a6 ff f9 ca 82 01  ....!...!b......
+4e51: 00 00 01 21 82 c9 fa c9 a6 42 01 00 00 01 42 82  ...!.....B....B.
+4e61: f0 fe c9 a6 21 00 00 00 01 62 a6 fe f9 a6 82 01  ....!....b......
+4e71: 00 00 01 21 82 c9 ff ed a6 42 01 00 00 01 42 82  ...!.....B....B.
+4e81: f1 fe c9 a6 21 01 00 00 01 62 a2 ff fe a6 a6 01  ....!....b......
+4e91: 00 00 01 21 82 ca ff ed ca 42 01 00 00 01 42 82  ...!.....B....B.
+4ea1: f1 ff c9 a6 21 01 00 00 01 62 a2 fe ff c6 a6 01  ....!....b......
+4eb1: 00 00 01 21 82 a6 ff ec c9 62 01 00 00 01 22 82  ...!.....b....".
+4ec1: ed fe c9 a6 22 01 00 00 01 42 a2 f5 ff ca a6 21  ...."....B.....!
+4ed1: 00 00 00 21 82 a6 ff f0 c9 62 01 00 00 01 22 82  ...!.....b....".
+4ee1: c9 fa c9 a6 22 01 00 00 01 42 82 f0 ff c9 a6 21  ...."....B.....!
+4ef1: 00 00 00 21 62 a6 fe f0 c9 82 01 00 00 01 21 82  ...!b.........!.
+4f01: c9 fe c9 a6 42 01 00 00 01 42 82 ed ff c9 a6 21  ....B....B.....!
+4f11: 00 00 00 01 62 a2 f9 f5 c9 a6 01 00 00 01 21 82  ....b.........!.
+4f21: ca ff ed c9 42 01 00 00 01 42 82 ed fe c9 a6 21  ....B....B.....!
+4f31: 01 00 00 01 62 a2 fa f9 ca a6 01 00 00 01 21 82  ....b.........!.
+4f41: a6 ff ed c9 42 01 00 00 01 42 82 ed ff c9 a6 21  ....B....B.....!
+4f51: 01 00 00 01 62 a2 fa fa ca c9 01 00 00 01 21 82  ....b.........!.
+4f61: a6 ff ec ed 62 01 00 00 01 42 82 c9 ff c9 a6 22  ....b....B....."
+4f71: 01 00 00 01 62 a2 f5 fe c9 c9 21 00 00 00 21 82  ....b.....!...!.
+4f81: a6 ff ec ed 82 01 00 00 01 22 82 c9 fe c9 a6 22  ........."....."
+4f91: 01 00 00 01 42 a2 ed ff c9 c9 21 00 00 00 21 82  ....B.....!...!.
+4fa1: a6 fa f0 cd 82 01 00 00 01 22 82 ca ff e9 ca 42  .........".....B
+4fb1: 01 00 00 01 42 a2 ed ff c9 c9 21 00 00 00 21 82  ....B.....!...!.
+4fc1: a2 f5 f0 c9 a6 01 00 00 01 21 82 a6 ff ed c9 42  .........!.....B
+4fd1: 01 00 00 01 42 a2 e9 ff ed ca 21 01 00 00 01 82  ....B.....!.....
+4fe1: a2 f5 f4 c9 c9 01 00 00 01 21 82 a6 ff ed ed 42  .........!.....B
+4ff1: 01 00 00 01 42 a2 c9 ff ed ca 21 01 00 00 01 62  ....B.....!....b
+5001: a2 f5 f5 c9 ed 01 00 00 01 21 82 a6 fa ec f1 62  .........!.....b
+5011: 01 00 00 01 42 82 c9 ff c9 ca 22 01 00 00 01 62  ....B....."....b
+5021: a2 f1 f9 c9 f1 21 00 00 01 21 82 a6 fa f0 f5 82  .....!...!......
+5031: 01 00 00 01 22 82 c9 ff e9 c9 22 01 00 00 01 62  ...."....."....b
+5041: a2 ed fe ed ed 21 00 00 00 21 82 a6 f9 f0 ed a2  .....!...!......
+5051: 01 00 00 01 22 82 ca ff ed c9 42 01 00 00 01 42  ....".....B....B
+5061: a2 c9 ff ed c9 21 00 00 00 21 82 a6 f0 f0 ed a6  .....!...!......
+5071: 01 00 00 01 22 82 a6 ff f0 ed 42 01 00 00 01 42  ....".....B....B
+5081: a2 c9 ff f1 c9 21 01 00 00 01 82 a6 f0 f4 c9 cd  .....!..........
+5091: 01 00 00 01 21 a2 a6 fe f0 f1 42 01 00 00 01 42  ....!.....B....B
+50a1: a2 c9 ff ed c9 21 01 00 00 01 82 a6 f0 f5 c9 f5  .....!..........
+50b1: 01 00 00 01 21 a2 a6 f9 f0 fa 62 01 00 00 01 42  ....!.....b....B
+50c1: a2 c9 ff ed c9 22 01 00 00 01 82 a6 ed f9 ed f5  ....."..........
+50d1: 21 00 00 01 21 a2 a6 f5 f0 fa 82 01 00 00 01 42  !...!..........B
+50e1: a2 ca ff ed c9 22 01 00 00 01 62 a6 e9 fe ed f1  ....."....b.....
+50f1: 21 00 00 00 21 a6 a6 f5 f5 f1 a6 01 00 00 01 22  !...!.........."
+5101: a2 ca fe f0 ed 42 01 00 00 01 62 a6 c9 ff f5 ed  .....B....b.....
+5111: 21 00 00 00 21 a6 a6 f0 f5 ed c9 01 00 00 01 22  !...!.........."
+5121: a2 a6 fa f5 ed 42 01 00 00 01 42 a6 c9 ff f5 ed  .....B....B.....
+5131: 21 01 00 00 21 a2 a6 ec f5 ed ed 01 00 00 01 21  !...!..........!
+5141: a6 a6 f9 f5 f5 62 01 00 00 01 42 a6 c9 ff f1 c9  .....b....B.....
+5151: 21 01 00 00 01 82 a6 ed fa ed fa 01 00 00 01 21  !..............!
+5161: a6 a6 f4 f4 fe 62 01 00 00 01 42 a6 c9 ff ec c9  .....b....B.....
+5171: 22 01 00 00 01 82 a6 ed fe ed fe 21 00 00 01 21  "..........!...!
+5181: a6 a6 f0 f5 fe 82 01 00 00 01 42 a6 c9 ff f0 ed  ..........B.....
+5191: 22 01 00 00 01 82 a6 c9 ff f0 f5 21 00 00 00 21  "..........!...!
+51a1: a6 a6 f0 fa f5 a6 01 00 00 01 42 a6 ca fe f0 ed  ..........B.....
+51b1: 42 01 00 00 01 62 ca c9 ff fa f0 21 00 00 00 21  B....b.....!...!
+51c1: a6 a6 ec fa f0 c9 01 00 00 01 22 a6 ca f9 fa f0  ..........".....
+51d1: 42 01 00 00 01 62 ca c9 ff fe f1 21 01 00 00 21  B....b.....!...!
+51e1: a6 a6 ec fa ed f1 01 00 00 01 22 a6 ca f5 fa f5  ..........".....
+51f1: 62 01 00 00 01 42 ca c9 ff f5 ed 21 01 00 00 01  b....B.....!....
+5201: a6 ca ed ff ed fa 01 00 00 01 21 ca ca f4 f9 ff  ..........!.....
+5211: 62 01 00 00 01 42 ca c9 ff f0 ed 22 01 00 00 01  b....B....."....
+5221: 82 c9 ed ff f0 ff 21 00 00 01 21 c9 c6 f0 f9 ff  ......!...!.....
+5231: 82 01 00 00 01 42 ca c9 ff f0 ed 42 01 00 00 01  .....B.....B....
+5241: 82 c9 e9 ff f5 fa 21 00 00 00 21 c9 c6 f0 ff fa  ......!...!.....
+5251: a6 01 00 00 01 42 ca c9 ff f5 f1 42 01 00 00 01  .....B.....B....
+5261: 82 c9 c9 ff fa fa 21 00 00 00 21 c9 ca f0 ff f5  ......!...!.....
+5271: c9 01 00 00 01 22 ca c9 fe fe f5 42 01 00 00 01  .....".....B....
+5281: 62 c9 c9 ff ff f5 21 01 00 00 21 c9 ca ec ff f0  b.....!...!.....
+5291: f1 01 00 00 01 22 ca c9 fa ff f9 62 01 00 00 01  .....".....b....
+52a1: 62 c9 c9 ff fa f0 21 01 00 00 01 a6 c9 ed ff f0  b.....!.........
+52b1: fa 01 00 00 01 21 c9 c9 f9 fa fe 62 01 00 00 01  .....!.....b....
+52c1: 42 c9 c9 ff f5 ec 22 01 00 00 01 a6 c9 ed ff f5  B.....".........
+52d1: ff 21 00 00 01 21 cd c9 f5 fa ff 82 01 00 00 01  .!...!..........
+52e1: 42 c9 c9 ff f5 f0 42 01 00 00 01 82 cd ed ff f9  B.....B.........
+52f1: ff 21 00 00 00 21 ed c9 f5 ff fe a6 01 00 00 01  .!...!..........
+5301: 42 c9 c9 ff fa f5 42 01 00 00 01 82 ed ed fe fe  B.....B.........
+5311: ff 21 00 00 00 21 ed c9 f5 ff f5 c9 01 00 00 01  .!...!..........
+5321: 42 c9 c9 ff ff fa 42 01 00 00 01 82 ed ed fe ff  B.....B.........
+5331: fa 21 01 00 00 21 cd c9 f0 ff f0 f1 01 00 00 01  .!...!..........
+5341: 22 c9 c9 ff ff fa 62 01 00 00 01 62 ed c9 ff fe  ".....b....b....
+5351: f0 21 01 00 00 21 c9 cd f0 ff f0 fa 01 00 00 01  .!...!..........
+5361: 22 ed c9 fe fe fe 62 01 00 00 01 62 f1 c9 fe f5  ".....b....b....
+5371: f0 22 01 00 00 01 a6 ed f0 ff fa ff 21 00 00 01  ."..........!...
+5381: 21 f1 c9 fa fe ff 82 01 00 00 01 42 ed ed fe f9  !..........B....
+5391: f4 42 01 00 00 01 a2 f1 f0 fa fe ff 21 00 00 01  .B..........!...
+53a1: 21 f5 c9 fa ff fe a6 01 00 00 01 42 ed ed ff fe  !..........B....
+53b1: fa 42 01 00 00 01 82 f1 f0 f9 fe ff 21 00 00 00  .B..........!...
+53c1: 21 f5 c9 fa ff f5 c9 01 00 00 01 42 c9 ed ff ff  !..........B....
+53d1: ff 42 01 00 00 01 82 f0 ed fe ff fa 21 01 00 00  .B..........!...
+53e1: 21 f1 c9 f5 ff f4 ed 01 00 00 01 22 e9 ed ff ff  !.........."....
+53f1: fe 62 01 00 00 01 62 f5 ed ff fe f5 21 01 00 00  .b....b.....!...
+5401: 21 cd ed f5 ff f5 f5 01 00 00 01 22 ed ed ff ff  !.........."....
+5411: fe 62 01 00 00 01 62 f5 ed fe f9 f5 22 01 00 00  .b....b....."...
+5421: 01 ca f5 f5 fa fa fa 21 00 00 01 21 f5 ed fe ff  .......!...!....
+5431: ff 82 01 00 00 01 42 f5 ed fa fa f5 22 01 00 00  ......B....."...
+5441: 01 a6 fa f5 f9 ff ff 21 00 00 01 21 fa ed ff ff  .......!...!....
+5451: fe a6 01 00 00 01 42 ed f1 fe ff fa 42 01 00 00  ......B.....B...
+5461: 01 a2 f5 f5 f9 ff ff 21 00 00 00 21 fe ed ff ff  .......!...!....
+5471: f5 ca 01 00 00 01 42 ed f1 ff ff ff 42 01 00 00  ......B.....B...
+5481: 01 82 f4 f5 ff ff fe 21 01 00 00 21 f5 ed fa ff  .......!...!....
+5491: f9 ed 01 00 00 01 42 ed f0 ff ff ff 62 01 00 00  ......B.....b...
+54a1: 01 82 fa f1 ff fe f9 21 01 00 00 21 ed f1 f9 fa  .......!...!....
+54b1: f9 f0 01 00 00 01 22 f0 f0 ff ff ff 62 01 00 00  ......".....b...
+54c1: 01 62 fe f0 fe fe fa 22 01 00 00 01 c9 fa fa f9  .b....."........
+54d1: fa f5 21 00 00 01 22 fa f1 ff ff ff 82 01 00 00  ..!...".........
+54e1: 01 62 fa f0 f9 ff fa 22 01 00 00 01 a6 fe fe f4  .b....."........
+54f1: ff fa 21 00 00 01 21 ff f1 ff ff fe a6 01 00 00  ..!...!.........
+5501: 01 42 f0 fa f9 ff fa 42 01 00 00 01 a6 f9 fa f9  .B.....B........
+5511: ff ff 21 00 00 00 21 ff ed ff ff f9 ca 01 00 00  ..!...!.........
+5521: 01 42 ec fa fe ff fe 42 01 00 00 01 a2 f5 fa ff  .B.....B........
+5531: ff ff 21 01 00 00 21 f5 ed fe fe fa c9 01 00 00  ..!...!.........
+5541: 01 42 ec f5 ff ff ff 62 01 00 00 01 82 fe f5 ff  .B.....b........
+5551: ff fe 21 01 00 00 21 ed f5 f9 f9 fe f0 01 00 00  ..!...!.........
+5561: 01 22 f5 f9 ff ff ff 62 01 00 00 01 82 ff f0 fe  .".....b........
+5571: ff ff 22 01 00 00 21 c9 fa fe f4 fe f4 21 00 00  .."...!......!..
+5581: 01 22 fa fa ff fe ff 82 01 00 00 01 62 fa f5 f5  ."..........b...
+5591: ff ff 22 01 00 00 01 c9 ff ff f4 ff f9 21 00 00  .."..........!..
+55a1: 01 21 ff f5 ff fa fe a6 01 00 00 01 62 f0 fe f5  .!..........b...
+55b1: ff fe 42 01 00 00 01 a6 fa fe f9 ff fe 21 00 00  ..B..........!..
+55c1: 00 21 fe f0 ff fa fe ca 01 00 00 01 42 f0 fe fa  .!..........B...
+55d1: ff ff 42 01 00 00 01 a6 f9 ff ff ff ff 21 01 00  ..B..........!..
+55e1: 00 21 f5 f0 ff f9 ff c9 01 00 00 01 42 f0 f9 fa  .!..........B...
+55f1: ff ff 42 01 00 00 01 a2 ff fa ff ff ff 21 01 00  ..B..........!..
+5601: 00 21 f0 f5 fe f5 ff f0 01 00 00 01 42 f5 fe fe  .!..........B...
+5611: ff ff 62 01 00 00 01 82 ff f4 fe ff ff 22 01 00  ..b.........."..
+5621: 00 21 ed fe ff f0 ff f5 21 00 00 01 22 fe ff ff  .!......!..."...
+5631: fe ff 82 01 00 00 01 82 fa f9 f5 ff ff 22 01 00  ............."..
+5641: 00 01 c9 ff ff f5 ff fa 21 00 00 01 21 ff f9 ff  ........!...!...
+5651: f9 ff a2 01 00 00 01 62 f4 ff f4 fe ff 42 01 00  .......b.....B..
+5661: 00 01 c9 fe ff fa ff ff 21 00 00 00 21 fe f0 ff  ........!...!...
+5671: f5 ff a6 01 00 00 01 42 f4 ff f5 fe ff 42 01 00  .......B.....B..
+5681: 00 01 ca fa ff ff ff ff 21 01 00 00 21 f5 f0 ff  ........!...!...
+5691: f0 ff c9 01 00 00 01 42 f5 fe f5 ff ff 42 01 00  .......B.....B..
+56a1: 00 01 a6 ff f9 ff ff ff 21 01 00 00 21 f0 f5 ff  ........!...!...
+56b1: f0 ff f1 01 00 00 01 42 f9 ff fa ff ff 62 01 00  .......B.....b..
+56c1: 00 01 82 ff f5 fe fe ff 22 01 00 00 21 ed fa ff  ........"...!...
+56d1: f0 ff fa 01 00 00 01 22 fe ff ff fe ff 82 01 00  ......."........
+56e1: 00 01 82 fa f9 f9 fa ff 22 01 00 00 01 ed ff ff  ........".......
+56f1: f5 ff ff 21 00 00 01 21 ff f9 ff f5 ff a2 01 00  ...!...!........
+5701: 00 01 62 f5 ff f0 fa ff 42 01 00 00 01 ed ff ff  ..b.....B.......
+5711: fe ff ff 21 00 00 00 21 fa f0 ff f0 ff a6 01 00  ...!...!........
+5721: 00 01 42 f9 ff f0 fe ff 42 01 00 00 01 c9 fe fe  ..B.....B.......
+5731: ff ff fe 21 01 00 00 21 f5 f0 ff ec ff cd 01 00  ...!...!........
+5741: 00 01 42 fa fe f4 ff ff 42 01 00 00 01 ca ff fa  ..B.....B.......
+5751: ff ff fa 21 01 00 00 21 f5 f4 ff ec ff f5 01 00  ...!...!........
+5761: 00 01 42 fa ff fa fa ff 62 01 00 00 01 a6 ff fa  ..B.....b.......
+5771: ff fe fe 21 01 00 00 21 f5 fa ff f0 fe fe 01 00  ...!...!........
+5781: 00 01 22 ff fe ff fa ff 82 01 00 00 01 82 f9 fa  ..".............
+5791: fa f9 fa 22 01 00 00 01 f5 ff ff f5 fe ff 21 00  ..."..........!.
+57a1: 00 01 22 ff f9 fe f1 fe 82 01 00 00 01 62 f9 fe  .."..........b..
+57b1: f0 f5 fa 42 01 00 00 01 f1 ff ff fe ff ff 21 00  ...B..........!.
+57c1: 00 00 21 fa f5 fa ed fe a6 01 00 00 01 62 fe ff  ..!..........b..
+57d1: f0 fa fe 42 01 00 00 01 ed fe ff ff ff fa 21 00  ...B..........!.
+57e1: 00 00 21 fa f9 fa ed fe c9 01 00 00 01 42 ff ff  ..!..........B..
+57f1: f0 fa ff 42 01 00 00 01 c9 ff ff ff ff f5 21 01  ...B..........!.
+5801: 00 00 21 fa f9 fe ed fe f5 01 00 00 01 42 ff ff  ..!..........B..
+5811: f5 f5 ff 62 01 00 00 01 a6 fe ff ff ff f9 21 01  ...b..........!.
+5821: 00 00 21 fa f9 ff f0 f9 fa 01 00 00 01 22 ff fe  ..!.........."..
+5831: fa f1 ff 82 01 00 00 01 82 fa fe fa f9 f9 22 01  ..............".
+5841: 00 00 01 fa fe ff f4 fa ff 21 00 00 01 22 ff f9  .........!..."..
+5851: f9 ed fe 82 01 00 00 01 82 fe ff f0 f4 f9 42 01  ..............B.
+5861: 00 00 01 fa ff ff fa ff fa 21 00 00 00 21 ff fa  .........!...!..
+5871: f9 ed f9 a6 01 00 00 01 62 ff ff ec f5 fe 42 01  ........b.....B.
+5881: 00 00 01 f1 ff ff ff fe f5 21 00 00 00 21 fe fe  .........!...!..
+5891: f9 ed f9 c9 01 00 00 01 42 ff ff ec f5 ff 42 01  ........B.....B.
+58a1: 00 00 01 cd ff ff ff fe f0 21 01 00 00 21 ff fa  .........!...!..
+58b1: fe ed f9 ed 01 00 00 01 42 ff ff f0 f0 ff 62 01  ........B.....b.
+58c1: 00 00 01 ca fe ff ff ff f0 21 01 00 00 21 fe fa  .........!...!..
+58d1: ff f0 f5 f5 01 00 00 01 42 ff fe f1 ed ff 62 01  ........B.....b.
+58e1: 00 00 01 a6 fe ff fa fa f4 22 01 00 00 01 fe fe  ........."......
+58f1: ff f4 fa fa 21 00 00 01 22 ff fa f0 ed ff 82 01  ....!...".......
+5901: 00 00 01 82 ff ff f0 f0 fa 22 01 00 00 01 fe ff  ........."......
+5911: ff f9 ff f5 21 00 00 00 21 ff fe f4 c9 f9 a6 01  ....!...!.......
+5921: 00 00 01 62 ff ff ec f0 ff 42 01 00 00 01 f5 ff  ...b.....B......
+5931: ff ff fe f0 21 00 00 00 21 ff ff f9 e9 f4 a6 01  ....!...!.......
+5941: 00 00 01 42 ff ff ed ed ff 42 01 00 00 01 ed ff  ...B.....B......
+5951: ff ff fa ec 21 01 00 00 21 ff ff ff ed f0 c9 01  ....!...!.......
+5961: 00 00 01 42 ff ff ed ed fe 42 01 00 00 01 c9 ff  ...B.....B......
+5971: ff fe ff f0 21 01 00 00 21 ff ff ff f5 f4 ed 01  ....!...!.......
+5981: 00 00 01 42 fe ff ed c9 ff 62 01 00 00 01 a6 ff  ...B.....b......
+5991: ff f9 fa f5 22 01 00 00 01 ff ff ff fa fa f1 21  ...."..........!
+59a1: 00 00 01 22 fe ff ec c9 ff 82 01 00 00 01 82 ff  ..."............
+59b1: ff f0 f0 fa 22 01 00 00 01 ff ff ff fa ff ed 21  ...."..........!
+59c1: 00 00 00 21 ff ff f0 c9 fa 82 01 00 00 01 62 ff  ...!..........b.
+59d1: ff ec ed ff 42 01 00 00 01 fa ff fa fe fa ed 21  ....B..........!
+59e1: 00 00 00 21 ff ff f9 e9 f4 a6 01 00 00 01 42 ff  ...!..........B.
+59f1: ff ed e9 ff 42 01 00 00 01 f5 ff fe ff f9 ed 21  ....B..........!
+5a01: 01 00 00 21 ff ff ff f1 f0 ca 01 00 00 01 42 fe  ...!..........B.
+5a11: ff ed c9 f9 42 01 00 00 01 c9 ff fe fe fa ed 21  ....B..........!
+5a21: 01 00 00 21 ff ff ff f9 f0 c9 01 00 00 01 42 f9  ...!..........B.
+5a31: ff ed c9 fe 62 01 00 00 01 a6 ff fe fa f5 f5 21  ....b..........!
+5a41: 01 00 00 01 ff ff fe fe fa c9 21 00 00 01 22 f9  ..........!...".
+5a51: ff ed c9 ff 62 01 00 00 01 82 ff ff f5 ed fe 22  ....b.........."
+5a61: 01 00 00 01 ff ff fe ff fa c9 21 00 00 00 21 fa  ..........!...!.
+5a71: ff f0 c9 fa 82 01 00 00 01 62 fe ff ec c9 ff 42  .........b.....B
+5a81: 01 00 00 01 ff ff f9 ff f5 c9 21 00 00 00 21 ff  ..........!...!.
+5a91: ff f9 c9 f0 a2 01 00 00 01 42 fe ff ed c9 fa 42  .........B.....B
+5aa1: 01 00 00 01 f5 ff f9 ff f0 c9 21 01 00 00 21 ff  ..........!...!.
+5ab1: ff ff f1 ec a6 01 00 00 01 42 fa ff c9 c9 f9 42  .........B.....B
+5ac1: 01 00 00 01 cd ff f9 ff f1 ed 21 01 00 00 21 fe  ..........!...!.
+5ad1: ff fa fa ec a6 01 00 00 01 42 f5 fe c9 c9 fe 42  .........B.....B
+5ae1: 01 00 00 01 a6 fe fa ff ed f5 21 01 00 00 01 fa  ..........!.....
+5af1: fe f9 ff f1 ca 01 00 00 01 22 f0 fe e9 c9 ff 62  .........".....b
+5b01: 01 00 00 01 82 fa ff f9 c9 fa 22 01 00 00 01 fa  ..........".....
+5b11: ff fa ff f5 ca 21 00 00 00 21 f5 ff ed c9 fa 82  .....!...!......
+5b21: 01 00 00 01 62 f9 ff f0 c9 fa 22 01 00 00 01 fe  ....b.....".....
+5b31: ff f5 ff f1 c9 21 00 00 00 21 fa ff f5 c9 f0 82  .....!...!......
+5b41: 01 00 00 01 42 fa ff ed c9 f5 42 01 00 00 01 f5  ....B.....B.....
+5b51: ff f4 ff ed c9 21 01 00 00 21 fa fe fa ed ed 82  .....!...!......
+5b61: 01 00 00 01 42 f5 ff c9 ca f4 42 01 00 00 01 cd  ....B.....B.....
+5b71: ff f5 ff ed c9 21 01 00 00 21 f9 fa f5 f5 ed a6  .....!...!......
+5b81: 01 00 00 01 42 f0 fa c9 ca fa 42 01 00 00 01 a6  ....B.....B.....
+5b91: fe fa ff c9 f1 21 01 00 00 01 f5 fa f5 fa ed a6  .....!..........
+5ba1: 01 00 00 01 22 f0 f9 c9 c9 ff 62 01 00 00 01 82  ....".....b.....
+5bb1: f9 ff f9 c9 f5 22 01 00 00 01 f5 ff f1 ff ed a6  ....."..........
+5bc1: 21 00 00 00 21 f0 fe ed c9 fa 62 01 00 00 01 62  !...!.....b....b
+5bd1: f5 ff f0 ca f5 22 01 00 00 01 f5 ff f0 ff ed a6  ....."..........
+5be1: 21 00 00 00 21 f5 fe f1 c9 f1 82 01 00 00 01 42  !...!..........B
+5bf1: f4 ff ed ca f0 42 01 00 00 01 f1 ff f0 ff c9 ca  .....B..........
+5c01: 21 01 00 00 21 f5 fa f1 ed e9 82 01 00 00 01 42  !...!..........B
+5c11: f0 ff c9 c6 f0 42 01 00 00 01 c9 ff f5 ff c9 c9  .....B..........
+5c21: 21 01 00 00 21 f0 f5 f1 f0 c9 82 01 00 00 01 42  !...!..........B
+5c31: ed fa c9 ca f5 42 01 00 00 01 a6 ff fe ff c9 cd  .....B..........
+5c41: 21 01 00 00 01 f1 f9 ed fa c9 a2 01 00 00 01 22  !.............."
+5c51: ed f5 c9 ca fa 42 01 00 00 01 82 fe ff fa ca ed  .....B..........
+5c61: 21 01 00 00 01 f1 ff ed ff c9 a2 21 00 00 00 21  !..........!...!
+5c71: ed f9 c9 c9 f1 62 01 00 00 01 62 f5 fe f0 a6 ed  .....b....b.....
+5c81: 22 01 00 00 01 f1 ff ed ff c9 a6 21 00 00 00 21  "..........!...!
+5c91: f1 f9 cd c9 ed 62 01 00 00 01 42 f0 fe ed a6 ed  .....b....B.....
+5ca1: 22 01 00 00 01 cd fe f0 ff c9 a6 21 01 00 00 21  "..........!...!
+5cb1: ed f5 ed ed c9 82 01 00 00 01 42 ed ff c9 a6 ed  ..........B.....
+5cc1: 42 01 00 00 01 ca fe f9 ff ca a6 21 01 00 00 21  B..........!...!
+5cd1: ed f4 ed f0 c9 82 01 00 00 01 42 e9 fa c9 ca f1  ..........B.....
+5ce1: 42 01 00 00 01 a6 ff ff ff a6 c9 21 01 00 00 01  B..........!....
+5cf1: cd fa ed f5 ca 82 01 00 00 01 22 c9 f5 c9 c9 f1  ..........".....
+5d01: 42 01 00 00 01 82 ff ff fa a6 c9 21 01 00 00 01  B..........!....
+5d11: c9 ff e9 fa ca 82 21 00 00 00 21 c9 f0 c9 c9 ed  ......!...!.....
+5d21: 42 01 00 00 01 62 fa fe f0 a6 c9 22 01 00 00 01  B....b....."....
+5d31: c9 ff ed ff ca 82 21 00 00 00 21 c9 f0 c9 e9 c9  ......!...!.....
+5d41: 62 01 00 00 01 42 f0 fa ed a6 c9 22 01 00 00 01  b....B....."....
+5d51: ca fa f0 ff a6 a2 21 01 00 00 21 c9 f0 c9 ed ca  ......!...!.....
+5d61: 62 01 00 00 01 42 ed ff c9 a6 c9 42 01 00 00 01  b....B.....B....
+5d71: a6 fa f5 fe a6 a6 21 01 00 00 21 c9 f4 c9 f0 a6  ......!...!.....
+5d81: 62 01 00 00 01 22 c9 fa c9 ca c9 42 01 00 00 01  b....".....B....
+5d91: 82 fe ff fa a6 a6 21 01 00 00 01 c9 fa c9 f4 a6  ......!.........
+5da1: 82 01 00 00 01 22 c9 f5 ca c9 c9 42 01 00 00 01  .....".....B....
+5db1: 62 ff ff f9 a6 a6 21 01 00 00 01 ca ff c9 f9 a6  b.....!.........
+5dc1: 82 01 00 00 00 21 c9 f0 ca c9 c9 42 01 00 00 01  .....!.....B....
+5dd1: 62 fa fa f0 a6 c6 21 01 00 00 01 a6 ff c9 ff a6  b.....!.........
+5de1: 82 21 00 00 00 21 c9 ec ca ed ca 42 01 00 00 01  .!...!.....B....
+5df1: 42 f1 f5 ed a6 ca 22 01 00 00 01 a6 fa ed ff a6  B.....".........
+5e01: 82 21 01 00 00 21 ca ec ca f0 a6 62 01 00 00 01  .!...!.....b....
+5e11: 42 c9 fa c9 a6 ca 22 01 00 00 01 82 f9 f5 fe a6  B.....".........
+5e21: 82 21 01 00 00 21 a6 f0 ca f0 a6 62 01 00 00 01  .!...!.....b....
+5e31: 22 c9 f6 c9 ca ca 42 01 00 00 01 82 fa fe f9 a2  ".....B.........
+5e41: a2 21 01 00 00 01 a6 f9 ca f4 a6 62 01 00 00 01  .!.........b....
+5e51: 22 ca f1 ca c9 ca 42 01 00 00 01 62 fa ff f4 a2  ".....B....b....
+5e61: a6 21 01 00 00 01 a6 ff c9 fa a2 82 01 00 00 00  .!..............
+5e71: 21 a6 ed a6 ed a6 42 01 00 00 01 42 f5 fa f0 a2  !.....B....B....
+5e81: a6 21 01 00 00 01 a6 ff c9 ff a2 82 21 00 00 00  .!..........!...
+5e91: 21 a6 ed a6 f0 a6 42 01 00 00 01 42 ed f4 ed a6  !.....B....B....
+5ea1: a6 22 01 00 00 01 82 fe ed ff a2 82 21 01 00 00  ."..........!...
+5eb1: 21 a6 ed a6 f5 a6 42 01 00 00 01 42 c9 f5 c9 a6  !.....B....B....
+5ec1: a6 22 01 00 00 01 82 f5 f5 fe a2 82 21 01 00 00  ."..........!...
+5ed1: 21 a6 f1 a6 f5 a2 62 01 00 00 01 22 ca f1 c9 ca  !.....b...."....
+5ee1: a6 42 01 00 00 01 62 f4 fa f9 a2 82 21 01 00 00  .B....b.....!...
+5ef1: 01 a6 fa a6 f5 a2 62 01 00 00 01 21 a6 ed a6 c9  ......b....!....
+5f01: a6 42 01 00 00 01 62 f5 ff f4 a2 82 21 01 00 00  .B....b.....!...
+5f11: 01 a2 ff ca f9 a2 62 01 00 00 00 21 a6 c9 a6 f1  ......b....!....
+5f21: a6 42 01 00 00 01 42 f1 f9 f0 a2 82 21 01 00 00  .B....B.....!...
+5f31: 01 82 ff c9 ff 82 62 21 00 00 00 21 a6 c9 a6 fa  ......b!...!....
+5f41: a2 42 01 00 00 01 42 ed f0 ed a2 a2 21 01 00 00  .B....B.....!...
+5f51: 01 82 ff c9 ff 82 82 21 00 00 00 21 a2 ed a6 fa  .......!...!....
+5f61: a2 42 01 00 00 01 42 c9 ed c9 a6 a2 22 01 00 00  .B....B....."...
+5f71: 01 82 f9 f1 fe 82 82 21 01 00 00 21 a2 f1 a6 fe  .......!...!....
+5f81: 82 42 01 00 00 01 22 a6 ed c9 ca a2 22 01 00 00  .B...."....."...
+5f91: 01 62 f0 fa f9 82 82 21 01 00 00 01 82 fa a6 fa  .b.....!........
+5fa1: 82 42 01 00 00 01 21 a6 c9 a6 c9 a2 42 01 00 00  .B....!.....B...
+5fb1: 01 42 f0 fa f9 82 82 21 01 00 00 01 82 ff a6 fa  .B.....!........
+5fc1: 82 62 01 00 00 00 21 a2 c9 a6 f5 82 42 01 00 00  .b....!.....B...
+5fd1: 01 42 ed f1 f5 a2 82 21 01 00 00 01 82 ff ca fe  .B.....!........
+5fe1: 82 62 01 00 00 00 21 82 c9 a6 fa 82 42 01 00 00  .b....!.....B...
+5ff1: 01 42 c9 ed f1 a2 82 21 01 00 00 01 82 ff c9 ff  .B.....!........
+6001: 82 62 21 00 00 00 21 82 ed a2 ff 82 42 01 00 00  .b!...!.....B...
+6011: 01 22 ca c9 ed a6 82 22 01 00 00 01 62 f9 ed fe  ."....."....b...
+6021: 82 62 21 01 00 00 21 82 f1 a2 ff 82 42 01 00 00  .b!...!.....B...
+6031: 01 22 a6 c9 c9 ca 82 22 01 00 00 01 62 f0 f1 fa  ."....."....b...
+6041: 82 62 21 01 00 00 01 82 f9 a6 ff 82 42 01 00 00  .b!.........B...
+6051: 01 21 a2 c9 a6 c9 82 22 01 00 00 01 42 ed f1 fe  .!....."....B...
+6061: 82 82 21 01 00 00 01 82 fe a6 ff 82 42 01 00 00  ..!.........B...
+6071: 00 21 82 c9 a6 f1 82 42 01 00 00 01 42 c9 ed fe  .!.....B....B...
+6081: a2 82 21 01 00 00 01 62 ff a6 ff 82 62 01 00 00  ..!....b....b...
+6091: 00 21 82 c9 a2 fa 82 42 01 00 00 01 42 ca c9 f5  .!.....B....B...
+60a1: a2 82 21 01 00 00 01 62 ff ca ff 82 62 21 00 00  ..!....b....b!..
+60b1: 00 21 82 c9 a2 ff 82 42 01 00 00 01 22 a6 c9 ed  .!.....B...."...
+60c1: a6 82 21 01 00 00 01 62 fa c9 ff 82 62 21 01 00  ..!....b....b!..
+60d1: 00 01 82 ed a2 ff 82 42 01 00 00 01 21 a2 ca c9  .......B....!...
+60e1: ca 82 22 01 00 00 01 42 f0 cd ff 82 62 21 01 00  .."....B....b!..
+60f1: 00 01 82 f1 a2 ff 82 42 01 00 00 01 21 82 ca ca  .......B....!...
+6101: c9 82 22 01 00 00 01 42 ed cd ff 82 62 21 01 00  .."....B....b!..
+6111: 00 01 62 f9 a2 ff 82 42 01 00 00 00 21 82 a6 a6  ..b....B....!...
+6121: f1 82 22 01 00 00 01 42 c9 c9 ff 82 62 21 01 00  .."....B....b!..
+6131: 00 01 62 ff a6 ff 82 42 01 00 00 00 21 82 ca a2  ..b....B....!...
+6141: f5 82 42 01 00 00 01 22 a6 c9 fa a2 62 21 01 00  ..B...."....b!..
+6151: 00 01 62 ff a6 ff 82 42 21 00 00 00 21 82 c9 a2  ..b....B!...!...
+6161: fa 82 42 01 00 00 01 22 a6 a6 ed a6 62 21 01 00  ..B...."....b!..
+6171: 00 01 42 fa ca ff 82 62 21 01 00 00 01 62 c9 a2  ..B....b!....b..
+6181: fe 82 42 01 00 00 01 21 82 a6 c9 a6 62 21 01 00  ..B....!....b!..
+6191: 00 01 42 f1 c9 ff 82 62 21 01 00 00 01 62 ed a2  ..B....b!....b..
+61a1: fe 82 42 01 00 00 01 21 82 a6 ca c9 62 22 01 00  ..B....!....b"..
+61b1: 00 01 42 c9 ca ff 82 62 21 01 00 00 01 62 f5 a2  ..B....b!....b..
+61c1: ff 82 42 01 00 00 00 21 82 a6 a6 ed 62 22 01 00  ..B....!....b"..
+61d1: 00 01 42 ca ca fa 82 62 21 01 00 00 01 62 fe a2  ..B....b!....b..
+61e1: ff 82 42 01 00 00 00 21 82 a6 a2 f0 62 22 01 00  ..B....!....b"..
+61f1: 00 01 22 a6 a6 f5 a2 62 21 01 00 00 01 42 ff a6  .."....b!....B..
+6201: ff 82 42 01 00 00 00 21 62 ca a2 f5 62 42 01 00  ..B....!b...bB..
+6211: 00 01 22 a2 a6 ed a6 62 21 01 00 00 01 42 f9 a6  .."....b!....B..
+6221: ff 82 42 21 01 00 00 01 62 c9 82 fa 82 42 01 00  ..B!....b....B..
+6231: 00 01 21 82 a6 c9 a6 62 21 01 00 00 01 42 ed a6  ..!....b!....B..
+6241: ff 82 42 21 01 00 00 01 62 ed 82 fe 82 42 01 00  ..B!....b....B..
+6251: 00 01 21 82 a6 ca c9 62 22 01 00 00 01 42 c9 a6  ..!....b"....B..
+6261: fe 82 42 21 01 00 00 01 42 f1 82 ff 82 42 01 00  ..B!....B....B..
+6271: 00 00 21 82 a6 a6 ed 62 22 01 00 00 01 22 a6 a6  ..!....b"...."..
+6281: f9 82 62 21 01 00 00 01 42 fa 82 ff 82 42 01 00  ..b!....B....B..
+6291: 00 00 21 62 a6 a2 f0 62 22 01 00 00 01 22 a6 a6  ..!b...b"...."..
+62a1: f5 a2 62 21 01 00 00 01 42 fa a2 ff 82 42 01 00  ..b!....B....B..
+62b1: 00 00 21 62 a6 a2 f5 62 22 01 00 00 01 21 82 a2  ..!b...b"....!..
+62c1: ed a6 62 21 01 00 00 01 42 f5 a2 ff 82 42 21 01  ..b!....B....B!.
+62d1: 00 00 01 62 ca 82 fe 62 42 01 00 00 01 21 82 a2  ...b...bB....!..
+62e1: c9 a6 62 21 01 00 00 01 42 ed a2 ff 82 42 21 01  ..b!....B....B!.
+62f1: 00 00 01 42 c9 82 ff 62 42 01 00 00 01 21 82 a2  ...B...bB....!..
+6301: ca c9 62 21 01 00 00 01 22 ca a2 fe 82 42 21 01  ..b!...."....B!.
+6311: 00 00 01 42 f1 82 ff 82 42 01 00 00 00 21 62 a2  ...B....B....!b.
+6321: a6 c9 62 22 01 00 00 01 22 a6 a2 fa 82 42 21 01  ..b"...."....B!.
+6331: 00 00 01 42 f5 82 ff 82 42 01 00 00 00 21 62 a2  ...B....B....!b.
+6341: a2 f1 62 22 01 00 00 01 21 82 82 f9 a2 42 21 01  ..b"....!....B!.
+6351: 00 00 01 42 f5 82 ff 82 42 01 00 00 00 01 62 a6  ...B....B.....b.
+6361: 82 f9 62 22 01 00 00 01 21 82 82 f1 a6 42 21 01  ..b"....!....B!.
+6371: 00 00 01 42 f1 82 ff 82 42 21 01 00 00 01 42 a6  ...B....B!....B.
+6381: 82 ff 62 22 01 00 00 01 21 82 82 c9 a6 62 21 01  ..b"....!....b!.
+6391: 00 00 01 42 c9 82 ff 82 42 21 01 00 00 01 42 c9  ...B....B!....B.
+63a1: 82 ff 62 42 01 00 00 01 21 62 82 ca ca 62 21 01  ..bB....!b...b!.
+63b1: 00 00 01 22 a6 82 ff 82 42 21 01 00 00 01 42 cd  ..."....B!....B.
+63c1: 82 fe 62 42 01 00 00 00 21 62 82 a6 c9 62 21 01  ..bB....!b...b!.
+63d1: 00 00 01 22 a6 82 ff a2 42 21 01 00 00 01 42 ed  ..."....B!....B.
+63e1: 82 ff 82 42 01 00 00 00 21 62 82 a2 ed 62 22 01  ...B....!b...b".
+63f1: 00 00 01 21 82 82 fa a2 42 21 01 00 00 01 42 ed  ...!....B!....B.
+6401: 82 ff 82 42 01 00 00 00 01 42 a2 82 f5 62 22 01  ...B.....B...b".
+6411: 00 00 01 21 82 82 f5 a6 42 21 01 00 00 01 42 c9  ...!....B!....B.
+6421: 82 fe 82 42 01 01 00 00 01 42 a6 82 fa 62 22 01  ...B.....B...b".
+6431: 00 00 01 21 62 82 cd a6 42 21 01 00 00 01 22 ca  ...!b...B!....".
+6441: 82 fe 82 42 21 01 00 00 01 42 a6 82 fa 62 22 01  ...B!....B...b".
+6451: 00 00 00 21 62 82 ca ca 42 21 01 00 00 01 22 a6  ...!b...B!....".
+6461: 82 ff 82 42 21 01 00 00 01 42 ca 82 fa 62 42 01  ...B!....B...bB.
+6471: 00 00 00 21 62 82 a6 c9 62 21 01 00 00 01 21 82  ...!b...b!....!.
+6481: 82 ff a2 42 21 01 00 00 01 42 c9 82 ff 82 42 01  ...B!....B....B.
+6491: 00 00 00 21 42 82 a2 ed 62 22 01 00 00 01 21 82  ...!B...b"....!.
+64a1: 82 fe a6 42 21 01 00 00 01 42 c9 82 ff 82 42 01  ...B!....B....B.
+64b1: 00 00 00 01 42 82 82 f1 62 22 01 00 00 01 21 82  ....B...b"....!.
+64c1: 82 f5 a6 42 21 01 00 00 01 22 ca 82 fe 82 42 01  ...B!...."....B.
+64d1: 01 00 00 01 42 a2 82 f5 62 22 01 00 00 01 21 62  ....B...b"....!b
+64e1: 82 ed a6 42 21 01 00 00 01 22 a6 82 f9 82 42 21  ...B!...."....B!
+64f1: 01 00 00 01 42 a6 82 f5 62 22 01 00 00 00 21 62  ....B...b"....!b
+6501: 82 c9 ca 42 21 01 00 00 01 21 a2 82 fa a2 42 21  ...B!....!....B!
+6511: 01 00 00 01 42 a6 82 f9 62 22 01 00 00 00 21 42  ....B...b"....!B
+6521: 82 a6 c9 42 21 01 00 00 01 21 82 82 fa a6 42 21  ...B!....!....B!
+6531: 01 00 00 01 42 a6 82 ff 82 42 01 00 00 00 01 42  ....B....B.....B
+6541: 82 a2 e9 42 21 01 00 00 01 21 82 82 fa a6 42 21  ...B!....!....B!
+6551: 01 00 00 01 22 a6 82 ff 82 42 01 00 00 00 01 42  ...."....B.....B
+6561: 82 82 ed 62 22 01 00 00 01 21 62 82 f1 a6 42 21  ...b"....!b...B!
+6571: 01 00 00 01 22 a6 82 fe 82 42 01 01 00 00 01 42  ...."....B.....B
+6581: 82 82 f0 62 22 01 00 00 01 21 62 62 cd ca 42 21  ...b"....!bb..B!
+6591: 01 00 00 01 22 a2 82 f5 a2 42 21 01 00 00 01 42  ...."....B!....B
+65a1: 82 82 f5 62 22 01 00 00 00 21 42 62 ca c9 42 21  ...b"....!Bb..B!
+65b1: 01 00 00 01 21 82 62 f5 a6 42 21 01 00 00 01 42  ....!.b..B!....B
+65c1: a2 82 f9 62 22 01 00 00 00 21 42 62 a6 c9 42 21  ...b"....!Bb..B!
+65d1: 01 00 00 01 21 82 62 f5 a6 42 21 01 00 00 01 22  ....!.b..B!...."
+65e1: a2 82 ff 82 22 01 00 00 00 01 42 82 a2 c9 42 21  ....".....B...B!
+65f1: 01 00 00 01 21 62 62 f5 c6 42 21 01 00 00 01 22  ....!bb..B!...."
+6601: a2 82 ff 82 42 01 00 00 00 01 42 82 82 ed 62 21  ....B.....B...b!
+6611: 01 00 00 01 21 62 62 ed ca 42 21 01 00 00 01 22  ....!bb..B!...."
+6621: 82 62 fe 82 42 01 01 00 00 01 42 82 82 f0 62 22  .b..B.....B...b"
+6631: 01 00 00 01 21 42 62 c9 c9 42 21 01 00 00 01 21  ....!Bb..B!....!
+6641: 82 62 f5 a6 42 21 01 00 00 01 42 82 82 f9 62 22  .b..B!....B...b"
+6651: 01 00 00 00 21 42 62 ca c9 42 21 01 00 00 01 21  ....!Bb..B!....!
+6661: 82 62 f4 a6 42 21 01 00 00 01 22 82 82 fe 62 22  .b..B!...."...b"
+6671: 01 00 00 00 01 42 62 a6 c9 42 21 01 00 00 01 21  .....Bb..B!....!
+6681: 62 62 f0 ca 42 21 01 00 00 01 22 82 82 ff 82 22  bb..B!...."...."
+6691: 01 00 00 00 01 42 62 a2 e9 42 21 01 00 00 01 21  .....Bb..B!....!
+66a1: 62 62 ed c9 42 21 01 00 00 01 22 82 62 ff 82 22  bb..B!....".b.."
+66b1: 01 00 00 00 01 42 62 a2 ed 42 21 01 00 00 01 21  .....Bb..B!....!
+66c1: 42 62 ed c9 42 21 01 00 00 01 21 82 62 ff a2 42  Bb..B!....!.b..B
+66d1: 01 00 00 00 01 42 62 82 f0 62 22 01 00 00 01 21  .....Bb..b"....!
+66e1: 42 62 c9 c9 42 21 01 00 00 01 21 82 62 fa a6 42  Bb..B!....!.b..B
+66f1: 01 01 00 00 01 22 82 82 fa 62 22 01 00 00 00 21  ....."...b"....!
+6701: 42 62 ca c9 42 21 01 00 00 01 21 62 62 f0 c9 42  Bb..B!....!bb..B
+6711: 21 01 00 00 01 22 82 82 ff 62 22 01 00 00 00 01  !...."...b".....
+6721: 42 62 a6 ed 42 21 01 00 00 01 21 62 62 ec c9 42  Bb..B!....!bb..B
+6731: 21 01 00 00 01 22 82 82 ff 82 22 01 00 00 00 01  !...."....".....
+6741: 42 62 a6 ed 42 21 01 00 00 01 21 42 62 ed cd 42  Bb..B!....!Bb..B
+6751: 21 01 00 00 01 21 82 62 ff 82 22 01 00 00 00 01  !....!.b..".....
+6761: 42 62 a2 ed 42 21 01 00 00 01 21 42 62 e9 ed 42  Bb..B!....!Bb..B
+6771: 21 01 00 00 01 21 62 62 ff a6 22 01 00 00 00 01  !....!bb..".....
+6781: 22 62 82 f0 62 21 01 00 00 00 21 42 62 c9 ed 42  "b..b!....!Bb..B
+6791: 21 01 00 00 01 21 62 62 fa ca 42 01 01 00 00 01  !....!bb..B.....
+67a1: 22 62 82 f9 62 22 01 00 00 00 01 42 62 c9 ed 42  "b..b".....Bb..B
+67b1: 21 01 00 00 01 21 62 62 f5 cd 42 21 01 00 00 01  !....!bb..B!....
+67c1: 22 62 82 ff 62 22 01 00 00 00 01 42 62 a6 ed 42  "b..b".....Bb..B
+67d1: 21 01 00 00 01 21 42 62 ec ed 42 21 01 00 00 01  !....!Bb..B!....
+67e1: 21 62 82 ff 82 22 01 00 00 00 01 42 62 a6 ed 42  !b...".....Bb..B
+67f1: 21 01 00 00 01 21 42 62 ed f1 42 21 01 00 00 01  !....!Bb..B!....
+6801: 21 62 62 ff 82 22 01 00 00 00 01 22 62 a2 ed 42  !bb.."....."b..B
+6811: 21 01 00 00 01 21 42 62 e9 f1 42 21 01 00 00 01  !....!Bb..B!....
+6821: 21 62 62 ff a6 22 01 00 00 00 01 22 62 82 f0 62  !bb.."....."b..b
+6831: 21 01 00 00 00 21 42 42 c9 f0 42 21 01 00 00 01  !....!BB..B!....
+6841: 21 62 62 fe c9 42 01 01 00 00 01 22 62 82 f5 62  !bb..B....."b..b
+6851: 22 01 00 00 00 01 42 42 c9 f5 42 21 01 00 00 01  ".....BB..B!....
+6861: 21 42 62 f5 f1 42 21 01 00 00 01 21 62 82 fe 62  !Bb..B!....!b..b
+6871: 22 01 00 00 00 01 42 42 c9 f5 42 21 01 00 00 01  ".....BB..B!....
+6881: 21 42 62 f0 f5 42 21 01 00 00 01 21 62 82 ff 82  !Bb..B!....!b...
+6891: 22 01 00 00 00 01 22 42 a6 f0 42 21 01 00 00 01  "....."B..B!....
+68a1: 21 42 42 ed f5 42 21 01 00 00 01 21 62 62 ff 82  !BB..B!....!bb..
+68b1: 22 01 00 00 00 01 22 42 a6 f0 42 21 01 00 00 01  "....."B..B!....
+68c1: 21 42 42 ed f5 42 21 01 00 00 01 21 42 62 ff a6  !BB..B!....!Bb..
+68d1: 22 01 00 00 00 01 22 42 a2 f0 62 21 01 00 00 00  "....."B..b!....
+68e1: 01 42 42 ed f5 42 21 01 00 00 01 21 42 62 fa c9  .BB..B!....!Bb..
+68f1: 22 01 01 00 00 01 21 42 82 f5 62 21 01 00 00 00  ".....!B..b!....
+6901: 01 42 42 c9 fa 42 21 01 00 00 01 21 42 62 f5 f1  .BB..B!....!Bb..
+6911: 42 21 01 00 00 01 21 42 82 fa 82 22 01 00 00 00  B!....!B..."....
+6921: 01 22 42 c9 fa 42 21 01 00 00 01 21 42 42 f0 fa  ."B..B!....!BB..
+6931: 42 21 01 00 00 01 21 42 82 ff 82 22 01 00 00 00  B!....!B..."....
+6941: 01 22 42 ca f4 42 21 01 00 00 01 21 42 42 ec fa  ."B..B!....!BB..
+6951: 42 21 01 00 00 01 21 42 62 ff a2 22 01 00 00 00  B!....!Bb.."....
+6961: 01 22 42 a6 f0 42 21 01 00 00 01 21 42 42 ec fa  ."B..B!....!BB..
+6971: 42 21 01 00 00 01 21 42 62 fe a6 22 01 00 00 00  B!....!Bb.."....
+6981: 01 22 42 a2 f0 62 21 01 00 00 00 01 42 42 f1 fa  ."B..b!.....BB..
+6991: 42 21 01 00 00 01 21 42 62 f9 c9 22 01 01 00 00  B!....!Bb.."....
+69a1: 01 21 42 82 f4 62 21 01 00 00 00 01 22 42 ed ff  .!B..b!....."B..
+69b1: 42 21 01 00 00 01 21 42 62 f4 f1 42 21 01 00 00  B!....!Bb..B!...
+69c1: 01 21 42 82 fa 62 22 01 00 00 00 01 22 42 ed fa  .!B..b"....."B..
+69d1: 42 21 01 00 00 01 21 42 42 f0 fa 42 21 01 00 00  B!....!BB..B!...
+69e1: 01 21 42 82 ff 82 22 01 00 00 00 01 22 42 c9 f9  .!B..."....."B..
+69f1: 42 21 01 00 00 01 21 42 42 f0 ff 42 21 01 00 00  B!....!BB..B!...
+6a01: 01 21 42 62 ff a2 22 01 00 00 00 01 22 42 ca f9  .!Bb.."....."B..
+6a11: 42 21 01 00 00 00 01 42 42 f5 ff 42 21 01 00 00  B!.....BB..B!...
+6a21: 01 21 42 62 fe a6 22 01 00 00 00 01 21 42 a6 f5  .!Bb..".....!B..
+6a31: 62 21 01 00 00 00 01 22 42 f5 ff 42 21 01 00 00  b!....."B..B!...
+6a41: 01 21 42 62 f5 c9 22 01 01 00 00 01 21 42 82 f4  .!Bb..".....!B..
+6a51: 62 21 01 00 00 00 01 22 42 f5 ff 42 21 01 00 00  b!....."B..B!...
+6a61: 01 21 42 42 f4 f1 42 21 01 00 00 01 21 42 82 fa  .!BB..B!....!B..
+6a71: 62 22 01 00 00 00 01 22 42 f1 ff 42 21 01 00 00  b"....."B..B!...
+6a81: 01 21 42 42 f4 fa 42 21 01 00 00 01 21 42 82 ff  .!BB..B!....!B..
+6a91: 82 22 01 00 00 00 01 22 42 ed fe 42 21 01 00 00  ."....."B..B!...
+6aa1: 01 01 42 42 f9 ff 42 21 01 00 00 01 21 42 62 ff  ..BB..B!....!Bb.
+6ab1: 82 22 01 00 00 00 01 21 42 c9 fe 42 21 01 00 00  .".....!B..B!...
+6ac1: 00 01 22 42 fa ff 42 21 01 00 00 01 21 42 62 fe  .."B..B!....!Bb.
+6ad1: a6 22 01 00 00 00 01 21 42 a6 fa 62 21 01 00 00  .".....!B..b!...
+6ae1: 00 01 22 42 fa ff 42 21 01 00 00 01 21 42 62 f9  .."B..B!....!Bb.
+6af1: c9 22 01 01 00 00 01 21 42 a2 f5 62 21 01 00 00  .".....!B..b!...
+6b01: 00 01 22 42 fa ff 42 21 01 00 00 01 21 42 42 f5  .."B..B!....!BB.
+6b11: ed 42 21 01 00 00 01 21 42 82 f9 62 22 01 00 00  .B!....!B..b"...
+6b21: 00 01 22 42 f9 ff 42 21 01 00 00 01 21 42 42 f9  .."B..B!....!BB.
+6b31: f9 42 21 01 00 00 01 21 42 82 ff 82 22 01 00 00  .B!....!B..."...
+6b41: 00 01 21 42 f1 ff 42 21 01 00 00 01 01 22 42 fa  ..!B..B!....."B.
+6b51: fe 42 21 01 00 00 01 21 42 62 ff 82 22 01 00 00  .B!....!Bb.."...
+6b61: 00 01 21 42 c9 ff 42 21 01 00 00 00 01 22 42 ff  ..!B..B!....."B.
+6b71: ff 42 21 01 00 00 01 21 42 62 fe a6 22 01 00 00  .B!....!Bb.."...
+6b81: 00 01 21 42 a6 fe 62 21 01 00 00 00 01 22 42 ff  ..!B..b!....."B.
+6b91: ff 42 21 01 00 00 01 21 42 62 f9 c9 22 01 01 00  .B!....!Bb.."...
+6ba1: 00 01 21 42 a2 fa 62 22 01 00 00 00 01 22 42 ff  ..!B..b"....."B.
+6bb1: ff 42 21 01 00 00 01 21 42 42 fa ed 42 21 01 00  .B!....!BB..B!..
+6bc1: 00 01 21 42 82 f9 62 22 01 00 00 00 01 21 42 fa  ..!B..b".....!B.
+6bd1: ff 42 21 01 00 00 01 01 22 42 fe f5 42 21 01 00  .B!....."B..B!..
+6be1: 00 01 21 42 82 ff 82 22 01 00 00 00 01 21 42 f5  ..!B...".....!B.
+6bf1: ff 42 21 01 00 00 01 01 22 42 ff f9 42 21 01 00  .B!....."B..B!..
+6c01: 00 01 21 42 62 ff 82 22 01 00 00 00 01 21 42 cd  ..!Bb..".....!B.
+6c11: ff 42 21 01 00 00 00 01 22 42 ff fa 42 21 01 00  .B!....."B..B!..
+6c21: 00 01 21 42 62 fa a6 22 01 00 00 00 01 21 42 ca  ..!Bb..".....!B.
+6c31: ff 62 21 01 00 00 00 01 22 42 ff fe 42 21 01 00  .b!....."B..B!..
+6c41: 00 01 21 42 62 f9 ca 22 01 01 00 00 01 21 42 a6  ..!Bb..".....!B.
+6c51: ff 62 22 01 00 00 00 01 21 42 ff fe 42 21 01 00  .b".....!B..B!..
+6c61: 00 01 01 22 42 fe c9 42 21 01 00 00 01 21 42 82  ..."B..B!....!B.
+6c71: fe 62 22 01 00 00 00 01 21 42 fe fe 42 21 01 00  .b".....!B..B!..
+6c81: 00 01 01 22 42 ff ed 42 21 01 00 00 01 21 42 82  ..."B..B!....!B.
+6c91: fe 82 22 01 00 00 00 01 21 42 f5 ff 42 21 01 00  ..".....!B..B!..
+6ca1: 00 00 01 22 42 ff f0 42 21 01 00 00 01 21 42 62  ..."B..B!....!Bb
+6cb1: ff 82 22 01 00 00 00 01 21 42 cd ff 42 21 01 00  ..".....!B..B!..
+6cc1: 00 00 01 22 42 ff f5 42 21 01 00 00 01 21 22 62  ..."B..B!....!"b
+6cd1: fe a2 22 01 00 00 00 01 21 42 ca ff 42 22 01 00  ..".....!B..B"..
+6ce1: 00 00 01 21 42 ff f9 42 21 01 00 00 01 21 22 62  ...!B..B!....!"b
+6cf1: fe a6 42 21 01 00 00 01 21 42 a6 ff 62 22 01 00  ..B!....!B..b"..
+6d01: 00 00 01 21 42 fa fa 42 21 01 00 00 01 01 22 42  ...!B..B!....."B
+6d11: ff c9 42 21 01 00 00 01 21 42 82 ff 62 22 01 00  ..B!....!B..b"..
+6d21: 00 00 01 21 42 fa fa 42 21 01 00 00 01 01 22 42  ...!B..B!....."B
+6d31: ff ed 42 21 01 00 00 01 21 42 82 ff 82 22 01 00  ..B!....!B..."..
+6d41: 00 00 01 21 42 f1 fa 42 21 01 00 00 00 01 22 42  ...!B..B!....."B
+6d51: ff ed 42 21 01 00 00 01 21 22 82 ff 82 22 01 00  ..B!....!"..."..
+6d61: 00 00 01 21 42 cd fe 42 21 01 00 00 00 01 21 42  ...!B..B!.....!B
+6d71: ff f0 42 21 01 00 00 01 21 22 62 ff a2 22 01 00  ..B!....!"b.."..
+6d81: 00 00 01 21 42 ca ff 42 22 01 00 00 00 01 21 42  ...!B..B".....!B
+6d91: fe f0 42 21 01 00 00 01 01 22 62 ff a6 42 21 01  ..B!....."b..B!.
+6da1: 00 00 01 21 42 a6 ff 62 22 01 00 00 00 01 21 42  ...!B..b".....!B
+6db1: f5 f4 42 21 01 00 00 01 01 22 42 ff ca 42 21 01  ..B!....."B..B!.
+6dc1: 00 00 01 21 22 82 ff 62 22 01 00 00 00 01 21 42  ...!"..b".....!B
+6dd1: f5 f5 42 21 01 00 00 01 01 22 42 ff c9 42 21 01  ..B!....."B..B!.
+6de1: 00 00 01 21 22 82 ff 82 22 01 00 00 00 01 21 42  ...!"...".....!B
+6df1: ed f5 42 21 01 00 00 00 01 21 42 fe ed 42 21 01  ..B!.....!B..B!.
+6e01: 00 00 01 21 22 82 ff 82 22 01 00 00 00 01 21 42  ...!"...".....!B
+6e11: c9 f9 42 22 01 00 00 00 01 21 42 fa ec 42 21 01  ..B".....!B..B!.
+6e21: 00 00 01 01 22 62 ff 82 42 01 00 00 00 01 21 42  ...."b..B.....!B
+6e31: ca fa 42 22 01 00 00 00 01 21 42 fa f0 42 21 01  ..B".....!B..B!.
+6e41: 00 00 01 01 22 62 ff a6 42 21 01 00 00 01 21 22  ...."b..B!....!"
+6e51: a6 fe 62 22 01 00 00 00 01 21 42 f4 f0 42 21 01  ..b".....!B..B!.
+6e61: 00 00 01 01 22 42 fe ca 42 21 01 00 00 01 21 22  ...."B..B!....!"
+6e71: a2 ff 62 22 01 00 00 00 01 21 42 f0 f4 42 21 01  ..b".....!B..B!.
+6e81: 00 00 01 01 21 42 fa c9 42 21 01 00 00 01 21 22  ....!B..B!....!"
+6e91: 82 ff 82 22 01 00 00 00 01 21 42 ed f5 42 21 01  ...".....!B..B!.
+6ea1: 00 00 00 01 21 42 fa ed 42 21 01 00 00 01 21 22  ....!B..B!....!"
+6eb1: 82 ff 82 42 01 00 00 00 01 21 42 c9 f9 42 22 01  ...B.....!B..B".
+6ec1: 00 00 00 01 21 42 f5 ec 42 21 01 00 00 01 01 22  ....!B..B!....."
+6ed1: 62 ff 82 42 01 01 00 00 01 21 22 ca fa 42 22 01  b..B.....!"..B".
+6ee1: 00 00 00 01 21 42 f5 f0 42 21 01 00 00 01 01 22  ....!B..B!....."
+6ef1: 62 fe a6 42 21 01 00 00 01 21 22 a6 fe 62 22 01  b..B!....!"..b".
+6f01: 00 00 00 01 21 42 f0 f5 42 21 01 00 00 01 01 21  ....!B..B!.....!
+6f11: 42 fa a6 42 21 01 00 00 01 21 22 a2 ff 62 22 01  B..B!....!"..b".
+6f21: 00 00 00 01 21 42 ec f9 42 21 01 00 00 00 01 21  ....!B..B!.....!
+6f31: 42 f9 c9 42 21 01 00 00 01 21 22 82 ff 82 42 01  B..B!....!"...B.
+6f41: 00 00 00 01 21 42 ed fa 42 22 01 00 00 00 01 21  ....!B..B".....!
+6f51: 42 f5 ed 42 21 01 00 00 01 01 22 82 ff 82 42 01  B..B!....."...B.
+6f61: 00 00 00 01 21 22 c9 fe 42 22 01 00 00 00 01 21  ....!"..B".....!
+6f71: 42 f4 f0 42 21 01 00 00 01 01 22 62 ff 82 42 01  B..B!....."b..B.
+6f81: 01 00 00 01 21 22 c9 ff 42 22 01 00 00 00 01 21  ....!"..B".....!
+6f91: 42 f4 f4 42 21 01 00 00 01 01 21 62 ff a6 42 21  B..B!.....!b..B!
+6fa1: 01 00 00 01 21 22 a6 ff 62 22 01 00 00 00 01 21  ....!"..b".....!
+6fb1: 42 f0 fa 42 21 01 00 00 01 01 21 42 fe a6 42 21  B..B!.....!B..B!
+6fc1: 01 00 00 01 21 22 a2 ff 62 42 01 00 00 00 01 21  ....!"..bB.....!
+6fd1: 42 f0 fe 42 21 01 00 00 00 01 21 42 fa c9 42 21  B..B!.....!B..B!
+6fe1: 01 00 00 01 21 22 82 ff 62 42 01 00 00 00 01 21  ....!"..bB.....!
+6ff1: 42 ed fe 42 22 01 00 00 00 01 21 42 fa f1 42 21  B..B".....!B..B!
+7001: 01 00 00 01 01 22 82 ff 82 42 01 00 00 00 01 21  ....."...B.....!
+7011: 22 ed ff 42 22 01 00 00 00 01 21 42 f9 f5 42 21  "..B".....!B..B!
+7021: 01 00 00 01 01 21 62 ff 82 42 21 01 00 00 01 21  .....!b..B!....!
+7031: 22 c9 ff 42 22 01 00 00 00 01 21 42 f5 f9 42 21  "..B".....!B..B!
+7041: 01 00 00 01 01 21 62 ff a2 42 21 01 00 00 01 21  .....!b..B!....!
+7051: 22 ca ff 62 42 01 00 00 00 01 21 42 f5 fe 42 21  "..bB.....!B..B!
+7061: 01 00 00 01 01 21 62 ff a6 42 21 01 00 00 01 21  .....!b..B!....!
+7071: 22 a6 fe 62 42 01 00 00 00 01 21 42 f5 ff 42 22  "..bB.....!B..B"
+7081: 01 00 00 00 01 21 42 ff c9 42 21 01 00 00 01 01  .....!B..B!.....
+7091: 22 82 ff 62 42 01 00 00 00 01 21 42 f0 ff 42 22  "..bB.....!B..B"
+70a1: 01 00 00 00 01 21 42 fe f1 42 21 01 00 00 01 01  .....!B..B!.....
+70b1: 22 82 ff 82 42 01 00 00 00 01 21 22 ed ff 42 22  "...B.....!"..B"
+70c1: 01 00 00 00 01 21 42 fe fa 42 21 01 00 00 01 01  .....!B..B!.....
+70d1: 21 62 fe 82 42 21 01 00 00 01 21 22 cd ff 42 42  !b..B!....!"..BB
+70e1: 01 00 00 00 01 21 42 fa fe 42 21 01 00 00 01 01  .....!B..B!.....
+70f1: 21 62 ff a2 42 21 01 00 00 01 21 22 c9 fe 62 42  !b..B!....!"..bB
+7101: 01 00 00 00 01 21 42 fa ff 42 22 01 00 00 00 01  .....!B..B".....
+7111: 21 62 ff a6 42 21 01 00 00 01 01 22 a6 fa 62 42  !b..B!....."..bB
+7121: 01 00 00 00 01 21 42 fa ff 42 22 01 00 00 00 01  .....!B..B".....
+7131: 21 42 ff c9 42 21 01 00 00 01 01 22 a2 ff 62 42  !B..B!....."..bB
+7141: 01 00 00 00 01 21 42 f5 ff 42 22 01 00 00 00 01  .....!B..B".....
+7151: 21 42 ff f1 42 21 01 00 00 01 01 21 82 ff 82 42  !B..B!.....!...B
+7161: 01 00 00 00 01 21 22 f5 ff 42 42 01 00 00 00 01  .....!"..BB.....
+7171: 21 42 ff fa 42 21 01 00 00 01 01 21 82 fa 82 42  !B..B!.....!...B
+7181: 21 01 00 00 01 21 22 f1 fe 62 42 01 00 00 00 01  !....!"..bB.....
+7191: 21 42 ff ff 42 21 01 00 00 01 01 21 62 fa a2 42  !B..B!.....!b..B
+71a1: 21 01 00 00 01 21 22 c9 f9 62 42 01 00 00 00 01  !....!"..bB.....
+71b1: 21 42 ff ff 42 22 01 00 00 00 01 21 62 ff a6 42  !B..B".....!b..B
+71c1: 21 01 00 00 01 01 22 a6 fa 62 42 01 00 00 00 01  !....."..bB.....
+71d1: 21 42 ff ff 42 22 01 00 00 00 01 21 42 ff c9 42  !B..B".....!B..B
+71e1: 21 01 00 00 01 01 22 a2 ff 62 42 01 00 00 00 01  !....."..bB.....
+71f1: 21 42 fa ff 42 42 01 00 00 00 01 21 42 ff f1 42  !B..BB.....!B..B
+7201: 21 01 00 00 01 01 21 82 ff 82 42 01 00 00 00 01  !.....!...B.....
+7211: 21 22 fa fa 42 42 01 00 00 00 01 21 42 ff f9 42  !"..BB.....!B..B
+7221: 21 01 00 00 01 01 21 82 fa 82 42 21 01 00 00 01  !.....!...B!....
+7231: 21 22 f1 f9 62 42 01 00 00 00 01 21 42 ff fe 42  !"..bB.....!B..B
+7241: 22 01 00 00 01 01 21 62 f9 a2 42 21 01 00 00 01  ".....!b..B!....
+7251: 01 22 cd f5 62 42 01 00 00 00 01 21 42 ff fe 42  ."..bB.....!B..B
+7261: 22 01 00 00 00 01 21 62 fa a6 42 21 01 00 00 01  ".....!b..B!....
+7271: 01 22 ca fa 62 42 01 00 00 00 01 21 42 ff fe 42  ."..bB.....!B..B
+7281: 22 01 00 00 00 01 21 42 fe c9 42 21 01 00 00 01  ".....!B..B!....
+7291: 01 21 a6 ff 62 42 01 00 00 00 01 21 42 ff fa 42  .!..bB.....!B..B
+72a1: 42 01 00 00 00 01 21 42 ff ed 42 21 01 00 00 01  B.....!B..B!....
+72b1: 01 21 82 ff 82 42 21 00 00 00 01 21 22 fe f5 42  .!...B!....!"..B
+72c1: 42 01 00 00 00 01 21 42 ff f5 42 21 01 00 00 01  B.....!B..B!....
+72d1: 01 21 82 fa 82 42 21 01 00 00 01 21 22 f5 f4 62  .!...B!....!"..b
+72e1: 42 01 00 00 00 01 21 42 ff f9 42 22 01 00 00 01  B.....!B..B"....
+72f1: 01 21 62 f5 82 42 21 01 00 00 01 01 22 ed f4 62  .!b..B!....."..b
+7301: 42 01 00 00 00 01 21 42 ff f9 42 22 01 00 00 00  B.....!B..B"....
+7311: 01 21 62 f5 a6 42 21 01 00 00 01 01 22 ca fa 62  .!b..B!....."..b
+7321: 42 01 00 00 00 01 21 42 ff f9 42 42 01 00 00 00  B.....!B..BB....
+7331: 01 21 42 fa c6 42 21 01 00 00 01 01 21 a6 ff 62  .!B..B!.....!..b
+7341: 62 01 00 00 00 01 21 42 ff f5 42 42 01 00 00 00  b.....!B..BB....
+7351: 01 21 42 fa c9 42 21 01 00 00 01 01 21 82 ff 82  .!B..B!.....!...
+7361: 62 21 00 00 00 01 21 22 ff f0 62 42 01 00 00 00  b!....!"..bB....
+7371: 01 21 42 fa ed 62 21 01 00 00 01 01 21 82 fe 82  .!B..b!.....!...
+7381: 62 21 01 00 00 01 21 22 fa f0 62 42 01 00 00 00  b!....!"..bB....
+7391: 01 21 42 ff f1 62 22 01 00 00 00 01 21 62 f5 82  .!B..b".....!b..
+73a1: 62 21 01 00 00 01 01 22 ed f5 62 42 01 00 00 00  b!....."..bB....
+73b1: 01 21 42 ff f0 62 22 01 00 00 00 01 21 62 f4 a2  .!B..b".....!b..
+73c1: 62 21 01 00 00 01 01 22 c9 fa 62 62 01 00 00 00  b!....."..bb....
+73d1: 01 21 42 fe f0 62 42 01 00 00 00 01 21 42 f5 a6  .!B..bB.....!B..
+73e1: 62 21 01 00 00 01 01 21 a6 ff 62 62 01 00 00 00  b!.....!..bb....
+73f1: 01 21 42 fe f0 62 42 01 00 00 00 01 21 42 f5 c9  .!B..bB.....!B..
+7401: 62 21 01 00 00 01 01 21 82 ff 82 62 21 00 00 00  b!.....!...b!...
+7411: 01 21 22 ff f0 62 42 01 00 00 00 01 21 42 f9 c9  .!"..bB.....!B..
+7421: 62 22 01 00 00 01 01 21 82 fa 82 62 21 01 00 00  b".....!...b!...
+7431: 01 01 22 fa f0 62 42 01 00 00 00 01 21 42 fe ed  .."..bB.....!B..
+7441: 62 22 01 00 00 00 01 21 62 f5 82 62 21 01 00 00  b".....!b..b!...
+7451: 01 01 22 ed f9 62 62 01 00 00 00 01 21 42 fa ed  .."..bb.....!B..
+7461: 62 42 01 00 00 00 01 21 62 f0 a2 62 21 01 00 00  bB.....!b..b!...
+7471: 01 01 22 c9 fa 62 62 01 00 00 00 01 21 42 f9 ed  .."..bb.....!B..
+7481: 62 42 01 00 00 00 01 21 42 f0 a6 62 21 01 00 00  bB.....!B..b!...
+7491: 01 01 21 a6 ff 62 62 01 00 00 00 01 21 42 f9 ed  ..!..bb.....!B..
+74a1: 62 42 01 00 00 00 01 21 42 f0 a6 62 21 01 00 00  bB.....!B..b!...
+74b1: 01 01 21 82 ff 82 82 21 00 00 00 01 21 22 fa ec  ..!....!....!"..
+74c1: 62 42 01 00 00 00 01 21 42 f5 c9 62 22 01 00 00  bB.....!B..b"...
+74d1: 01 01 21 82 fe 82 82 21 01 00 00 01 01 22 f6 f5  ..!....!....."..
+74e1: 62 62 01 00 00 00 01 21 42 fa c9 62 22 01 00 00  bb.....!B..b"...
+74f1: 00 01 21 62 f9 82 82 21 01 00 00 01 01 22 ed fa  ..!b...!....."..
+7501: 62 62 01 00 00 00 01 21 42 f5 c9 62 42 01 00 00  bb.....!B..bB...
+7511: 00 01 21 62 f0 82 82 21 01 00 00 01 01 22 ca ff  ..!b...!....."..
+7521: 62 82 01 00 00 00 01 21 42 f0 e9 62 42 01 00 00  b......!B..bB...
+7531: 00 01 21 42 ec a2 82 21 01 00 00 01 01 21 a6 ff  ..!B...!.....!..
+7541: 62 82 01 00 00 00 01 21 42 f0 ed 62 42 01 00 00  b......!B..bB...
+7551: 00 01 21 42 ec a6 62 21 01 00 00 01 01 21 82 ff  ..!B..b!.....!..
+7561: 82 82 21 00 00 00 01 21 22 f1 ed 62 62 01 00 00  ..!....!"..bb...
+7571: 00 01 21 42 f0 ca 62 22 01 00 00 01 01 21 82 ff  ..!B..b".....!..
+7581: 82 82 21 01 00 00 01 01 22 f1 f1 62 62 01 00 00  ..!....."..bb...
+7591: 00 01 21 42 f1 c9 62 42 01 00 00 00 01 21 62 fa  ..!B..bB.....!b.
+75a1: 82 82 21 01 00 00 01 01 22 c9 fa 62 82 01 00 00  ..!....."..b....
+75b1: 00 01 21 42 f1 c9 62 42 01 00 00 00 01 21 62 f0  ..!B..bB.....!b.
+75c1: 82 82 21 01 00 00 01 01 22 a6 ff 62 82 01 00 00  ..!....."..b....
+75d1: 00 01 21 42 ed c9 62 42 01 00 00 00 01 21 42 ec  ..!B..bB.....!B.
+75e1: a2 82 21 01 00 00 01 01 22 a2 ff 62 a2 21 00 00  ..!....."..b.!..
+75f1: 00 01 21 42 ed ed 62 42 01 00 00 00 01 21 42 ed  ..!B..bB.....!B.
+7601: a6 82 22 01 00 00 01 01 21 82 ff 82 a6 21 00 00  ..".....!....!..
+7611: 00 01 21 42 ed ed 62 62 01 00 00 00 01 21 42 ed  ..!B..bb.....!B.
+7621: a6 82 22 01 00 00 00 01 21 82 ff 82 a6 21 01 00  ..".....!....!..
+7631: 00 01 01 22 c9 f0 62 82 01 00 00 00 01 21 42 ed  ..."..b......!B.
+7641: ca 82 42 01 00 00 00 01 21 62 fa 82 a2 21 01 00  ..B.....!b...!..
+7651: 00 01 01 22 c9 fa 62 82 01 00 00 00 01 21 42 ed  ..."..b......!B.
+7661: c9 82 42 01 00 00 00 01 21 62 f0 82 82 21 01 00  ..B.....!b...!..
+7671: 00 01 01 22 a6 ff 62 a6 01 00 00 00 01 21 42 c9  ..."..b......!B.
+7681: c9 82 42 01 00 00 00 01 21 42 ed a2 82 21 01 00  ..B.....!B...!..
+7691: 00 01 01 22 a2 ff 82 a6 21 00 00 00 01 21 42 c9  ..."....!....!B.
+76a1: ed 82 62 01 00 00 00 01 21 42 ed a2 82 22 01 00  ..b.....!B..."..
+76b1: 00 01 01 21 82 ff 82 a6 21 00 00 00 01 01 42 c9  ...!....!.....B.
+76c1: ec 82 62 01 00 00 00 01 21 42 c9 a6 82 22 01 00  ..b.....!B..."..
+76d1: 00 00 01 21 82 ff 82 a6 21 01 00 00 01 01 22 c9  ...!....!.....".
+76e1: f0 82 82 01 00 00 00 01 21 42 c9 ca 82 42 01 00  ........!B...B..
+76f1: 00 00 01 21 62 fa 82 a6 21 01 00 00 01 01 22 a6  ...!b...!.....".
+7701: f5 82 a6 01 00 00 00 01 21 42 c9 c9 82 42 01 00  ........!B...B..
+7711: 00 00 01 21 62 f5 82 a6 21 01 00 00 01 01 22 a6  ...!b...!.....".
+7721: fe 82 a6 01 00 00 00 01 21 42 c9 ed 82 42 01 00  ........!B...B..
+7731: 00 00 01 21 62 ed 82 a2 21 01 00 00 01 01 22 82  ...!b...!.....".
+7741: ff 82 c9 21 00 00 00 01 21 42 c9 ed 82 62 01 00  ...!....!B...b..
+7751: 00 00 01 21 42 e9 a2 82 22 01 00 00 01 01 21 82  ...!B...".....!.
+7761: ff 82 c9 21 01 00 00 01 01 42 ca f0 82 82 01 00  ...!.....B......
+7771: 00 00 01 21 42 c9 a6 82 42 01 00 00 00 01 21 82  ...!B...B.....!.
+7781: fe 82 c9 21 01 00 00 01 01 42 a6 f0 82 82 01 00  ...!.....B......
+7791: 00 00 01 21 42 c9 ca 82 42 01 00 00 00 01 21 62  ...!B...B.....!b
+77a1: fa 82 ca 21 01 00 00 01 01 22 a6 f5 82 a6 01 00  ...!....."......
+77b1: 00 00 01 21 42 c9 c9 82 42 01 00 00 00 01 21 62  ...!B...B.....!b
+77c1: f5 82 a6 21 01 00 00 01 01 22 a2 fa 82 c9 01 00  ...!....."......
+77d1: 00 00 01 21 42 ca f1 82 62 01 00 00 00 01 21 62  ...!B...b.....!b
+77e1: ed 82 a6 21 01 00 00 01 01 22 82 ff 82 ed 21 00  ...!....."....!.
+77f1: 00 00 01 21 42 a6 f5 82 62 01 00 00 00 01 21 42  ...!B...b.....!B
+7801: ed a2 a2 22 01 00 00 01 01 22 82 ff 82 f1 21 01  ..."....."....!.
+7811: 00 00 01 01 42 a6 f5 82 82 01 00 00 00 01 21 42  ....B.........!B
+7821: c9 a6 a2 42 01 00 00 00 01 21 82 fa 82 ed 21 01  ...B.....!....!.
+7831: 00 00 01 01 42 a6 f5 82 a6 01 00 00 00 01 21 42  ....B.........!B
+7841: c9 ca 82 42 01 00 00 00 01 21 62 f5 82 c9 21 01  ...B.....!b...!.
+7851: 00 00 01 01 22 a2 f5 82 ca 01 00 00 00 01 21 42  ....".........!B
+7861: ca cd 82 42 01 00 00 00 01 21 62 f4 82 ca 21 01  ...B.....!b...!.
+7871: 00 00 01 01 22 82 fa 82 cd 01 00 00 00 01 21 42  ....".........!B
+7881: a6 f1 82 62 01 00 00 00 01 21 62 f0 82 a6 22 01  ...b.....!b...".
+7891: 00 00 01 01 22 82 ff 82 f5 21 00 00 00 01 21 42  ...."....!....!B
+78a1: a6 fa 82 62 01 00 00 00 01 21 42 ed a2 a6 22 01  ...b.....!B...".
+78b1: 00 00 01 01 22 82 ff 82 fa 21 01 00 00 01 01 42  ...."....!.....B
+78c1: a6 fa 82 82 01 00 00 00 01 21 42 c9 a6 a6 42 01  .........!B...B.
+78d1: 00 00 00 01 21 82 fa 82 f5 21 01 00 00 01 01 42  ....!....!.....B
+78e1: a2 fa 82 a6 01 00 00 00 01 21 42 c9 c9 a2 42 01  .........!B...B.
+78f1: 00 00 00 01 21 62 f5 82 ed 21 01 00 00 01 01 42  ....!b...!.....B
+7901: 82 f9 82 c9 01 00 00 00 01 21 42 ca ed a2 42 01  .........!B...B.
+7911: 00 00 00 01 21 62 f5 82 c9 21 01 00 00 01 01 22  ....!b...!....."
+7921: 82 fa 82 f1 01 00 00 00 01 21 42 a6 f5 a2 62 01  .........!B...b.
+7931: 00 00 00 01 21 62 f5 82 ca 22 01 00 00 01 01 22  ....!b..."....."
+7941: 82 ff 82 fa 21 00 00 00 01 21 42 a6 ff a6 82 01  ....!....!B.....
+7951: 00 00 00 01 21 62 ed a2 a6 22 01 00 00 01 01 22  ....!b..."....."
+7961: 82 ff 82 ff 21 01 00 00 01 01 42 a2 ff a6 82 01  ....!.....B.....
+7971: 00 00 00 01 21 42 c9 a6 a6 42 01 00 00 00 01 21  ....!B...B.....!
+7981: 82 fa 82 f9 21 01 00 00 01 01 42 a2 ff a2 a6 01  ....!.....B.....
+7991: 00 00 00 01 21 42 c9 c9 a6 42 01 00 00 00 01 21  ....!B...B.....!
+79a1: 62 fa 82 f1 21 01 00 00 01 01 42 82 fe a2 c9 01  b...!.....B.....
+79b1: 00 00 00 01 21 42 a6 ed a6 42 01 00 00 00 01 21  ....!B...B.....!
+79c1: 62 fa 82 ed 21 01 00 00 01 01 22 82 fe 82 f1 01  b...!.....".....
+79d1: 00 00 00 01 21 42 a6 f5 a6 62 01 00 00 00 01 21  ....!B...b.....!
+79e1: 62 fa 82 c9 22 01 00 00 01 01 22 82 ff 82 fa 21  b..."....."....!
+79f1: 00 00 00 01 21 42 a2 fa a6 82 01 00 00 00 01 21  ....!B.........!
+7a01: 62 f1 a2 c9 22 01 00 00 01 01 22 82 ff 82 ff 21  b..."....."....!
+7a11: 01 00 00 01 21 42 a2 ff a6 82 01 00 00 00 01 21  ....!B.........!
+7a21: 62 ed a6 ca 42 01 00 00 00 01 22 82 fe 82 fa 21  b...B....."....!
+7a31: 01 00 00 01 01 42 82 ff a6 a6 01 00 00 00 01 21  .....B.........!
+7a41: 42 c9 ca ca 42 01 00 00 00 01 21 62 ff 82 f5 21  B...B.....!b...!
+7a51: 01 00 00 01 01 42 82 ff a6 c9 01 00 00 00 01 21  .....B.........!
+7a61: 42 c6 c9 ca 42 01 00 00 00 01 21 62 ff 82 f1 21  B...B.....!b...!
+7a71: 01 00 00 01 01 42 82 ff a2 f5 21 00 00 00 01 21  .....B....!....!
+7a81: 42 a6 f1 ca 62 01 00 00 00 01 21 62 fe 82 ed 22  B...b.....!b..."
+7a91: 01 00 00 01 01 22 82 ff a2 fe 21 00 00 00 01 21  ....."....!....!
+7aa1: 42 a2 f9 c9 82 01 00 00 00 01 21 62 f5 a2 c9 42  B.........!b...B
+7ab1: 01 00 00 01 01 22 82 ff 82 ff 21 01 00 00 01 21  ....."....!....!
+7ac1: 42 a2 fa c9 a2 01 00 00 00 01 21 62 ed a6 c9 42  B.........!b...B
+7ad1: 01 00 00 00 01 22 82 ff 82 ff 21 01 00 00 01 01  ....."....!.....
+7ae1: 42 82 fe ca a6 01 00 00 00 01 21 62 c9 ca c9 42  B.........!b...B
+7af1: 01 00 00 00 01 21 62 ff 82 fa 21 01 00 00 01 01  .....!b...!.....
+7b01: 42 82 ff a6 c9 01 00 00 00 01 21 62 ca c9 c9 62  B.........!b...b
+7b11: 01 00 00 00 01 21 62 ff 82 f5 21 01 00 00 01 01  .....!b...!.....
+7b21: 42 82 ff a6 f1 21 00 00 00 01 21 42 a6 f1 c9 62  B....!....!B...b
+7b31: 01 00 00 00 01 21 62 fa 82 ed 22 01 00 00 01 01  .....!b...".....
+7b41: 42 82 ff a2 fa 21 00 00 00 01 21 42 a2 f4 cd 82  B....!....!B....
+7b51: 01 00 00 00 01 21 62 f5 a2 e9 42 01 00 00 01 01  .....!b...B.....
+7b61: 22 82 ff a2 ff 21 01 00 00 01 21 42 a2 f9 ed a2  "....!....!B....
+7b71: 01 00 00 00 01 21 62 ed a6 c9 42 01 00 00 00 01  .....!b...B.....
+7b81: 22 82 ff 82 ff 21 01 00 00 01 01 42 82 fe cd a6  "....!.....B....
+7b91: 01 00 00 00 01 21 62 c9 ca cd 42 01 00 00 00 01  .....!b...B.....
+7ba1: 22 82 ff 82 fe 21 01 00 00 01 01 42 82 fe c9 c9  "....!.....B....
+7bb1: 01 00 00 00 01 21 62 ca c9 ed 62 01 00 00 00 01  .....!b...b.....
+7bc1: 21 82 fe 82 f5 21 01 00 00 01 01 42 82 ff a6 f0  !....!.....B....
+7bd1: 21 00 00 00 01 21 62 a6 f1 ed 62 01 00 00 00 01  !....!b...b.....
+7be1: 21 82 f9 a2 f0 22 01 00 00 01 01 42 82 ff a6 f9  !....".....B....
+7bf1: 21 00 00 00 01 21 42 a2 f5 f1 82 01 00 00 00 01  !....!B.........
+7c01: 21 62 f4 a2 ed 42 01 00 00 01 01 22 82 ff a2 ff  !b...B....."....
+7c11: 21 01 00 00 01 21 42 a2 fa f5 a6 01 00 00 00 01  !....!B.........
+7c21: 21 62 f0 a6 ed 42 01 00 00 00 01 22 82 ff a2 ff  !b...B....."....
+7c31: 21 01 00 00 01 01 42 82 fe f1 ca 01 00 00 00 01  !.....B.........
+7c41: 21 62 cd ca f1 42 01 00 00 00 01 22 82 fe 82 ff  !b...B....."....
+7c51: 21 01 00 00 01 01 42 82 ff cd c9 01 00 00 00 01  !.....B.........
+7c61: 21 62 c9 c9 f0 62 01 00 00 00 01 21 82 fe a2 f5  !b...b.....!....
+7c71: 21 01 00 00 01 01 42 82 ff ca f0 21 00 00 00 01  !.....B....!....
+7c81: 21 62 a6 f1 f0 62 01 00 00 00 01 21 82 fa a2 f0  !b...b.....!....
+7c91: 22 01 00 00 01 01 42 82 ff a6 f5 21 00 00 00 01  ".....B....!....
+7ca1: 21 62 a6 fa f5 82 01 00 00 00 01 21 82 fa a2 f0  !b.........!....
+7cb1: 42 01 00 00 01 01 42 82 ff a6 fa 21 01 00 00 01  B.....B....!....
+7cc1: 21 62 a2 ff fa a6 01 00 00 00 01 21 82 f5 a6 f1  !b.........!....
+7cd1: 42 01 00 00 00 01 22 82 ff a2 ff 21 01 00 00 01  B....."....!....
+7ce1: 01 42 82 ff f5 ca 01 00 00 00 01 21 82 ed ca f5  .B.........!....
+7cf1: 42 01 00 00 00 01 22 82 ff a2 ff 21 01 00 00 01  B....."....!....
+7d01: 01 42 82 ff ed cd 01 00 00 00 01 21 82 c9 c9 f5  .B.........!....
+7d11: 62 01 00 00 00 01 22 82 ff a2 f9 21 01 00 00 01  b....."....!....
+7d21: 01 42 82 ff c9 f0 21 00 00 00 01 21 62 a6 f1 f5  .B....!....!b...
+7d31: 62 01 00 00 00 01 21 82 ff a2 f5 22 01 00 00 01  b.....!...."....
+7d41: 01 42 82 ff a6 f5 21 00 00 00 01 21 62 a6 fa fa  .B....!....!b...
+7d51: 82 01 00 00 00 01 21 82 fe a2 f5 42 01 00 00 01  ......!....B....
+7d61: 01 42 82 ff a6 fa 21 01 00 00 01 21 62 a2 ff ff  .B....!....!b...
+7d71: a6 01 00 00 00 01 21 82 fa a6 f5 42 01 00 00 00  ......!....B....
+7d81: 01 42 82 ff a2 ff 21 01 00 00 01 21 62 82 ff fa  .B....!....!b...
+7d91: c9 01 00 00 00 01 21 82 f1 ca fa 42 01 00 00 00  ......!....B....
+7da1: 01 22 82 ff a2 ff 21 01 00 00 01 01 42 82 fe f1  ."....!.....B...
+7db1: ed 01 00 00 00 01 21 82 c9 c9 fa 62 01 00 00 00  ......!....b....
+7dc1: 01 22 82 ff a2 fa 21 01 00 00 01 01 42 82 fe c9  ."....!.....B...
+7dd1: f5 21 00 00 00 01 21 82 a6 ed f9 62 01 00 00 00  .!....!....b....
+7de1: 01 21 82 ff a2 fa 22 01 00 00 01 01 42 82 ff ca  .!....".....B...
+7df1: fa 21 00 00 00 01 21 82 a6 f5 ff 82 01 00 00 00  .!....!.........
+7e01: 01 21 82 ff a2 f9 42 01 00 00 01 01 42 82 ff a6  .!....B.....B...
+7e11: fe 21 01 00 00 01 21 62 a2 fa ff a6 01 00 00 00  .!....!b........
+7e21: 01 21 82 fa a6 fa 42 01 00 00 00 01 42 82 fe a6  .!....B.....B...
+7e31: ff 21 01 00 00 01 21 62 a2 fa f9 c9 01 00 00 00  .!....!b........
+7e41: 01 21 82 f1 a6 ff 42 01 00 00 00 01 22 a2 fe a6  .!....B....."...
+7e51: ff 21 01 00 00 01 01 62 82 f9 f1 f1 01 00 00 00  .!.....b........
+7e61: 01 21 82 c9 c9 fe 62 01 00 00 00 01 22 a2 ff a2  .!....b....."...
+7e71: ff 21 01 00 00 01 01 42 82 fa c9 fa 21 00 00 00  .!.....B....!...
+7e81: 01 21 82 ca ed fa 62 01 00 00 00 01 22 a2 ff a2  .!....b....."...
+7e91: ff 22 01 00 00 01 01 42 a2 ff c9 ff 21 00 00 00  .".....B....!...
+7ea1: 01 21 82 a6 f1 ff 82 01 00 00 00 01 21 a6 fa a6  .!..........!...
+7eb1: fe 42 01 00 00 01 01 42 a2 ff ca ff 21 01 00 00  .B.....B....!...
+7ec1: 01 21 82 a2 f5 ff a6 01 00 00 00 01 21 a6 fa a6  .!..........!...
+7ed1: fa 42 01 00 00 00 01 42 a2 fa a6 ff 21 01 00 00  .B.....B....!...
+7ee1: 01 21 62 a2 f5 fa c9 01 00 00 00 01 21 a6 f1 a6  .!b.........!...
+7ef1: ff 42 01 00 00 00 01 42 a6 f9 a6 ff 21 01 00 00  .B.....B....!...
+7f01: 01 01 62 a2 f5 f0 f1 01 00 00 00 01 21 a6 c9 c9  ..b.........!...
+7f11: fe 62 01 00 00 00 01 22 a6 fa a6 ff 21 01 00 00  .b....."....!...
+7f21: 01 01 62 a2 fe e9 fa 21 00 00 00 01 21 a6 c6 c9  ..b....!....!...
+7f31: fe 62 01 00 00 00 01 22 a6 fa a6 ff 22 01 00 00  .b....."...."...
+7f41: 01 01 42 a2 ff c9 ff 21 01 00 00 01 21 82 a6 ed  ..B....!....!...
+7f51: ff 82 01 00 00 00 01 21 a6 f5 a6 ff 42 01 00 00  .......!....B...
+7f61: 01 01 42 a6 ff c9 ff 21 01 00 00 01 21 82 a2 f0  ..B....!....!...
+7f71: ff a6 01 00 00 00 01 21 ca f1 a6 fe 42 01 00 00  .......!....B...
+7f81: 00 01 42 a6 fa ca fa 21 01 00 00 01 21 82 a2 f0  ..B....!....!...
+7f91: fa ca 01 00 00 00 01 21 ca ed a6 ff 42 01 00 00  .......!....B...
+7fa1: 00 01 42 a6 f5 ca fa 21 01 00 00 01 21 62 a2 f5  ..B....!....!b..
+7fb1: f0 ed 01 00 00 00 01 21 ca c9 ca ff 62 01 00 00  .......!....b...
+7fc1: 00 01 22 a6 f5 a6 ff 21 01 00 00 01 01 62 a6 fe  .."....!.....b..
+7fd1: ed f5 21 00 00 00 01 21 a6 a6 c9 ff 62 01 00 00  ..!....!....b...
+7fe1: 00 01 22 ca f5 a6 ff 22 01 00 00 01 01 42 a6 ff  .."....".....B..
+7ff1: c9 fa 21 01 00 00 01 21 a6 a6 ed ff 82 01 00     ..!....!.......
+c003: 00 01 fe a6 21 00 01 fa fa 42 00 00 42 a6 cd 01  ....!....B..B...
+c013: 00 01 f5 a6 21 00 01 fa f5 42 00 00 62 c9 cd 01  ....!....B..b...
+c023: 00 21 ed a6 01 00 01 fe f1 22 00 00 82 f1 a6 01  .!......."......
+c033: 00 21 cd c9 01 00 01 ff cd 21 00 00 a6 fa 86 01  .!.......!......
+c043: 00 21 cd cd 01 00 01 ff ca 21 00 00 cd ff 62 01  .!.......!....b.
+c053: 00 22 c9 ed 01 00 01 fe a6 21 00 01 f1 ff 42 01  .".......!....B.
+c063: 00 42 ca f6 01 00 01 f5 a6 21 00 01 f5 f5 42 00  .B.......!....B.
+c073: 00 42 c9 f1 01 00 21 f5 c9 01 00 01 fe ed 22 00  .B....!.......".
+c083: 00 82 f1 cd 01 00 21 f5 f1 01 00 01 ff c9 21 00  ......!.......!.
+c093: 00 a6 fa a6 01 00 21 f5 f5 01 00 01 ff ca 21 00  ......!.......!.
+c0a3: 00 aa ff 82 01 00 22 cd f5 01 00 01 ff a6 21 00  ......".......!.
+c0b3: 01 c9 ff 62 01 00 42 c9 fa 01 00 01 fa c9 21 00  ...b..B.......!.
+c0c3: 01 f5 fa 42 00 00 42 c9 fa 01 00 21 fa f1 21 00  ...B..B....!..!.
+c0d3: 01 fa f1 42 00 00 62 f1 f5 01 00 21 fa fa 01 00  ...B..b....!....
+c0e3: 01 ff c9 22 00 00 82 fa cd 01 00 21 fa fa 01 00  ...".......!....
+c0f3: 01 ff ca 21 00 00 a6 ff 86 01 00 22 f1 fa 01 00  ...!......."....
+c103: 01 fe c9 21 00 01 ca ff 62 01 00 42 c9 ff 01 00  ...!....b..B....
+c113: 01 ff cd 21 00 01 f1 fe 42 00 00 42 c9 fe 01 00  ...!....B..B....
+c123: 21 ff f5 21 00 01 f6 f5 42 00 00 62 ed fa 01 00  !..!....B..b....
+c133: 21 ff fe 01 00 01 fa c9 22 00 00 82 fa d1 01 00  !.......".......
+c143: 21 fa ff 01 00 01 fa c9 21 00 00 82 ff a6 01 00  !.......!.......
+c153: 22 f1 ff 01 00 01 fa cd 21 00 01 a6 ff 62 01 00  ".......!....b..
+c163: 42 ed fe 01 00 01 ff f1 21 00 01 c9 fa 42 00 00  B.......!....B..
+c173: 42 cd fa 01 00 21 ff f5 21 00 01 f1 f1 42 00 00  B....!..!....B..
+c183: 62 ed fa 01 00 21 ff fe 21 00 01 f6 c9 22 00 00  b....!..!...."..
+c193: 62 f5 d1 01 00 21 fa ff 01 00 01 f5 cd 22 00 00  b....!......."..
+c1a3: 82 fe a6 01 00 22 f5 ff 01 00 01 f5 f1 21 00 01  .....".......!..
+c1b3: a2 ff 62 01 00 42 f5 fa 01 00 01 fe fa 21 00 01  ..b..B.......!..
+c1c3: a6 f5 42 01 00 42 f1 f1 01 00 21 ff fa 21 00 01  ..B..B....!..!..
+c1d3: c9 ed 42 00 00 42 ed f1 01 00 21 ff ff 21 00 01  ..B..B....!..!..
+c1e3: cd e9 42 00 00 62 f5 c9 01 00 21 ff ff 21 00 01  ..B..b....!..!..
+c1f3: ed ed 22 00 00 82 ff 86 01 00 22 fe ff 01 00 01  ..".......".....
+c203: f1 fa 22 00 01 82 ff 62 01 00 42 fa f5 01 00 21  .."....b..B....!
+c213: fa ff 21 00 01 a6 fa 42 01 00 42 f5 ed 01 00 21  ..!....B..B....!
+c223: fe ff 21 00 01 a6 ed 42 00 00 42 ec c9 01 00 21  ..!....B..B....!
+c233: fa ff 21 00 01 ca ed 42 00 00 62 f5 a6 01 00 21  ..!....B..b....!
+c243: ff fe 21 00 01 c9 f5 42 00 00 82 fe 82 01 00 22  ..!....B......."
+c253: ff ff 01 00 01 cd fa 22 00 01 82 ff 62 01 00 42  ......."....b..B
+c263: fe f6 01 00 21 f1 ff 21 00 01 82 fa 62 01 00 42  ....!..!....b..B
+c273: fa c9 01 00 21 f6 ff 21 00 01 a2 f0 42 00 00 62  ....!..!....B..b
+c283: f5 a6 01 00 21 f5 fa 21 00 01 a6 f5 42 00 00 62  ....!..!....B..b
+c293: f5 a2 01 00 22 fa fa 21 00 01 a6 fa 42 00 00 82  ...."..!....B...
+c2a3: fa 82 01 00 42 ff fa 21 00 01 c9 fe 42 00 01 82  ....B..!....B...
+c2b3: ff 62 01 00 42 fe f5 01 00 21 cd ff 22 00 01 82  .b..B....!.."...
+c2c3: f5 62 01 00 42 ff c9 01 00 21 ed ff 21 00 01 a2  .b..B....!..!...
+c2d3: f1 42 01 00 62 fa a6 01 00 21 f1 fa 21 00 01 a2  .B..b....!..!...
+c2e3: fa 42 00 00 82 f5 82 01 00 22 fa f1 21 00 01 a6  .B......."..!...
+c2f3: ff 42 00 00 82 fa 82 01 00 42 fa f5 21 00 01 a6  .B.......B..!...
+c303: ff 42 00 01 82 ff 62 01 00 42 fe f1 01 00 21 c9  .B....b..B....!.
+c313: fe 42 00 01 82 f5 62 01 00 62 ff ca 01 00 21 c9  .B....b..b....!.
+c323: fe 22 00 01 a6 fa 62 01 00 82 ff a6 01 00 21 cd  ."....b.......!.
+c333: f6 21 00 01 a6 ff 62 00 00 82 fa 82 01 00 22 f1  .!....b.......".
+c343: ed 21 00 01 a6 ff 42 00 00 82 fa 82 01 00 42 f5  .!....B.......B.
+c353: c9 21 00 01 a6 ff 42 00 01 82 ff 82 01 00 62 fa  .!....B.......b.
+c363: c9 21 00 21 ca f9 42 00 01 a6 f9 62 01 00 82 fa  .!.!..B....b....
+c373: a6 01 00 21 c9 fa 42 00 01 a6 fe 62 01 00 a6 ff  ...!..B....b....
+c383: a2 01 00 21 c9 f1 22 00 01 ca ff 62 00 00 a6 ff  ...!.."....b....
+c393: 82 01 00 22 cd c9 21 00 01 ca fe 62 00 00 a6 fe  ..."..!....b....
+c3a3: 82 01 00 42 ed ca 21 00 01 ca fa 62 00 01 a6 ff  ...B..!....b....
+c3b3: 82 01 00 62 f1 a6 21 00 21 c9 f1 42 00 01 a6 fe  ...b..!.!..B....
+c3c3: 82 01 00 86 f5 a6 01 00 21 c9 f1 42 00 01 c9 ff  ........!..B....
+c3d3: 82 01 00 ca fa a2 01 00 21 c9 cd 42 00 01 cd fe  ........!..B....
+c3e3: 82 00 00 cd fe a2 01 00 42 ed c9 22 00 01 cd fa  ........B.."....
+c3f3: 82 00 00 c9 ff a2 01 00 42 ed a6 21 00 01 c9 f5  ........B..!....
+c403: 62 00 01 ca ff a2 01 00 62 f0 a6 21 00 21 cd ed  b.......b..!.!..
+c413: 62 00 01 c9 ff 82 01 00 a6 f5 a6 21 00 21 f1 c9  b..........!.!..
+c423: 42 00 01 f1 fa a6 01 00 d2 f9 a6 01 00 21 ed c9  B............!..
+c433: 42 00 01 f6 f9 a6 01 00 f5 fe a6 01 00 42 f1 ca  B............B..
+c443: 22 00 01 f1 f1 a6 00 00 ed ff a6 01 00 42 f5 a6  "............B..
+c453: 21 00 01 ed ed 86 00 01 cd ff a6 01 00 82 f5 a6  !...............
+c463: 21 00 21 f1 ed 82 00 01 ed ff a6 01 00 aa fa a6  !.!.............
+c473: 21 00 21 fa c9 62 00 01 f5 fa a6 01 00 f6 fa ca  !.!..b..........
+c483: 01 00 21 f5 c9 42 00 01 fe f5 c9 01 00 fa ff c9  ..!..B..........
+c493: 01 00 42 f5 c9 42 00 01 f6 f0 cd 00 00 f6 ff c9  ..B..B..........
+c4a3: 01 00 42 fa c9 22 00 01 f1 f1 aa 00 01 f1 ff cd  ..B.."..........
+c4b3: 01 00 82 fa c9 21 00 21 f5 ed 86 00 01 f5 ff c9  .....!.!........
+c4c3: 01 00 aa ff c9 21 00 21 fe ed 82 00 01 fa fe c9  .....!.!........
+c4d3: 01 00 f5 ff cd 21 00 21 fa cd 62 00 01 ff fa f1  .....!.!..b.....
+c4e3: 01 00 fe fe f1 01 00 42 fa ed 42 00 01 fa fa f6  .......B..B.....
+c4f3: 00 00 fe fe f1 01 00 42 ff ed 42 00 01 f5 f5 cd  .......B..B.....
+c503: 00 01 fa ff f5 01 00 82 ff ed 21 00 21 fa f5 a6  ..........!.!...
+c513: 00 01 fa fa f1 01 00 a6 ff ed 21 00 21 ff f5 86  ..........!.!...
+c523: 00 01 fe ff ed 01 00 f1 fa f1 21 00 21 ff f1 82  ..........!.!...
+c533: 00 01 ff ff f6 01 00 fa f9 fa 01 00 42 ff f6 42  ............B..B
+c543: 00 01 fa ff fa 00 00 ff fa fa 01 00 42 ff f6 42  ............B..B
+c553: 00 01 fa fa f1 00 01 ff ff fa 01 00 82 ff f6 22  ..............."
+c563: 00 21 ff fa c9 00 01 fe f9 f5 01 00 a6 fa f1 21  .!.............!
+c573: 00 21 ff fa a6 00 01 ff fa f1 01 00 cd f5 f5 21  .!.............!
+c583: 00 21 ff f5 86 00 01 ff ff fa 01 00 fa f5 fe 01  .!..............
+c593: 00 22 fe fa 62 00 01 ff ff fa 00 00 ff fa fe 01  ."..b...........
+c5a3: 00 42 fe fe 42 00 01 ff ff f5 00 01 ff ff fe 01  .B..B...........
+c5b3: 00 62 fa fe 22 00 21 ff ff f1 00 01 ff f5 f9 01  .b..".!.........
+c5c3: 00 a6 f5 f5 21 00 21 ff ff cd 00 01 ff f5 fa 01  ....!.!.........
+c5d3: 00 cd f1 f5 21 00 21 ff fa a6 00 01 ff fa ff 01  ....!.!.........
+c5e3: 00 fa f1 fa 01 00 22 fa fe 82 00 01 ff fa ff 00  ......".........
+c5f3: 00 fa fa ff 01 00 42 fa ff 42 00 01 fa fe fa 00  ......B..B......
+c603: 01 fa ff ff 01 00 62 f6 fe 42 00 01 fa ff fa 00  ......b..B......
+c613: 01 fa f5 fe 01 00 86 f1 fa 21 00 21 fe ff f6 00  .........!.!....
+c623: 01 fe f0 ff 01 00 cd ed fa 21 00 21 fe ff c9 00  .........!.!....
+c633: 01 ff f1 ff 01 00 f6 f5 fe 21 00 22 fa ff 86 00  .........!."....
+c643: 01 fe f5 fe 01 00 f6 fa ff 01 00 42 f1 ff 62 00  ...........B..b.
+c653: 01 f5 fa ff 00 01 f1 ff ff 01 00 42 ed ff 42 00  ...........B..B.
+c663: 01 f5 ff ff 00 01 f5 fa ff 01 00 82 c9 ff 21 00  ..............!.
+c673: 21 fa fe fa 00 01 fe ed ff 01 00 a6 ed ff 21 00  !.............!.
+c683: 21 fa fa d1 00 01 fe ed fa 01 00 cd f6 fe 21 00  !.............!.
+c693: 21 f1 ff a6 00 01 fe ed fa 01 00 cd fe ff 01 00  !...............
+c6a3: 42 cd ff 62 00 01 f5 fa fe 00 01 cd ff ff 01 00  B..b............
+c6b3: 42 c9 ff 42 00 01 f1 fa fa 00 01 f5 fa fe 01 00  B..B............
+c6c3: 62 c9 fe 22 00 21 f5 f6 fa 00 01 fa f1 fa 01 00  b..".!..........
+c6d3: 82 ed ff 21 00 21 f1 f5 d1 00 01 f6 c9 f5 01 00  ...!.!..........
+c6e3: a6 f6 fa 21 00 21 cd fe a6 00 01 fa cd f1 01 00  ...!.!..........
+c6f3: a6 ff ff 01 00 22 c9 ff 62 00 01 f1 f1 f6 00 01  ....."..b.......
+c703: ca ff ff 01 00 42 ca fe 42 00 01 c9 f1 f1 00 01  .....B..B.......
+c713: cd fa fe 01 00 42 c9 fa 22 00 21 c9 f1 f1 00 01  .....B..".!.....
+c723: f1 f1 f5 01 00 62 cd f6 21 00 21 c9 f5 ce 00 01  .....b..!.!.....
+c733: f1 c9 ed 01 00 82 f1 f9 21 00 21 a6 fe 86 00 01  ........!.!.....
+c743: f1 c9 cd 01 00 82 fa ff 01 00 22 a6 fe 62 00 01  .........."..b..
+c753: cd c9 cd 00 01 a6 ff fe 01 00 42 a6 fa 42 00 01  ..........B..B..
+c763: ca c9 c9 00 01 a6 fa fa 01 00 42 c9 f5 21 00 01  ..........B..!..
+c773: a6 c9 ca 00 01 ca f1 f6 01 00 42 ed f1 21 00 21  ..........B..!.!
+c783: a6 f1 a6 00 01 ca c9 c9 01 00 62 f5 f5 21 00 21  ..........b..!.!
+c793: a6 fa 82 00 01 ca ca ca 01 00 82 fa ff 01 00 21  ...............!
+c7a3: a6 fa 42 00 01 a6 a6 a6 00 00 82 ff fa 01 00 22  ..B............"
+c7b3: a6 f5 42 00 01 a6 a6 a6 00 01 82 fa f5 01 00 42  ..B............B
+c7c3: cd ed 21 00 01 a2 ca a6 00 01 a6 f5 f1 01 00 42  ..!............B
+c7d3: f6 ed 21 00 21 82 cd 82 00 01 a6 cd c9 01 00 42  ..!.!..........B
+c7e3: fa f5 21 00 21 82 f6 62 00 01 a6 c6 a6 01 00 62  ..!.!..b.......b
+c7f3: fa fe 01 00 21 a2 f1 42 00 01 82 a6 82 00 00 62  ....!..B.......b
+c803: ff fa 01 00 22 a6 cd 22 00 01 82 a6 82 00 01 62  ...."..".......b
+c813: fe f1 01 00 22 cd c9 21 00 01 82 a6 82 00 01 82  ...."..!........
+c823: fa c9 01 00 42 fa c9 21 00 21 82 ca 62 00 01 82  ....B..!.!..b...
+c833: f1 a6 01 00 42 fe f1 01 00 21 82 cd 42 00 01 82  ....B....!..B...
+c843: ca 82 01 00 42 ff fa 01 00 21 82 cd 42 00 01 82  ....B....!..B...
+c853: a6 82 00 00 42 ff fa 01 00 21 a6 ca 22 00 01 82  ....B....!.."...
+c863: a2 62 00 01 62 ff f1 01 00 22 c9 a6 21 00 01 82  .b..b...."..!...
+c873: a2 62 00 01 62 fa ca 01 00 22 f5 a6 21 00 01 82  .b..b...."..!...
+c883: a6 42 00 01 62 f1 a6 01 00 42 fa c9 01 00 21 82  .B..b....B....!.
+c893: a6 42 00 01 62 ca 82 01 00 42 ff f6 01 00 21 82  .B..b....B....!.
+c8a3: a6 22 00 01 62 a6 62 00 00 42 ff fa 01 00 21 a6  ."..b.b..B....!.
+c8b3: a6 21 00 01 62 82 62 00 01 42 ff cd 01 00 21 c9  .!..b.b..B....!.
+c8c3: a2 21 00 01 82 82 42 00 01 42 fa a6 01 00 22 f1  .!....B..B....".
+c8d3: a6 21 00 01 82 82 42 00 01 42 f5 82 01 00 22 fa  .!....B..B....".
+c8e3: a6 01 00 21 82 82 42 00 01 62 c9 62 00 00 42 ff  ...!..B..b.b..B.
+c8f3: cd 01 00 21 a2 82 22 00 01 62 a6 62 00 00 42 ff  ...!.."..b.b..B.
+c903: d1 01 00 21 a6 82 21 00 01 62 82 42 00 01 42 fe  ...!..!..b.B..B.
+c913: ca 01 00 21 ca 82 21 00 01 62 82 42 00 01 42 fe  ...!..!..b.B..B.
+c923: 86 01 00 21 ed 82 21 00 01 82 82 42 00 01 42 f5  ...!..!....B..B.
+c933: 82 01 00 22 f5 a6 01 00 21 82 82 22 00 01 42 c9  ..."....!.."..B.
+c943: 62 00 00 22 fa a6 01 00 21 a6 82 21 00 01 42 a6  b.."....!..!..B.
+c953: 42 00 00 42 ff a6 01 00 21 a6 82 21 00 01 62 82  B..B....!..!..b.
+c963: 42 00 01 42 fa a6 01 00 21 c9 62 21 00 01 62 82  B..B....!.b!..b.
+c973: 42 00 01 42 f6 82 01 00 21 c9 82 01 00 01 82 82  B..B....!.......
+c983: 22 00 01 42 f1 62 01 00 22 f1 82 01 00 01 a6 62  "..B.b.."......b
+c993: 21 00 01 42 c9 42 00 00 22 fa 82 01 00 21 ca 62  !..B.B.."....!.b
+c9a3: 21 00 01 42 a6 42 00 00 22 ff 82 01 00 21 c9 62  !..B.B.."....!.b
+c9b3: 21 00 01 62 82 42 00 01 42 fa 82 01 00 21 cd 62  !..b.B..B....!.b
+c9c3: 21 00 01 62 82 22 00 01 42 f0 62 01 00 21 ed 62  !..b."..B.b..!.b
+c9d3: 01 00 01 82 62 21 00 01 42 ed 42 01 00 21 f1 62  ....b!..B.B..!.b
+c9e3: 01 00 01 a6 62 21 00 01 42 c9 42 00 00 22 fa 62  ....b!..B.B..".b
+c9f3: 01 00 21 d1 62 21 00 01 42 a6 42 00 00 22 ff 62  ..!.b!..B.B..".b
+ca03: 01 00 21 f1 62 21 00 01 62 a2 22 00 01 22 fa 62  ..!.b!..b."..".b
+ca13: 01 00 21 f5 42 01 00 01 62 82 21 00 01 42 f1 42  ..!.B...b.!..B.B
+ca23: 01 00 21 f1 42 01 00 01 82 62 21 00 01 42 ed 42  ..!.B....b!..B.B
+ca33: 01 00 21 f0 42 01 00 01 ca 62 21 00 01 42 cd 42  ..!.B....b!..B.B
+ca43: 00 00 22 fa 42 01 00 21 f6 62 21 00 01 42 c9 22  ..".B..!.b!..B."
+ca53: 00 00 22 ff 42 01 00 21 fa 42 21 00 01 42 a6 22  ..".B..!.B!..B."
+ca63: 00 01 22 fa 42 01 00 21 fa 42 01 00 01 62 82 21  ..".B..!.B...b.!
+ca73: 00 01 42 f5 42 01 00 21 fa 42 01 00 01 82 62 21  ..B.B..!.B....b!
+ca83: 00 01 42 f5 42 01 00 21 f5 42 01 00 01 ca 62 21  ..B.B..!.B....b!
+ca93: 00 01 42 f6 22 00 00 22 f9 42 01 00 21 f6 42 21  ..B."..".B..!.B!
+caa3: 00 01 42 f1 22 00 00 22 ff 42 01 00 21 fe 42 01  ..B."..".B..!.B.
+cab3: 00 01 42 ca 21 00 01 22 fa 42 01 00 21 ff 42 01  ..B.!..".B..!.B.
+cac3: 00 01 62 82 21 00 01 42 f9 42 01 00 21 ff 42 01  ..b.!..B.B..!.B.
+cad3: 00 01 82 82 21 00 01 42 fa 22 00 00 21 fe 42 01  ....!..B."..!.B.
+cae3: 00 01 a6 62 21 00 01 42 fe 22 00 00 22 fa 42 01  ...b!..B."..".B.
+caf3: 00 21 f1 42 01 00 01 42 f6 21 00 00 22 ff 42 01  .!.B...B.!..".B.
+cb03: 00 21 fa 42 01 00 01 42 c9 21 00 00 22 fe 42 01  .!.B...B.!..".B.
+cb13: 00 21 fa 42 01 00 01 62 a6 21 00 01 42 fe 22 01  .!.B...b.!..B.".
+cb23: 00 21 fe 42 01 00 01 82 82 21 00 01 42 ff 22 00  .!.B.....!..B.".
+cb33: 00 21 ff 42 01 00 01 a6 62 21 00 01 42 fe 21 00  .!.B....b!..B.!.
+cb43: 00 22 ff 42 01 00 21 c9 42 01 00 01 42 f6 21 00  .".B..!.B...B.!.
+cb53: 00 22 ff 22 01 00 21 f1 42 01 00 01 42 c9 21 00  ."."..!.B...B.!.
+cb63: 00 42 ff 22 01 00 21 f5 42 01 00 01 62 a6 21 00  .B."..!.B...b.!.
+cb73: 01 42 ff 22 01 00 21 f9 42 01 00 01 82 82 21 00  .B."..!.B.....!.
+cb83: 01 42 fa 21 00 00 22 fa 42 01 00 01 a6 62 01 00  .B.!..".B....b..
+cb93: 01 42 f6 21 00 00 22 ff 22 01 00 21 c9 42 01 00  .B.!.."."..!.B..
+cba3: 01 42 f1 21 00 00 22 ff 22 01 00 21 ed 42 01 00  .B.!.."."..!.B..
+cbb3: 01 42 c9 21 00 00 42 ff 22 01 00 21 f5 42 01 00  .B.!..B."..!.B..
+cbc3: 01 62 a6 21 00 01 42 fe 21 01 00 21 fa 42 01 00  .b.!..B.!..!.B..
+cbd3: 01 82 82 21 00 01 42 f9 21 00 00 22 fa 22 01 00  ...!..B.!.."."..
+cbe3: 01 82 62 01 00 01 42 f5 21 00 00 22 fe 22 01 00  ..b...B.!.."."..
+cbf3: 21 ca 42 01 00 01 42 f1 21 00 00 42 ff 22 01 00  !.B...B.!..B."..
+cc03: 21 f1 42 01 00 01 42 cd 21 00 01 42 ff 21 01 00  !.B...B.!..B.!..
+cc13: 21 fa 42 01 00 01 62 a6 21 00 01 42 fe 21 00 00  !.B...b.!..B.!..
+cc23: 22 ff 42 01 00 01 82 82 01 00 01 42 fa 21 00 00  ".B........B.!..
+cc33: 22 ff 22 01 00 21 82 62 01 00 01 42 fa 21 00 00  "."..!.b...B.!..
+cc43: 42 fe 22 01 00 21 ca 42 01 00 01 42 fa 21 00 00  B."..!.B...B.!..
+cc53: 42 ff 22 01 00 21 f1 42 01 00 01 42 f5 21 00 01  B."..!.B...B.!..
+cc63: 42 fe 21 01 00 21 fe 42 01 00 01 62 c9 21 00 01  B.!..!.B...b.!..
+cc73: 42 fe 21 00 00 22 ff 42 01 00 01 62 a6 01 00 01  B.!..".B...b....
+cc83: 42 ff 21 00 00 42 fa 22 01 00 21 82 82 01 00 01  B.!..B."..!.....
+cc93: 42 ff 21 00 00 42 fa 22 01 00 21 a6 62 01 00 01  B.!..B."..!.b...
+cca3: 42 ff 21 00 00 42 ff 21 01 00 21 cd 42 01 00 01  B.!..B.!..!.B...
+ccb3: 62 fa 21 00 01 42 fa 21 01 00 22 f6 42 01 00 01  b.!..B.!..".B...
+ccc3: 62 cd 01 00 01 62 f9 21 00 00 42 f6 42 01 00 01  b....b.!..B.B...
+ccd3: 62 a6 01 00 01 62 fa 21 00 00 42 f5 22 01 00 21  b....b.!..B."..!
+cce3: 82 82 01 00 01 62 fe 21 00 00 42 fa 22 01 00 21  .....b.!..B."..!
+ccf3: a6 62 01 00 01 62 fa 21 00 00 62 ff 21 01 00 21  .b...b.!..b.!..!
+cd03: c9 42 01 00 01 62 fa 21 00 01 62 fa 21 01 00 22  .B...b.!..b.!.."
+cd13: cd 42 01 00 01 62 d1 01 00 01 62 f5 21 00 00 42  .B...b....b.!..B
+cd23: ed 42 01 00 01 62 a6 01 00 01 62 f5 21 00 00 42  .B...b....b.!..B
+cd33: f0 22 01 00 21 82 82 01 00 01 62 f6 21 00 00 62  ."..!.....b.!..b
+cd43: fa 22 01 00 21 82 62 01 00 01 62 f5 21 00 00 82  ."..!.b...b.!...
+cd53: ff 21 01 00 21 a6 42 01 00 01 62 f1 21 00 01 82  .!..!.B...b.!...
+cd63: fe 21 00 00 22 c9 42 01 00 01 62 cd 01 00 01 82  .!..".B...b.....
+cd73: f5 21 00 00 42 c9 42 01 00 01 62 a6 01 00 01 82  .!..B.B...b.....
+cd83: ed 21 00 00 62 ed 22 01 00 21 82 82 01 00 01 82  .!..b."..!......
+cd93: ed 21 00 00 86 fa 22 01 00 21 82 62 01 00 01 82  .!...."..!.b....
+cda3: cd 21 00 00 a6 ff 22 01 00 22 a6 42 01 00 01 82  .!...."..".B....
+cdb3: c9 01 00 01 aa ff 21 00 00 42 ca 42 01 00 01 82  ......!..B.B....
+cdc3: aa 01 00 01 a6 f5 21 00 00 42 ed 42 01 00 21 82  ......!..B.B..!.
+cdd3: 82 01 00 01 82 ed 21 00 00 82 f1 42 01 00 21 82  ......!....B..!.
+cde3: 82 01 00 01 82 c9 21 00 00 a6 f5 22 01 00 21 82  ......!...."..!.
+cdf3: 62 01 00 01 82 ca 21 00 00 cd ff 22 01 00 22 a6  b.....!...."..".
+ce03: 42 01 00 01 82 a6 01 00 01 d1 fe 21 00 00 42 ca  B..........!..B.
+ce13: 42 01 00 01 82 a6 01 00 01 c9 f5 21 00 00 62 f1  B..........!..b.
+ce23: 42 01 00 21 82 82 01 00 01 a6 ed 21 00 00 82 fa  B..!.......!....
+ce33: 42 01 00 21 82 82 01 00 01 a6 c9 21 00 00 ca fa  B..!.......!....
+ce43: 42 01 00 21 82 62 01 00 01 a6 a6 21 00 00 f6 ff  B..!.b.....!....
+ce53: 22 01 00 22 a2 62 01 00 01 a6 a6 01 00 01 fa fe  "..".b..........
+ce63: 22 00 00 42 ca 42 01 00 01 a6 82 01 00 01 f1 fa  "..B.B..........
+ce73: 21 00 00 62 f1 42 01 00 21 82 82 01 00 01 c9 f5  !..b.B..!.......
+ce83: 21 00 00 82 fa 42 01 00 21 82 82 01 00 01 ca c9  !....B..!.......
+ce93: 21 00 00 c9 fe 42 01 00 21 82 62 01 00 01 ca a6  !....B..!.b.....
+cea3: 21 00 00 f6 ff 22 01 00 22 a2 62 01 00 01 c9 a2  !...."..".b.....
+ceb3: 21 00 01 ff ff 22 00 00 42 ca 62 01 00 01 ca 82  !...."..B.b.....
+cec3: 01 00 01 f6 fe 21 00 00 62 f1 42 01 00 21 a6 82  .....!..b.B..!..
+ced3: 01 00 01 ed f5 21 00 00 86 fa 42 01 00 21 82 82  .....!....B..!..
+cee3: 01 00 01 cd cd 21 00 00 c9 ff 42 01 00 21 82 82  .....!....B..!..
+cef3: 01 00 01 ed a6 21 00 00 f6 ff 42 01 00 22 a2 82  .....!....B.."..
+cf03: 01 00 01 f6 a2 21 00 01 ff ff 22 00 00 42 a6 62  .....!...."..B.b
+cf13: 01 00 01 d1 82 01 00 01 fa ff 22 00 00 62 ed 62  .........."..b.b
+cf23: 01 00 21 ca 82 01 00 01 f1 fa 21 00 00 86 fa 62  ..!.......!....b
+cf33: 01 00 21 a6 82 01 00 01 f5 f1 21 00 00 c9 fe 42  ..!.......!....B
+cf43: 01 00 21 a2 82 01 00 01 f5 ca 21 00 00 f5 ff 42  ..!.......!....B
+cf53: 01 00 22 a2 82 01 00 01 fa a6 21 00 01 fe ff 42  ..".......!....B
+cf63: 00 00 42 a6 82 01 00 01 f6 82 01 00 01 ff fe 22  ..B............"
+cf73: 00 00 62 cd 82 01 00 21 c9 82 01 00 01 fa fe 21  ..b....!.......!
+cf83: 00 00 86 f6 62 01 00 21 a6 82 01 00 01 fa f5 21  ....b..!.......!
+cf93: 00 00 cd fa 62 01 00 21 a6 a6 01 00 01 fe c9 21  ....b..!.......!
+cfa3: 00 00 fa ff 42 01 00 22 a6 a6 01 00 01 fe a6 21  ....B..".......!
+cfb3: 00 01 fe fe 42 00 00 42 a6 a6 01 00 01 f5 a2 21  ....B..B.......!
+cfc3: 00 01 ff fa 22 00 00 62 c9 a6 01 00 21 c9 a6 01  ...."..b....!...
+cfd3: 00 01 ff fa 22 00 00 86 f1 82 01 00 21 c9 a6 01  ....".......!...
+cfe3: 00 01 ff f1 21 00 00 c9 f5 82 01 00 21 ca a6 01  ....!.......!...
+cff3: 00 01 ff ca 21 00 00 f6 fe 62 01 00 22 a6 c9 01  ....!....b.."...
+d003: 00 ce 42 00 fa 01 21 f6 00 ce 86 00 f1 01 01 d2  ..B...!.........
+d013: 00 86 ce 00 ca 01 01 c9 00 42 f6 00 ce 21 01 d1  .........B...!..
+d023: 00 22 fe 00 d6 21 01 fa 00 21 ff 00 fa 42 01 fa  ."...!...!...B..
+d033: 01 21 fa 00 f6 62 00 cd 01 01 f6 00 ae a6 00 cd  .!...b..........
+d043: 01 01 cd 00 62 d2 00 f6 21 01 f1 00 42 fa 00 fa  ....b...!...B...
+d053: 21 01 fa 01 21 fa 00 fa 42 01 fa 01 21 ff 00 f6  !...!...B...!...
+d063: 62 00 ed 01 21 fb 00 ae 82 00 f2 01 01 f6 00 62  b...!..........b
+d073: aa 00 fa 21 01 f1 00 42 d1 00 ff 21 01 fa 01 22  ...!...B...!..."
+d083: f6 00 fa 42 01 fa 01 21 fa 00 cd 62 00 f1 01 21  ...B...!...b...!
+d093: fe 00 a6 82 00 fa 01 01 fa 00 62 a6 00 ff 21 01  ..........b...!.
+d0a3: f5 00 42 a6 00 fa 22 01 fa 01 42 cd 00 f6 42 01  ..B..."...B...B.
+d0b3: fa 01 22 f1 00 a6 62 00 fa 01 21 f6 00 82 82 00  .."...b...!.....
+d0c3: fa 01 21 fa 00 62 a6 00 fa 21 01 fa 00 62 a6 00  ..!..b...!...b..
+d0d3: f1 42 01 fa 01 42 ca 00 ce 66 01 fa 01 42 c9 00  .B...B...f...B..
+d0e3: a6 aa 00 fa 01 21 f1 00 82 a6 00 f6 21 21 f5 00  .....!......!!..
+d0f3: 82 ce 00 f1 21 01 fa 00 86 cd 00 c9 42 01 ff 01  ....!.......B...
+d103: 86 cd 00 a6 86 01 ff 01 42 f1 00 a6 d2 01 fa 01  ........B.......
+d113: 42 f5 00 aa d1 00 f1 21 21 fa 00 aa f6 00 cd 21  B......!!......!
+d123: 21 fa 00 ce f6 00 cd 42 01 ff 01 ae f5 00 cd aa  !......B........
+d133: 01 fe 01 82 fa 00 d2 f6 01 fa 01 42 fa 00 f6 fa  ...........B....
+d143: 00 f6 21 21 ff 00 f1 fa 00 f6 21 21 fa 00 f6 fe  ..!!......!!....
+d153: 00 f6 42 01 fa 01 d1 fa 00 f5 a6 01 fa 01 aa fe  ..B.............
+d163: 00 f6 f6 01 fa 01 62 fa 00 fa fa 00 fe 21 22 fa  ......b......!".
+d173: 00 fa fe 00 fa 21 21 f5 00 fa ff 00 fe 42 01 fa  .....!!......B..
+d183: 01 fa fa 00 fa 86 01 f6 01 d2 fa 00 fa d2 01 f6  ................
+d193: 01 86 f6 00 ff f6 00 fa 01 42 d1 00 fa fa 00 fa  .........B......
+d1a3: 21 21 f6 00 fa fa 00 ff 42 01 fe 01 fa f5 00 fe  !!......B.......
+d1b3: 66 01 f6 01 d2 d2 00 fa aa 01 cd 01 86 ce 00 fe  f...............
+d1c3: cd 00 f2 01 42 c9 00 fa d2 00 f6 21 21 f6 00 d1  ....B......!!...
+d1d3: d1 00 fa 22 01 ff 01 ce c9 00 f6 42 01 f5 01 ae  ...".......B....
+d1e3: aa 00 f6 62 01 c9 01 66 a6 00 fa 86 00 ca 01 22  ...b...f......."
+d1f3: ce 00 f2 a6 00 ce 21 21 fa 00 aa a6 00 d6 21 01  ......!!......!.
+d203: fe 01 86 86 00 cd 42 01 f5 01 62 82 00 d1 42 01  ......B...b...B.
+d213: c9 01 42 a6 00 f6 62 00 a6 01 21 ce 00 cd 62 00  ..B...b...!...b.
+d223: aa 21 21 fa 00 86 62 00 aa 21 01 ff 01 62 82 00  .!!...b..!...b..
+d233: a6 22 01 fa 01 42 82 00 aa 42 01 cd 01 22 a6 00  ."...B...B..."..
+d243: d2 42 00 82 01 21 c9 00 aa 42 00 82 01 01 f6 00  .B...!...B......
+d253: 62 42 00 82 21 01 fe 00 42 62 00 82 21 01 f6 01  bB..!...Bb..!...
+d263: 22 86 00 86 22 00 c9 01 21 cd 00 86 42 00 82 01  "..."...!...B...
+d273: 21 d1 00 62 42 00 62 01 01 f6 00 42 42 00 62 21  !..bB.b....BB.b!
+d283: 01 fa 00 22 62 00 62 21 01 f5 01 21 aa 00 62 21  ..."b.b!...!..b!
+d293: 00 d1 01 21 f6 00 42 22 00 a6 01 01 fa 00 42 42  ...!..B"......BB
+d2a3: 00 62 01 01 fa 00 22 42 00 42 21 01 fa 00 21 62  .b...."B.B!...!b
+d2b3: 00 42 21 01 fa 01 21 aa 00 42 22 00 f6 01 21 f6  .B!...!..B"...!.
+d2c3: 00 42 22 00 aa 01 01 fa 00 22 42 00 62 01 01 fe  .B"......"B.b...
+d2d3: 00 21 42 00 42 21 01 ff 01 21 62 00 42 21 01 fa  .!B.B!...!b.B!..
+d2e3: 01 21 a6 00 42 22 00 f6 01 01 d1 00 22 42 00 ca  .!..B"......"B..
+d2f3: 01 01 fa 00 21 42 00 82 21 01 ff 00 21 42 00 42  ....!B..!...!B.B
+d303: 21 01 ff 01 21 62 00 42 22 00 fa 01 01 86 00 22  !...!b.B"......"
+d313: 42 00 fa 01 01 d2 00 21 42 00 d2 01 01 fa 00 21  B......!B......!
+d323: 42 00 82 21 01 fa 00 21 42 00 42 21 01 fa 01 21  B..!...!B.B!...!
+d333: 62 00 42 42 00 fa 01 01 82 00 22 62 00 fa 01 01  b.BB......"b....
+d343: ce 00 21 62 00 d2 01 01 f1 00 21 62 00 86 21 01  ..!b......!b..!.
+d353: fa 00 21 62 00 42 22 01 fa 01 01 62 00 42 42 00  ..!b.B"....b.BB.
+d363: f1 01 01 82 00 22 aa 00 d2 01 01 a6 00 21 aa 00  .....".......!..
+d373: ae 01 01 f1 00 21 a6 00 82 21 01 fa 00 21 86 00  .....!...!...!..
+d383: 62 42 00 fa 01 01 82 00 42 62 00 f1 01 01 82 00  bB......Bb......
+d393: 42 d2 00 ca 01 01 a6 00 22 f6 00 86 21 01 f6 00  B......."...!...
+d3a3: 21 cd 00 82 21 01 fe 00 21 ce 00 62 42 00 ff 01  !...!...!..bB...
+d3b3: 01 aa 00 62 86 00 f6 01 01 a2 00 42 d2 00 aa 01  ...b.......B....
+d3c3: 01 a6 00 22 fa 00 82 21 01 f6 00 21 f6 00 82 21  ..."...!...!...!
+d3d3: 01 ff 00 21 f6 00 86 42 00 ff 01 01 d2 00 86 86  ...!...B........
+d3e3: 00 f6 01 01 a6 00 62 d2 00 ca 01 01 a6 00 42 fa  ......b.......B.
+d3f3: 00 a6 21 01 d2 00 21 fa 00 aa 21 01 fa 00 21 fe  ..!...!...!...!.
+d403: 00 21 f6 8e 00 01 cd f6 00 01 d6 fa 01 00 b2 f6  .!..............
+d413: 01 00 42 f6 21 00 21 f6 66 00 21 f6 ae 00 01 fa  ..B.!.!.f.!.....
+d423: d6 01 01 d2 fa 01 00 62 fa 22 00 42 fa 86 00 21  .......b.".B...!
+d433: fa aa 00 01 d2 d2 01 01 aa f6 21 00 aa fa 42 00  ..........!...B.
+d443: 8a fa ae 00 42 fa d6 00 21 d2 f6 01 01 d2 f6 01  ....B...!.......
+d453: 00 d6 fa 42 00 d6 fa b2 00 8a f6 fa 00 21 fa fa  ...B.........!..
+d463: 01 01 fa f6 01 00 fa f5 21 00 f6 f6 8a 00 aa d6  ........!.......
+d473: d2 00 21 f6 d2 00 01 f6 ae 01 00 f6 d2 21 00 ae  ..!..........!..
+d483: fa 42 00 8a d2 66 00 21 ae 86 00 01 ae 86 01 00  .B...f.!........
+d493: ae d2 01 00 86 fa 21 00 42 d2 42 00 21 86 42 00  ......!.B.B.!.B.
+d4a3: 01 62 86 01 00 62 d2 01 00 42 fa 21 00 21 f5 22  .b...b...B.!.!."
+d4b3: 00 01 aa 42 00 01 42 86 01 00 42 d6 01 00 21 fa  ...B..B...B...!.
+d4c3: 21 00 21 fa 42 00 01 ae 62 00 01 42 62 01 00 22  !.!.B...b..Bb.."
+d4d3: d2 01 00 21 fa 21 00 01 fa 8a 00 01 ae ae 00 01  ...!.!..........
+d4e3: 62 aa 01 00 42 aa 01 00 21 f6 42 00 21 f6 ae 00  b...B...!.B.!...
+d4f3: 01 a6 f6 00 01 aa d2 01 00 8a ce 01 00 42 f6 22  .............B."
+d503: 00 d6 00 ae 21 42 8e 21 d6 00 fa 00 fa 01 d6 41  ....!B.!.......A
+d513: 8e b2 21 d6 00 f6 00 f6 01 d2 41 aa b2 21 d2 00  ..!.......A..!..
+d523: d6 00 d2 01 b2 21 69 62 21 b2 00 d6 00 8a 01 42  .....!ib!......B
+d533: 49 21 86 01 d6 00 d6 00 8a 21 41 8e 01 d2 00 d6  I!.......!A.....
+d543: 8f 2e 05 30 d0 30 46 32 9c 33 67 34 dd 35 53 37  ...0.0F2.3g4.5S7
+d553: c9 38 94 39 0a 3b 80 3c f6 3d c1 3e 37 00 cd 01  .8.9.;.<.=.>7...
+d563: 43 03 b9 04 84 05 1a 07 90 08 26 0a f1 0a 87 0c  C.........&.....
+d573: fd 0d 93 0f 5e 10 f4 11 8a 13 75 14 0b 16 f6 16  ....^.....u.....
+d583: 8c 18 77 19 62 1a f8 1b e3 1c ee 1d d9 1e c4 1f  ..w.b...........
+d593: cf 20 ba 21 1a 22 05 23 65 23 50 24 b0 24 f0 24  . .!.".#e#P$.$.$
+d5a3: 50 25 90 25 f0 25 a5 25 e5 25 9a 25 da 25 8f 25  P%.%.%.%.%.%.%.%
+d5b3: 24 25 d9 24 6e 24 03 24 b8 23 a2 22 37 22 cc 21  $%.$n$.$.#."7".!
+d5c3: b6 20 4b 20 35 1f ca 1e b4 1d 9e 1c 33 1c 1d 1b  . K 5.......3...
+d5d3: e7 19 d1 18 46 18 30 17 1a 16 e4 14 59 14 43 13  ....F.0.....Y.C.
+d5e3: 0d 12 d7 10 c1 0f 36 0f 00 0e ca 0c 94 0b 09 0b  ......6.........
+d5f3: d3 09 9d 08 67 07 dc 06 a6 05 70 04 e5 03 af 02  ....g.....p.....
+d603: 1a 2f 90 30 06 32 b1 32 27 34 9d 35 68 36 de 37  ./.0.2.2'4.5h6.7
+d613: 54 39 ca 3a 40 3c 0b 3d 81 3e f7 3f 6d 01 e3 02  T9.:@<.=.>.?m...
+d623: 59 04 44 05 ba 06 30 08 c6 09 3c 0b d2 0c 9d 0d  Y.D...0...<.....
+d633: 33 0f a9 10 3f 12 d5 13 c0 14 56 16 41 17 b7 18  3...?.....V.A...
+d643: 6d 1a 58 1b 43 1c d9 1d c4 1e cf 1f ba 20 a5 21  m.X.C........ .!
+d653: b0 22 9b 23 a6 24 06 25 f1 25 51 26 91 26 9c 27  .".#.$.%.%Q&.&.'
+d663: fc 27 91 27 f1 27 51 28 e6 27 46 28 fb 27 90 27  .'.'.'Q(.'F(.'.'
+d673: 45 27 da 26 8f 26 24 26 b9 25 c3 24 58 24 ed 23  E'.&.&$&.%.$X$.#
+d683: d7 22 c1 21 56 21 40 20 d5 1f bf 1e a9 1d 93 1c  .".!V!@ ........
+d693: 5d 1b f2 1a dc 19 a6 18 90 17 5a 16 44 15 b9 14  ].........Z.D...
+d6a3: 83 13 6d 12 37 11 01 10 cb 0e 40 0e 2a 0d f4 0b  ..m.7.....@.*...
+d6b3: be 0a 88 09 fd 08 c7 07 71 06 e6 05 b0 04 7a 03  ........q.......
+d6c3: a5 2f 1b 31 71 32 3c 33 b2 34 28 36 9e 37 f4 38  ./.1q2<3.4(6.7.8
+d6d3: bf 39 35 3b ab 3c 21 3e 97 3f 0d 01 a3 02 19 04  .95;.<!>.?......
+d6e3: e4 04 5a 06 f0 07 66 09 dc 0a 72 0c e8 0d 7e 0f  ..Z...f...r.....
+d6f3: f4 10 df 11 75 13 0b 15 81 16 17 18 02 19 98 1a  ....u...........
+d703: 2e 1c 19 1d cf 1e ba 1f a5 20 5b 22 46 23 51 24  ......... ["F#Q$
+d713: 3c 25 47 26 87 26 92 27 f7 09 17 0a 7c 0a 8c 0a  <%G&.&.'........
+d723: ac 0a bc 0a 77 0a 97 0a b2 2a 47 2a a7 2a 5c 2a  ....w....*G*.*\*
+d733: f1 29 a6 29 3b 29 45 28 da 27 8f 27 79 26 0e 26  .).);)E(.'.'.&.&
+d743: f8 24 02 24 97 23 81 22 6b 21 35 20 1f 1f b4 1e  .$.$.#."k!5 ....
+d753: 9e 1d 68 1c 52 1b 3c 1a 06 19 f0 17 ba 16 84 15  ..h.R.<.........
+d763: 19 15 e3 13 ad 12 77 11 61 10 2b 0f f5 0d bf 0c  ......w.a.+.....
+d773: 34 0c fe 0a c8 09 92 08 5c 07 d1 06 7b 05 45 04  4.......\.....E.
+d783: 30 30 86 31 fc 32 72 34 3d 35 93 36 09 38 7f 39  00.1.2r4=5.6.8.9
+d793: f5 3a 6b 3c e1 3d ac 3e 22 00 98 01 0e 03 84 04  .:k<.=.>".......
+d7a3: 1a 06 90 07 06 09 7c 0a 12 0c 88 0d 1e 0f 94 10  ................
+d7b3: 2a 12 c0 13 36 15 cc 16 62 18 4d 19 e3 1a 79 1c  *...6...b.M.....
+d7c3: 0f 1e fa 1e b0 20 9b 21 31 23 3c 24 27 25 32 26  ..... .!1#<$'%2&
+d7d3: fc 09 0c 0a 71 0a 91 0a a1 0a b1 0a 26 0b 36 0b  ....q.......&.6.
+d7e3: 56 0b 66 0b 31 0b 41 0b 51 0b 71 0b 2c 0b 4c 0b  V.f.1.A.Q.q.,.L.
+d7f3: 12 2c c7 2b 5c 2b 11 2b fb 29 b0 29 9a 28 2f 28  .,.+\+.+.).).(/(
+d803: 19 27 23 26 0d 25 a2 24 8c 23 76 22 60 21 2a 20  .'#&.%.$.#v"`!* 
+d813: 14 1f fe 1d c8 1c b2 1b 7c 1a 66 19 30 18 1a 17  ..........f.0...
+d823: e4 15 ae 14 98 13 62 12 2c 11 a1 10 6b 0f 35 0e  ......b.,...k.5.
+d833: ff 0c c9 0b 93 0a 5d 09 d2 08 9c 07 66 06 10 05  ......].....f...
+d843: 9b 30 11 32 87 33 dd 34 53 36 1e 37 94 38 0a 3a  .0.2.3.4S6.7.8.:
+d853: 80 3b f6 3c 4c 3e c2 3f 38 01 ce 02 44 04 ba 05  .;.<L>.?8...D...
+d863: 30 07 a6 08 3c 0a b2 0b 28 0d be 0e 34 10 ca 11  0...<...(...4...
+d873: 40 13 d6 14 6c 16 02 18 98 19 0e 1b c4 1c 5a 1e  @...l.........Z.
+d883: f0 1f db 20 71 22 27 24 47 09 ac 09 bc 09 31 0a  ... q"'$G.....1.
+d893: 96 0a b6 0a c6 0a 2b 0b 4b 0b 5b 0b d0 0b e0 0b  ......+.K.[.....
+d8a3: 00 0c 10 0c db 0b eb 0b 0b 0c c6 0b e6 0b f6 0b  ................
+d8b3: b1 0b 7c 0b 8c 0b 47 0b c7 2c d1 2b bb 2a 50 2a  ......G..,.+.*P*
+d8c3: 5a 29 44 28 2e 27 18 26 02 25 ec 23 d6 22 c0 21  Z)D(.'.&.%.#.".!
+d8d3: 8a 20 74 1f 5e 1e 28 1d 12 1c dc 1a c6 19 90 18  . t.^.(.........
+d8e3: 5a 17 44 16 0e 15 d8 13 a2 12 6c 11 36 10 00 0f  Z.D.......l.6...
+d8f3: ca 0d 94 0c 5e 0b d3 0a 9d 09 67 08 31 07 fb 05  ....^.....g.1...
+d903: 26 31 9c 32 f2 33 68 35 de 36 54 38 aa 39 75 3a  &1.2.3h5.6T8.9u:
+d913: eb 3b 61 3d d7 3e 4d 00 c3 01 e4 03 5a 05 d0 06  .;a=.>M.....Z...
+d923: 46 08 dc 09 52 0b c8 0c 5e 0e d4 0f 6a 11 8b 13  F...R...^...j...
+d933: 21 15 b7 16 2d 18 c3 19 59 1b ef 1c 85 1e 1b 20  !...-...Y...... 
+d943: 3d 08 b2 08 17 09 7c 09 e1 09 56 0a 66 0a cb 0a  =.........V.f...
+d953: 40 0b 50 0b c5 0b d5 0b f5 0b 05 0c 7a 0c 8a 0c  @.P.............
+d963: aa 0c ba 0c 85 0c 95 0c b5 0c c5 0c 90 0c a0 0c  ................
+d973: 6b 0c 26 0c 36 0c 01 0c bc 0b 77 0b 32 0b fd 0a  k.&.6.....w.2...
+d983: 7b 2b 65 2a 4f 29 39 28 23 27 0d 26 f7 24 e1 23  .+e*O)9(#'.&.$.#
+d993: cb 22 0a 21 d4 1f be 1e 88 1d 72 1c 3c 1b 26 1a  .".!......r.<.&.
+d9a3: f0 18 ba 17 84 16 a3 14 8d 13 57 12 21 11 eb 0f  ..........W.!...
+d9b3: b5 0e 2a 0e f4 0c be 0b 88 0a 32 09 fc 07 c6 06  ..*.......2.....
+d9c3: b1 31 07 33 7d 34 f3 35 49 37 bf 38 35 3a ab 3b  .1.3.4.5I7.85:.;
+d9d3: 21 3d 97 3e ed 3f 63 01 d9 02 6f 04 e5 05 5b 07  !=.>.?c...o...[.
+d9e3: d1 08 f2 0a 68 0c fe 0d 74 0f 0a 11 2b 13 c1 14  ....h...t...+...
+d9f3: 37 16 cd 17 63 19 a4 1b 1a 1d b0 1e 66 20 fc 21  7...c.......f .!
+da03: e7 08 4c 09 b1 09 16 0a 8b 0a 9b 0a 10 0b 75 0b  ..L...........u.
+da13: da 0b fa 0b 5f 0c 7f 0c 8f 0c 04 0d 24 0d 34 0d  ...._.......$.4.
+da23: 54 0d 64 0d 84 0d 4f 0d 5f 0d 7f 0d 3a 0d 5a 0d  T.d...O._...:.Z.
+da33: 15 0d e0 0c 9b 0c ab 0c 76 0c 31 0c ec 0b a7 0b  ........v.1.....
+da43: 9c 2d a6 2c 90 2b 7a 2a 64 29 a3 27 8d 26 77 25  .-.,.+.*d).'.&w%
+da53: 41 24 2b 23 6a 21 34 20 1e 1f e8 1d d2 1c f1 1a  A$+#j!4 ........
+da63: bb 19 a5 18 6f 17 39 16 03 15 cd 13 97 12 61 11  ....o.9.......a.
+da73: 2b 10 f5 0e bf 0d 89 0c 53 0b 1d 0a c7 08 91 07  +.......S.......
+da83: 1c 32 92 33 08 35 5e 36 d4 37 4a 39 a0 3a 16 3c  .2.3.5^6.7J9.:.<
+da93: 8c 3d 02 3f 78 00 ee 01 64 03 85 05 fb 06 71 08  .=.?x...d.....q.
+daa3: e7 09 5d 0b 9e 0d 14 0f 8a 10 cb 12 41 14 d7 15  ..].........A...
+dab3: 6d 17 8e 19 24 1b ba 1c fb 1e 91 20 27 22 bd 23  m...$...... '".#
+dac3: 81 09 e6 09 5b 0a c0 0a 25 0b 45 0b aa 0b 0f 0c  ....[...%.E.....
+dad3: 84 0c 94 0c 09 0d 29 0d 8e 0d ae 0d ce 0d de 0d  ......).........
+dae3: fe 0d 1e 0e 2e 0e 4e 0e 09 0e 29 0e f4 0d 04 0e  ......N...).....
+daf3: cf 0d 8a 0d 55 0d 65 0d 20 0d eb 0c a6 0c 61 0c  ....U.e. .....a.
+db03: dd 2f c7 2e b1 2d 9b 2c da 2a c4 29 ae 28 ed 26  ./...-.,.*.).(.&
+db13: d7 25 c1 24 8b 23 ca 21 94 20 7e 1f 9d 1d 87 1c  .%.$.#.!. ......
+db23: 51 1b 1b 1a e5 18 04 17 ee 15 b8 14 82 13 4c 12  Q.............L.
+db33: 16 11 e0 0f 8a 0e 54 0d 1e 0c e8 0a b2 09 7c 08  ......T.........
+db43: a7 32 fd 33 73 35 e9 36 3f 38 b5 39 2b 3b a1 3c  .2.3s5.6?8.9+;.<
+db53: 17 3e 6d 3f 8e 01 04 03 7a 04 f0 05 66 07 87 09  .>m?........f...
+db63: 1d 0b 93 0c b4 0e 2a 10 c0 11 e1 13 77 15 ed 16  ......*.....w...
+db73: 2e 19 a4 1a e5 1c 7b 1e 32 08 97 08 fc 08 61 09  ........2.....a.
+db83: c6 09 3b 0a a0 0a 05 0b 7a 0b df 0b 44 0c b9 0c  ..;.........D...
+db93: 1e 0d 3e 0d b3 0d c3 0d 38 0e 58 0e 68 0e 88 0e  ..>.....8.X.h...
+dba3: a8 0e c8 0e d8 0e f8 0e c3 0e d3 0e 9e 0e be 0e  ................
+dbb3: 79 0e 44 0e ff 0d ca 0d 85 0d 40 0d 0b 0d c6 0c  ..D.......@.....
+dbc3: 81 0c 3c 0c f7 0b b2 0b 1b 2d 05 2c 44 2a 2e 29  ..<......-.,D*.)
+dbd3: 6d 27 37 26 21 25 40 23 2a 22 f4 20 33 1f fd 1d  m'7&!%@#*". 3...
+dbe3: c7 1c 06 1b d0 19 9a 18 64 17 2e 16 4d 14 17 13  ........d...M...
+dbf3: e1 11 ab 10 75 0f 3f 0e 09 0d b3 0b 7d 0a 47 09  ....u.?.......G.
+dc03: 12 33 88 34 fe 35 54 37 ca 38 40 3a 96 3b 0c 3d  .3.4.5T7.8@:.;.=
+dc13: 2d 3f a3 00 19 02 8f 03 05 05 26 07 9c 08 12 0a  -?........&.....
+dc23: 33 0c a9 0d 1f 0f 60 11 d6 12 f7 14 8d 16 ae 18  3.....`.........
+dc33: 44 1a 85 1c fb 1d 3c 20 77 08 dc 08 96 09 fb 09  D.....< w.......
+dc43: 60 0a d5 0a 3a 0b 9f 0b 14 0c 79 0c ee 0c 53 0d  `...:.........S.
+dc53: c8 0d 3d 0e 4d 0e c2 0e e2 0e 57 0f 67 0f 87 0f  ..=.M.....W.g...
+dc63: a7 0f c7 0f e7 0f a2 0f c2 0f 8d 0f ad 0f 68 0f  ..............h.
+dc73: 33 0f ee 0e b9 0e 74 0e 3f 0e fa 0d b5 0d 80 0d  3.....t.?.......
+dc83: 3b 0d f6 0c 5c 0c 17 0c 5c 2f 9b 2d 85 2c a4 2a  ;...\...\/.-.,.*
+dc93: 8e 29 cd 27 b7 26 d6 24 c0 23 df 21 a9 20 93 1f  .).'.&.$.#.!. ..
+dca3: b2 1d 7c 1c 46 1b 85 19 4f 18 19 17 e3 15 ad 14  ....F...O.......
+dcb3: cc 12 76 11 40 10 0a 0f d4 0d 9e 0c 68 0b 12 0a  ..v.@.......h...
+dcc3: 9d 33 13 35 69 36 df 37 35 39 ab 3a 21 3c 42 3e  .3.5i6.759.:!<B>
+dcd3: 98 3f 0e 01 84 02 a5 04 1b 06 91 07 b2 09 28 0b  .?............(.
+dce3: 9e 0c bf 0e 35 10 76 12 ec 13 0d 16 a3 17 c4 19  ....5.v.........
+dcf3: 05 1c 9b 1d bc 1f fd 21 11 09 76 09 db 09 40 0a  .......!..v...@.
+dd03: 0a 0b 6f 0b d4 0b 49 0c ae 0c 23 0d 88 0d fd 0d  ..o...I...#.....
+dd13: 62 0e d7 0e 4c 0f 6c 0f d1 0f f1 0f 11 00 31 00  b...L.l.......1.
+dd23: 51 00 71 00 91 00 b1 00 6c 00 8c 00 57 00 22 00  Q.q.....l...W.".
+dd33: dd 0f a8 0f 73 0f 2e 0f f9 0e b4 0e 6f 0e 2a 0e  ....s.......o.*.
+dd43: a0 0d 5b 0d 16 0d d1 0c 7d 31 bc 2f fb 2d e5 2c  ..[......1./.-.,
+dd53: 24 2b 63 29 2d 28 6c 26 36 25 75 23 3f 22 5e 20  $+c)-(l&6%u#?"^ 
+dd63: 48 1f 12 1e 31 1c fb 1a c5 19 e4 17 ae 16 78 15  H...1.........x.
+dd73: 42 14 61 12 2b 11 f5 0f 9f 0e 69 0d 33 0c fd 0a  B.a.+.....i.3...
+dd83: 08 34 7e 35 f4 36 4a 38 c0 39 36 3b 37 3d ad 3e  .4.5.6J8.96;7=.>
+dd93: 23 00 99 01 9a 03 10 05 86 06 a7 08 1d 0a 93 0b  #...............
+dda3: b4 0d d5 0f 6b 11 8c 13 02 15 23 17 64 19 da 1a  ....k.....#.d...
+ddb3: 1b 1d 5c 1f 7d 21 13 23 56 09 bb 09 75 0a da 0a  ..\..!.#V...u...
+ddc3: 4f 0b 09 0c 6e 0c e3 0c 48 0d 12 0e 77 0e ec 0e  O...n...H...w...
+ddd3: 61 0f 81 0f e6 0f 5b 00 7b 00 f0 00 10 01 30 01  a.....[.......0.
+dde3: 50 01 70 01 90 01 5b 01 7b 01 46 01 11 01 21 01  P.p...[...F...!.
+ddf3: ec 00 b7 00 72 00 e8 0f a3 0f 6e 0f 29 0f 8f 0e  ....r.....n.)...
+de03: 5a 0e 15 0e 7b 0d 36 0d 13 33 fd 31 3c 30 7b 2e  Z.....6..3.1<0..
+de13: ba 2c a4 2b c3 29 02 28 cc 26 0b 25 d5 23 f4 21  .,.+.).(.&.%.#.!
+de23: 13 20 fd 1e c7 1d e6 1b b0 1a 7a 19 99 17 63 16  . ............c.
+de33: 2d 15 f7 13 f6 11 c0 10 8a 0f 54 0e fe 0c c8 0b  -.........T.....
+de43: 93 34 09 36 5f 37 d5 38 2b 3a a1 3b c2 3d 18 3f  .4.6_7.8+:.;.=.?
+de53: 8e 00 04 02 25 04 7b 05 9c 07 12 09 33 0b a9 0c  ....%.......3...
+de63: ca 0e 40 10 81 12 a2 14 18 16 39 18 7a 1a 9b 1c  ..@.......9.....
+de73: b2 07 17 08 d1 08 36 09 9b 09 55 0a ba 0a 74 0b  ......6...U...t.
+de83: e9 0b a3 0c 08 0d 7d 0d 37 0e ac 0e 21 0f 86 0f  ........7...!...
+de93: fb 0f 70 00 e5 00 5a 01 7a 01 ef 01 0f 02 2f 02  ..p...Z......./.
+dea3: 4f 02 6f 02 8f 02 5a 02 7a 02 45 02 10 02 db 01  O.o...Z...E.....
+deb3: a6 01 71 01 2c 01 f7 00 5d 00 28 00 e3 0f 49 0f  ..q.,...].(...I.
+dec3: 14 0f 7a 0e 35 0e 9b 0d 56 0d 11 0d 77 0c 32 0c  ....5...V...w.2.
+ded3: fb 2e 1a 2d 59 2b 98 29 62 28 81 26 c0 24 8a 23  ...-Y+.)b(.&.$.#
+dee3: a9 21 73 20 92 1e 7c 1d 9b 1b 65 1a 64 18 2e 17  .!s ......e.d...
+def3: f8 15 c2 14 e1 12 ab 11 55 10 1f 0f e9 0d b3 0c  ........U.......
+df03: fe 34 74 36 ea 37 40 39 b6 3a 0c 3c 2d 3e a3 3f  .4t6.7@9.:.<->.?
+df13: f9 00 1a 03 90 04 06 06 27 08 7d 09 9e 0b bf 0d  ........'.......
+df23: 35 0f 56 11 97 13 0d 15 2e 17 4f 19 90 1b b1 1d  5.V.......O.....
+df33: f7 07 5c 08 16 09 7b 09 35 0a 9a 0a 54 0b b9 0b  ..\.....5...T...
+df43: 83 0c e8 0c a2 0d 17 0e d1 0e 46 0f bb 0f 85 00  ..........F.....
+df53: ea 00 5f 01 d4 01 f4 01 69 02 99 02 0e 03 2e 03  .._.....i.......
+df63: 4e 03 6e 03 49 03 69 03 34 03 54 03 1f 03 ea 02  N.n.I.i.4.T.....
+df73: b5 02 1b 02 e6 01 b1 01 17 01 e2 00 48 00 03 00  ............H...
+df83: 79 0f 34 0f 9a 0e 55 0e bb 0d 76 0d dc 0c 97 0c  ..4...U...v.....
+df93: 91 30 b0 2e ef 2c 0e 2b 4d 29 17 28 56 26 75 24  .0...,.+M).(V&u$
+dfa3: 3f 23 5e 21 7d 1f 47 1e 66 1c 30 1b fa 19 19 18  ?#^!..G.f.0.....
+dfb3: e3 16 ad 15 ac 13 76 12 40 11 0a 10 b4 0e 7e 0d  ......v.@.......
+dfc3: de 34 df 36 55 38 cb 39 21 3b 97 3c 98 3e 0e 00  .4.6U8.9!;.<.>..
+dfd3: 84 01 85 03 fb 04 1c 07 92 08 b3 0a 09 0c 2a 0e  ..............*.
+dfe3: 4b 10 c1 11 02 14 23 16 44 18 65 1a a6 1c c7 1e  K.....#.D.e.....
+dff3: 3c 08 f6 08 5b 09 15 0a 7a 0a 34 0b ee 0b 53 0c  <...[.....4...S.
+e003: 1d 0d 82 0d 3c 0e b1 0e 6b 0f e0 0f aa 00 1f 01  ....<...k.......
+e013: 94 01 09 02 7e 02 f3 02 68 03 dd 03 0d 04 2d 04  ........h.....-.
+e023: 4d 04 7d 04 9d 04 68 04 33 04 fe 03 d9 03 a4 03  M.....h.3.......
+e033: 5f 03 2a 03 a0 02 6b 02 d1 01 9c 01 02 01 cd 00  _.*...k.........
+e043: 33 00 ee 0f 54 0f ba 0e 75 0e db 0d 96 0d fc 0c  3...T...u.......
+e053: 27 32 66 30 85 2e c4 2c e3 2a 02 29 41 27 0b 26  '2f0...,.*.)A'.&
+e063: 2a 24 49 22 13 21 32 1f fc 1d 1b 1c e5 1a 04 19  *$I".!2.........
+e073: ae 17 78 16 97 14 61 13 0b 12 d5 10 9f 0f 9e 0d  ..x...a.........
+e083: 49 35 bf 36 15 38 36 3a 8c 3b 02 3d 23 3f 79 00  I5.6.86:.;.=#?..
+e093: ef 01 10 04 66 05 87 07 fd 08 1e 0b 1f 0d 95 0e  ....f...........
+e0a3: b6 10 d7 12 f8 14 19 17 5a 19 7b 1b 9c 1d dd 1f  ........Z.......
+e0b3: 81 08 3b 09 a0 09 5a 0a 14 0b 79 0b 33 0c ed 0c  ..;...Z.....3...
+e0c3: a7 0d 1c 0e d6 0e a0 0f 05 00 cf 00 44 01 0e 02  ............D...
+e0d3: 83 02 f8 02 6d 03 e2 03 67 04 dc 04 fc 04 2c 05  ....m...g.....,.
+e0e3: 4c 05 7c 05 9c 05 77 05 42 05 0d 05 d8 04 a3 04  L.....w.B.......
+e0f3: 6e 04 e4 03 af 03 25 03 e0 02 56 02 bc 01 87 01  n.....%...V.....
+e103: ed 00 53 00 b9 0f 74 0f da 0e 40 0e fb 0d 61 0d  ..S...t...@...a.
+e113: bd 33 fc 31 1b 30 5a 2e 79 2c 98 2a b7 28 f6 26  .3.1.0Z..,.*.(.&
+e123: 15 25 df 23 fe 21 1d 20 e7 1e 06 1d d0 1b cf 19  .%.#.!. ........
+e133: 99 18 63 17 82 15 2c 14 f6 12 15 11 bf 0f 89 0e  ..c...,.........
+e143: d4 35 2a 37 a0 38 a1 3a 17 3c 6d 3d e3 3e e4 00  .5*7.8.:.<m=.>..
+e153: 5a 02 7b 04 d1 05 f2 07 13 0a 89 0b 8a 0d ab 0f  Z...............
+e163: cc 11 ed 13 0e 16 2f 18 50 1a 91 1c b2 1e d3 20  ....../.P...... 
+e173: c6 08 80 09 2a 0a 8f 0a 49 0b 03 0c cd 0c 87 0d  ....*...I.......
+e183: ec 0d a6 0e 70 0f 2a 00 f4 00 69 01 33 02 fd 02  ....p.*...i.3...
+e193: 72 03 e7 03 b1 04 36 05 ab 05 db 05 50 06 80 06  r.....6.....P...
+e1a3: a0 06 d0 06 ab 06 cb 06 a6 06 71 06 e7 05 b2 05  ..........q.....
+e1b3: 8d 05 f3 04 69 04 34 04 aa 03 10 03 86 02 ec 01  ....i.4.........
+e1c3: a7 01 1d 01 83 00 e9 0f 4f 0f 0a 0f 60 0e c6 0d  ........O...`...
+e1d3: 53 35 92 33 b1 31 f0 2f 0f 2e 2e 2c 6d 2a 8c 28  S5.3.1./...,m*.(
+e1e3: ab 26 ca 24 e9 22 b3 21 d2 1f f1 1d 9b 1c ba 1a  .&.$.".!........
+e1f3: 84 19 a3 17 4d 16 17 15 e1 13 e0 11 aa 10 54 0f  ....M.........T.
+e203: 3f 36 b5 37 0b 39 81 3a 82 3c f8 3d 4e 3f 6f 01  ?6.7.9.:.<.=N?o.
+e213: c5 02 e6 04 3c 06 5d 08 7e 0a f4 0b f5 0d 16 10  ....<.].........
+e223: 37 12 58 14 79 16 9a 18 dd 06 32 07 ec 07 a6 08  7.X.......2.....
+e233: 0b 09 b5 09 6f 0a 29 0b e3 0b 48 0c 02 0d bc 0d  ....o.)...H.....
+e243: 86 0e 40 0f 0a 00 c4 00 8e 01 58 02 12 03 87 03  ..@.......X.....
+e253: 61 04 2b 05 a0 05 25 06 ab 01 b3 01 e6 01 f6 01  a.+...%.........
+e263: fe 01 0e 02 eb 01 f3 01 a5 07 80 07 4b 07 d1 06  ............K...
+e273: 47 06 12 06 88 05 ee 04 64 04 da 03 40 03 a6 02  G.......d...@...
+e283: 1c 02 82 01 e8 00 a3 00 09 00 6f 0f d5 0e 3b 0e  ..........o...;.
+e293: e6 0d 4c 0d b2 0c 5d 0c fa 2e 19 2d 58 2b 77 29  ..L...]....-X+w)
+e2a3: 96 27 b5 25 d4 23 9e 22 bd 20 bc 1e 86 1d a5 1b  .'.%.#.". ......
+e2b3: 6f 1a 6e 18 38 17 02 16 01 14 cb 12 75 11 3f 10  o.n.8.......u.?.
+e2c3: 1f 36 75 37 76 39 ec 3a 42 3c 63 3e b9 3f da 01  .6u7v9.:B<c>.?..
+e2d3: 30 03 51 05 c7 06 c8 08 e9 0a 0a 0d 60 0e 81 10  0.Q.........`...
+e2e3: a2 12 c3 14 8f 17 b0 19 22 07 77 07 31 08 eb 08  ........".w.1...
+e2f3: 40 09 fa 09 b4 0a 6e 0b 28 0c e2 0c 9c 0d 56 0e  @.....n.(.....V.
+e303: 10 0f da 0f 94 00 5e 01 18 02 e2 02 ac 03 76 04  ......^.......v.
+e313: 50 01 83 01 be 01 c6 01 f9 01 09 02 3c 02 4c 02  P...........<.L.
+e323: 54 02 64 02 41 02 51 02 2e 02 36 02 1b 02 f8 01  T.d.A.Q...6.....
+e333: 56 07 cc 06 42 06 b8 05 2e 05 94 04 0a 04 70 03  V...B.........p.
+e343: d6 02 3c 02 a2 01 08 01 6e 00 d4 0f 3a 0f a0 0e  ..<.....n...:...
+e353: 5b 0e b1 0d 17 0d c2 0c b0 30 cf 2e 43 2c 62 2a  [........0..C,b*
+e363: 81 28 a0 26 6a 25 89 23 88 21 a7 1f 71 1e 90 1c  .(.&j%.#.!..q...
+e373: 3a 1b 59 19 23 18 22 16 ec 14 96 13 b5 11 7f 10  :.Y.#.".........
+e383: 8a 36 e0 37 56 39 57 3b cd 3c 23 3e 44 00 9a 01  .6.7V9W;.<#>D...
+e393: 9b 03 bc 05 32 07 33 09 54 0b 55 0d 76 0f 97 11  ....2.3.T.U.v...
+e3a3: b8 13 b9 15 da 17 fb 19 02 07 bc 07 76 08 20 09  ............v. .
+e3b3: 85 09 3f 0a f9 0a a3 0b 5d 0c 17 0d d1 0d e0 0e  ..?.....].......
+e3c3: aa 0f 64 00 2e 01 3d 02 07 03 d1 03 9b 04 65 05  ..d...=.......e.
+e3d3: 9e 01 d9 01 0c 02 14 02 4f 02 57 02 92 02 9a 02  ........O.W.....
+e3e3: aa 02 ba 02 97 02 a7 02 84 02 94 02 71 02 4e 02  ............q.N.
+e3f3: 65 08 eb 07 61 07 c7 06 3d 06 5e 05 c4 04 2a 04  e...a...=.^...*.
+e403: a0 03 b1 02 17 02 7d 01 e3 00 49 00 9f 0f 05 0f  ..........I.....
+e413: c0 0e 16 0e 7c 0d e2 0c 9b 31 ba 2f d9 2d f8 2b  .........1./.-.+
+e423: 17 2a 36 28 55 26 74 24 73 22 92 20 5c 1f 7b 1d  .*6(U&t$s". \...
+e433: 7a 1b 44 1a 43 18 0d 17 d7 15 d6 13 a0 12 4a 11  ..D.C.........J.
+e443: 4a 36 6b 38 c1 39 17 3b 38 3d 8e 3e af 00 05 02  J6k8.9.;8=.>....
+e453: 26 04 7c 05 9d 07 9e 09 bf 0b c0 0d e1 0f 02 12  &...............
+e463: 03 14 24 16 45 18 11 1b 47 07 01 08 ab 08 65 09  ..$.E...G.....e.
+e473: ca 09 74 0a 2e 0b e8 0b f7 0c b1 0d 6b 0e 25 0f  ..t.........k.%.
+e483: 34 00 ee 00 b8 01 c7 02 91 03 b0 04 7a 05 44 06  4.............D.
+e493: c9 01 fc 01 2f 02 6a 02 9d 02 d8 02 e0 02 f0 02  ..../.j.........
+e4a3: 00 03 10 03 18 03 fd 02 e2 02 bf 02 a4 02 81 02  ................
+e4b3: 84 09 fa 08 70 08 91 07 07 07 18 06 8e 05 f4 04  ....p...........
+e4c3: 05 04 6b 03 d1 02 37 02 48 01 ae 00 14 00 7a 0f  ..k...7.H.......
+e4d3: 25 0f 8b 0e e1 0d 47 0d 31 33 a5 30 c4 2e e3 2c  %.....G.13.0...,
+e4e3: 02 2b 21 29 40 27 5f 25 5e 23 7d 21 9c 1f 46 1e  .+!)@'_%^#.!..F.
+e4f3: 65 1c 2f 1b 2e 19 f8 17 f7 15 c1 14 6b 13 8a 11  e./.........k...
+e503: d5 36 2b 38 2c 3a a2 3b f8 3c f9 3e 6f 00 70 02  .6+8,:.;.<.>o.p.
+e513: 91 04 e7 05 08 08 09 0a 2a 0c 2b 0e 4c 10 4d 12  ........*.+.L.M.
+e523: 6e 14 8f 16 3b 19 5c 1b 8c 07 36 08 9b 08 55 09  n...;.\...6...U.
+e533: ff 09 b9 0a 73 0b 72 0c 2c 0d e6 0d a0 0e af 0f  ....s.r.,.......
+e543: 69 00 88 01 42 02 61 03 20 01 4b 01 a9 01 dc 01  i...B.a. .K.....
+e553: 17 02 4a 02 a8 02 e3 02 eb 02 26 03 61 03 71 03  ..J.......&.a.q.
+e563: 81 03 91 03 76 03 5b 03 63 03 48 03 fa 02 df 02  ....v.[.c.H.....
+e573: bc 02 99 02 4b 02 28 02 d1 07 e2 06 58 06 69 05  ....K.(.....X.i.
+e583: cf 04 e0 03 46 03 ac 02 12 02 23 01 79 00 df 0f  ....F.....#.....
+e593: 45 0f 9b 0e 56 0e ac 0d 3c 34 5b 32 cf 2f ee 2d  E...V...<4[2./.-
+e5a3: ed 2b 0c 2a 2b 28 4a 26 49 24 68 22 87 20 31 1f  .+.*+(J&I$h". 1.
+e5b3: 50 1d 4f 1b 19 1a 18 18 e2 16 8c 15 ab 13 55 12  P.O...........U.
+e5c3: 95 36 96 38 0c 3a 62 3b 63 3d d9 3e da 00 db 02  .6.8.:b;c=.>....
+e5d3: 51 04 52 06 73 08 74 0a 75 0c 96 0e 97 10 b8 12  Q.R.s.t.u.......
+e5e3: d9 14 da 16 a6 19 c7 1b 7c 07 26 08 e0 08 8a 09  ..........&.....
+e5f3: 44 0a ee 0a a8 0b b7 0c 71 0d 1b 0e 2a 0f e4 0f  D.......q...*...
+e603: f3 00 12 02 cc 02 eb 03 43 01 99 01 cc 01 ff 01  ........C.......
+e613: 5d 02 98 02 f6 02 31 03 6c 03 a7 03 b7 03 f2 03  ].....1.l.......
+e623: 02 00 e7 03 f7 03 dc 03 c1 03 a6 03 58 03 3d 03  ............X.=.
+e633: ef 02 cc 02 a9 02 5b 02 9b 08 ac 07 12 07 33 06  ......[.......3.
+e643: 44 05 aa 04 bb 03 21 03 77 02 88 01 ee 00 44 00  D.....!.w.....D.
+e653: aa 0f 10 0f 66 0e bc 0d 27 35 46 33 ba 30 d9 2e  ....f...'5F3.0..
+e663: f8 2c f7 2a 16 29 35 27 34 25 53 23 72 21 71 1f  .,.*.)5'4%S#r!q.
+e673: 3b 1e 3a 1c 59 1a 03 19 22 17 cc 15 96 14 95 12  ;.:.Y...".......
+e683: 00 37 76 38 77 3a cd 3b 23 3d 44 3f 45 01 9b 02  .7v8w:.;#=D?E...
+e693: bc 04 bd 06 13 08 34 0a 35 0c 56 0e 57 10 23 13  ......4.5.V.W.#.
+e6a3: 24 15 45 17 f1 19 12 1c b1 07 6b 08 15 09 cf 09  $.E.......k.....
+e6b3: 79 0a 33 0b dd 0b ec 0c a6 0d b5 0e 5f 0f 6e 00  ..3........._.n.
+e6c3: 8d 01 47 02 56 03 65 04 5e 01 bc 01 ef 01 4d 02  ..G.V.e.^.....M.
+e6d3: ab 02 e6 02 44 03 7f 03 e5 03 20 00 30 00 6b 00  ....D..... .0.k.
+e6e3: 83 00 68 00 78 00 65 00 1f 00 04 00 b6 03 9b 03  ..h.x.e.........
+e6f3: 4d 03 ff 02 dc 02 8e 02 65 09 76 08 87 07 fd 06  M.......e.v.....
+e703: 0e 06 1f 05 85 04 86 03 ec 02 fd 01 53 01 b9 00  ............S...
+e713: 0f 00 75 0f cb 0e 31 0e 32 36 51 34 a5 31 c4 2f  ..u...1.26Q4.1./
+e723: e3 2d 57 2b 56 29 75 27 94 25 93 23 5d 22 5c 20  .-W+V)u'.%.#]"\ 
+e733: 7b 1e 25 1d 44 1b 43 19 ed 17 b7 16 b6 14 80 13  ..%.D.C.........
+e743: e0 36 e1 38 37 3a 8d 3b ae 3d 04 3f 05 01 06 03  .6.87:.;.=.?....
+e753: 7c 04 7d 06 7e 08 9f 0a a0 0c a1 0e c2 10 c3 12  ................
+e763: 8f 15 90 17 5c 1a 5d 1c f6 07 a0 08 5a 09 04 0a  ....\.].....Z...
+e773: be 0a 68 0b 22 0c 21 0d db 0d ea 0e a4 0f a3 00  ..h.".!.........
+e783: b2 01 d1 02 e0 03 ef 04 81 01 df 01 3d 02 9b 02  ............=...
+e793: f9 02 57 03 92 03 f8 03 5e 00 99 00 d4 00 ec 00  ..W.....^.......
+e7a3: 04 01 14 01 01 01 e6 00 a8 00 62 00 3f 00 f9 03  ..........b.?...
+e7b3: ab 03 5d 03 17 03 c9 02 2f 0a 40 09 61 08 72 07  ..]...../.@.a.r.
+e7c3: 83 06 94 05 ea 04 fb 03 61 03 62 02 c8 01 1e 01  ........a.b.....
+e7d3: 84 00 da 0f 40 0f 96 0e 1d 37 3c 35 b0 32 cf 30  ....@....7<5.2.0
+e7e3: 23 2e 42 2c 61 2a 60 28 7f 26 7e 24 9d 22 9c 20  #.B,a*`(.&.$.". 
+e7f3: 66 1f 65 1d 64 1b 2e 1a 2d 18 f7 16 a1 15 a0 13  f.e.d...-.......
+e803: 4b 37 a1 38 f7 39 18 3c 6e 3d 6f 3f c5 00 c6 02  K7.8.9.<n=o?....
+e813: e7 04 e8 06 e9 08 ea 0a 0b 0d 0c 0f 0d 11 2e 13  ................
+e823: da 15 fb 17 a7 1a c8 1c e6 07 90 08 3a 09 f4 09  ............:...
+e833: 9e 0a ad 0b 57 0c 11 0d 10 0e 1f 0f d9 0f d8 00  ....W...........
+e843: e7 01 4b 03 5a 04 79 05 a4 01 fa 01 58 02 b6 02  ..K.Z.......X...
+e853: 3f 03 a5 03 03 00 69 00 2a 00 43 00 60 00 64 00  ?.....i.*.C.`.d.
+e863: 6c 00 70 00 63 00 52 00 31 01 eb 00 a5 00 57 00  l.p.c.R.1.....W.
+e873: e6 03 98 03 4a 03 fc 02 09 0b 1a 0a 2b 09 e7 07  ....J.......+...
+e883: f8 06 09 06 5f 05 70 04 81 03 d7 02 3d 02 3e 01  ...._.p.....=.>.
+e893: 94 00 fa 0f 50 0f b6 0e 28 38 47 36 9b 33 ba 31  ....P...(8G6.3.1
+e8a3: 2e 2f 2d 2d 4c 2b 4b 29 6a 27 69 25 88 23 87 21  ./--L+K)j'i%.#.!
+e8b3: a6 1f a5 1d 4f 1c 6e 1a 18 19 17 17 e1 15 8b 14  ....O.n.........
+e8c3: 0b 37 81 38 82 3a d8 3b d9 3d 2f 3f 30 01 31 03  .7.8.:.;.=/?0.1.
+e8d3: a7 04 a8 06 a9 08 aa 0a cb 0c cc 0e cd 10 79 13  ................
+e8e3: 9a 15 46 18 47 1a 13 1d c6 07 c5 08 7f 09 29 0a  ..F.G.........).
+e8f3: d3 0a 8d 0b 8c 0c 46 0d 45 0e 54 0f fe 0f 0d 01  ......F.E.T.....
+e903: 71 02 80 03 8f 04 f3 05 bf 01 48 02 a6 02 04 03  q.........H.....
+e913: 62 03 eb 03 49 00 da 00 50 00 6d 00 86 00 a3 00  b...I...P.m.....
+e923: ab 00 9e 00 8d 00 80 00 ba 01 49 01 03 01 92 00  ..........I.....
+e933: 44 00 f6 03 a8 03 2f 03 d3 0b 8f 0a a0 09 b1 08  D...../.........
+e943: 6d 07 7e 06 d4 05 e5 04 e6 03 4c 03 4d 02 b3 01  m.........L.M...
+e953: 09 01 5f 00 c5 0f c6 0e 33 39 87 36 a6 34 1a 32  .._.....39.6.4.2
+e963: 19 30 8d 2d 8c 2b ab 29 aa 27 a9 25 c8 23 c7 21  .0.-.+.).'.%.#.!
+e973: 71 20 90 1e 8f 1c 39 1b 58 19 02 18 01 16 cb 14  q ....9.X.......
+e983: eb 36 41 38 42 3a 98 3b 99 3d 9a 3f f0 00 f1 02  .6A8B:.;.=.?....
+e993: 12 05 13 07 69 08 6a 0a 16 0d 17 0f 38 11 39 13  ....i.j.....8.9.
+e9a3: e5 15 e6 17 b2 1a 5e 1d 0b 08 b5 08 5f 09 09 0a  ......^....._...
+e9b3: c3 0a c2 0b 6c 0c 7b 0d 7a 0e 34 0f 33 00 42 01  ....l.....4.3.B.
+e9c3: a5 00 03 01 2e 01 84 01 e2 01 63 02 c1 02 1f 03  ..........c.....
+e9d3: e8 00 01 00 2f 00 5d 00 76 00 a8 00 c5 00 cd 00  ..../.].v.......
+e9e3: d5 00 e1 00 d0 00 ae 00 9d 00 77 00 51 00 3c 00  ..........w.Q.<.
+e9f3: 7f 00 31 00 e3 03 6a 03 14 03 c6 02 9b 02 4d 02  ..1...j.......M.
+ea03: e2 07 f3 06 f4 05 5a 05 5b 04 6c 03 c2 02 c3 01  ......Z.[.l.....
+ea13: 29 01 7f 00 d5 0f 2b 0f 3e 3a 92 37 06 35 05 33  ).....+.>:.7.5.3
+ea23: 79 30 78 2e 77 2c 96 2a ea 27 e9 25 b3 24 b2 22  .0x.w,.*.'.%.$."
+ea33: b1 20 d0 1e 7a 1d 79 1b 98 19 42 18 41 16 eb 14  . ........B.A...
+ea43: ab 36 ac 38 02 3a 03 3c 59 3d 5a 3f b0 00 b1 02  .6.8.:.<Y=Z?....
+ea53: d2 04 d3 06 d4 08 d5 0a d6 0c d7 0e d8 10 84 13  ................
+ea63: a5 15 51 18 fd 1a fe 1c eb 07 95 08 4f 09 4e 0a  ..Q.........O.N.
+ea73: f8 0a a2 0b b1 0c 5b 0d 5a 0e 69 0f 68 00 77 01  ......[.Z.i.h.w.
+ea83: 9d 00 f3 00 51 01 a7 01 fd 01 5b 02 dc 02 65 03  ....Q.....[...e.
+ea93: f9 00 12 00 40 00 6e 00 9c 00 ce 00 00 00 21 00  ....@.n.......!.
+eaa3: 2d 00 24 00 02 00 dc 00 b6 00 90 00 6a 00 55 00  -.$.........j.U.
+eab3: e5 00 6c 00 eb 03 9d 03 4f 03 f9 02 ab 02 55 02  ..l.....O.....U.
+eac3: 67 08 68 07 69 06 7a 05 7b 04 d1 03 e2 02 38 02  g.h.i.........8.
+ead3: 8e 01 8f 00 f5 0f 4b 0f 7e 3a 9d 38 f1 35 65 33  ......K..:.8.5e3
+eae3: 64 31 b8 2e d7 2c d6 2a d5 28 f4 26 f3 24 f2 22  d1...,.*.(.&.$."
+eaf3: f1 20 10 1f ba 1d b9 1b 63 1a 82 18 2c 17 2b 15  . ......c...,.+.
+eb03: 6b 36 6c 38 c2 39 c3 3b 19 3d 1a 3f 1b 01 71 02  k6l8.9.;.=.?..q.
+eb13: 92 04 93 06 94 08 95 0a 96 0c 97 0e 43 11 44 13  ............C.D.
+eb23: f0 15 f1 17 9d 1a 49 1d db 07 85 08 84 09 2e 0a  ......I.........
+eb33: d8 0a e7 0b 91 0c 90 0d 8f 0e 49 0f 9d 00 9c 01  ..........I.....
+eb43: c0 00 eb 00 41 01 97 01 18 02 76 02 f7 02 78 03  ....A.....v...x.
+eb53: f5 00 23 00 4d 00 90 00 31 00 3c 00 14 00 23 00  ..#.M...1.<...#.
+eb63: 27 00 20 00 0c 00 03 00 e8 00 ad 00 83 00 5d 00  '. ...........].
+eb73: 20 01 a7 00 26 00 d8 03 57 03 09 03 b3 02 88 02   ...&...W.......
+eb83: dc 08 dd 07 99 06 ef 05 f0 04 f1 03 57 03 58 02  ............W.X.
+eb93: ae 01 04 01 05 00 5b 0f 89 3b dd 38 51 36 50 34  ......[..;.8Q6P4
+eba3: a4 31 c3 2f 17 2d 16 2b 35 29 34 27 33 25 32 23  .1./.-.+5)4'3%2#
+ebb3: 31 21 fb 1f fa 1d f9 1b a3 1a a2 18 6c 17 6b 15  1!..........l.k.
+ebc3: f6 36 4c 38 a2 39 a3 3b d9 3c da 3e db 00 31 02  .6L8.9.;.<.>..1.
+ebd3: 32 04 33 06 34 08 35 0a 36 0c e2 0e e3 10 e4 12  2.3.4.5.6.......
+ebe3: 90 15 91 17 5d 1a 09 1d 10 08 ba 08 64 09 1e 0a  ....].......d...
+ebf3: c8 0a c7 0b 71 0c 70 0d 6f 0e 6e 0f 7d 00 7c 01  ....q.p.o.n.....
+ec03: b8 00 0e 01 64 01 ba 01 10 02 91 02 e7 02 68 03  ....d.........h.
+ec13: 06 00 30 00 5e 00 a1 00 38 00 10 00 28 00 00 00  ..0.^...8...(...
+ec23: 08 00 38 00 24 00 10 00 05 00 c6 00 a0 00 76 00  ..8.$.........v.
+ec33: 30 01 b7 00 61 00 e0 03 92 03 3c 03 e6 02 98 02  0...a.....<.....
+ec43: fc 08 0d 08 0e 07 0f 06 10 05 11 04 67 03 68 02  ............g.h.
+ec53: ce 01 24 01 7a 00 d0 0f e9 3b 3d 39 91 36 b0 34  ..$......;=9.6.4
+ec63: 04 32 03 30 02 2e 76 2b 75 29 74 27 73 25 72 23  .2.0..v+u)t's%r#
+ec73: 71 21 3b 20 3a 1e 39 1c e3 1a e2 18 8c 17 36 16  q!; :.9.......6.
+ec83: b6 36 0c 38 62 39 63 3b 64 3d ba 3e bb 00 9c 02  .6.8b9c;d=.>....
+ec93: f2 03 f3 05 f4 07 f5 09 f6 0b a2 0e a3 10 a4 12  ................
+eca3: 58 05 02 06 ac 06 56 07 00 08 aa 08 54 09 fe 09  X.....V.....T...
+ecb3: a8 0a a7 0b 51 0c 50 0d 4f 0e 4e 0f 4d 00 4c 01  ....Q.P.O.N.M.L.
+ecc3: a8 00 fe 00 54 01 aa 01 00 02 81 02 02 03 83 03  ....T...........
+ecd3: 02 00 2c 00 6b 00 95 00 36 00 17 00 38 00 3c 00  ..,.k...6...8.<.
+ece3: 0c 00 10 00 33 00 12 00 0d 00 e3 00 a4 00 7a 00  ....3...........
+ecf3: 6b 01 f2 00 71 00 f0 03 9a 03 4c 03 f6 02 a0 02  k...q.....L.....
+ed03: 2c 09 2d 08 2e 07 2f 06 30 05 31 04 87 03 88 02  ,.-.../.0.1.....
+ed13: de 01 34 01 8a 00 e0 0f 36 0f 8c 0e e2 0d 38 0d  ..4.....6.....8.
+ed23: 44 32 63 30 62 2e b6 2b b5 29 b4 27 b3 25 b2 23  D2c0b..+.).'.%.#
+ed33: 5c 22 7b 20 7a 1e 24 1d 23 1b 22 19 cc 17 76 16  \". ..$.#."...v.
+ed43: 00 00 00 00 d8 01 00 00 e8 01 04 00 90 02 00 00  ................
+ed53: b0 02 04 00 48 03 00 00 78 03 04 00 00 04 00 00  ....H...x.......
+ed63: 40 04 04 00 c0 04 00 00 00 05 04 00 80 05 00 00  @...............
+ed73: c0 05 04 00 38 06 00 00 88 06 04 00 f8 06 00 00  ....8...........
+ed83: 48 07 04 00 b8 07 00 00 08 08 04 00 78 08 00 00  H...........x...
+ed93: c8 08 04 00 30 09 00 00 90 09 04 00 f0 09 00 00  ....0...........
+eda3: 50 0a 04 00 b0 0a 00 00 10 0b 04 00 70 0b 00 00  P...........p...
+edb3: d0 0b 04 00 30 0c 00 00 90 0c 04 00 e8 0c 00 00  ....0...........
+edc3: 18 0d 04 00 28 0d 08 00 58 0d 04 00 a8 0d 00 00  ....(...X.......
+edd3: d0 0d 04 00 f0 0d 08 00 18 0e 04 00 68 0e 00 00  ............h...
+ede3: 90 0e 04 00 b0 0e 08 00 d8 0e 04 00 28 0f 00 00  ............(...
+edf3: 50 0f 04 00 70 0f 08 00 98 0f 04 00 e8 0f 00 00  P...p...........
+ee03: 08 10 04 00 38 10 08 00 58 10 04 00 a8 10 00 00  ....8...X.......
+ee13: c8 10 04 00 f8 10 08 00 18 11 04 00 68 11 00 00  ............h...
+ee23: 88 11 04 00 b8 11 08 00 d8 11 04 00 28 12 00 00  ............(...
+ee33: 48 12 04 00 78 12 08 00 98 12 04 00 e8 12 00 00  H...x...........
+ee43: 08 13 04 00 18 13 08 00 28 13 0c 00 38 13 08 00  ........(...8...
+ee53: 58 13 04 00 a8 13 00 00 c8 13 04 00 d8 13 08 00  X...............
+ee63: e8 13 0c 00 f8 13 08 00 18 14 04 00 68 14 00 00  ............h...
+ee73: 80 14 04 00 90 14 08 00 b0 14 0c 00 c0 14 08 00  ................
+ee83: d8 14 04 00 28 15 00 00 40 15 04 00 50 15 08 00  ....(...@...P...
+ee93: 70 15 0c 00 80 15 08 00 98 15 04 00 e8 15 00 00  p...............
+eea3: 00 16 04 00 10 16 08 00 18 16 0c 00 28 16 10 00  ............(...
+eeb3: 30 16 0c 00 40 16 08 00 58 16 04 00 a8 16 00 00  0...@...X.......
+eec3: c0 16 04 00 d0 16 08 00 d8 16 0c 00 e8 16 10 00  ................
+eed3: f0 16 0c 00 00 17 08 00 18 17 04 00 60 17 00 00  ............`...
+eee3: 80 17 04 00 90 17 08 00 98 17 0c 00 a8 17 10 00  ................
+eef3: b0 17 0c 00 c0 17 08 00 e0 17 04 00 00 18 00 00  ................
+ef03: ff 3f ff 3f ff 0f ff 0f ff 03 ff 03 ff 00 ff 00  .?.?............
+ef13: 3f 00 3f 00 00 20 00 20 00 08 00 08 00 02 00 02  ?.?.. . ........
+ef23: 80 00 80 00 20 00 20 00 ab 00 00 00 55 00 00 00  .... . .....U...
+ef33: 2b 00 00 00 15 00 00 00 0b 00 00 00 00 40 00 00  +............@..
+ef43: 03 c0 00 00 03 d0 00 00 03 d4 00 00 03 d5 00 00  ................
+ef53: ae a0 32 a1 00 a2 00 a4 a8 3f ad 8e b0 0b b1 31  ..2......?.....1
+ef63: b3 f0 8a 64 8b 78 8c 64 bb 3a be 3e 87 06 81 91  ...d.x.d.:.>....
+ef73: 82 50 83 7d af 15 00 5f 75 00 3f 4d 41 4e 44 45  .P....._u.?MANDE
+ef83: 4c 42 52 4f 54 20 52 4f 54 4f 5a 4f 4f 4d 20 7a  LBROT ROTOZOOM .
+ef93: 6f 6f 6d 20 31 30 5e 30 30 30 30 30 2e 30 30 30  oom 10^00000.000
+efa3: 20 20 20 33 30 2e 34 20 70 69 63 74 75 72 65 73     30.4 pictures
+efb3: 2f 73 65 63 6f 6e 64 53 31 20 63 6f 6c 6f 72 20  /secondS1 color 
+efc3: 20 20 20 53 32 20 74 75 72 6e 20 0d 7a 6f 6f 6d     S2 turn ..oom
+efd3: 20 31 30 5e 30 30 30 30 30 2e 30 30 30 00 00 0d   10^00000.000...
+efe3: 0a 54 68 65 20 4d 61 6e 64 65 6c 62 72 6f 74 20  .The Mandelbrot 
+eff3: 73 65 74 20 74 75 72 6e 73 20 61 6e 64 20 7a 6f  set turns and .o
+f003: 6f 6d 73 20 69 6e 2e 20 54 68 65 20 7a 6f 6f 6d  oms in. The .oom
+f013: 20 6e 65 76 65 72 20 65 6e 64 73 2e 0d 0a 54 68   never ends...Th
+f023: 65 20 50 43 20 6d 61 64 65 20 74 68 65 20 74 65  e PC made the te
+f033: 78 74 75 72 65 2e 20 54 68 65 20 43 50 55 20 64  xture. The CPU d
+f043: 6f 65 73 20 4e 4f 54 20 63 61 6c 63 75 6c 61 74  oes NOT calculat
+f053: 65 20 74 68 65 20 73 65 74 20 68 65 72 65 2e 0d  e the set here..
+f063: 0a 54 68 65 20 43 50 55 20 74 75 72 6e 73 20 61  .The CPU turns a
+f073: 6e 64 20 7a 6f 6f 6d 73 20 74 68 65 20 74 65 78  nd .ooms the tex
+f083: 74 75 72 65 20 6c 69 76 65 2c 20 33 30 2e 34 20  ture live, 30.4 
+f093: 70 69 63 74 75 72 65 73 20 65 61 63 68 20 73 65  pictures each se
+f0a3: 63 6f 6e 64 2e 0d 0a 57 68 79 20 6e 6f 20 65 6e  cond...Wh. no en
+f0b3: 64 3a 20 64 65 65 70 20 69 6e 20 74 68 65 20 73  d: deep in the s
+f0c3: 65 74 2c 20 61 74 20 74 68 69 73 20 70 6c 61 63  et, at this plac
+f0d3: 65 2c 20 69 74 20 6c 6f 6f 6b 73 20 74 68 65 20  e, it looks the 
+f0e3: 73 61 6d 65 20 61 67 61 69 6e 20 61 66 74 65 72  same again after
+f0f3: 0d 0a 61 20 7a 6f 6f 6d 20 6f 66 20 31 2e 33 32  ..a .oom of 1.32
+f103: 38 33 20 61 6e 64 20 61 20 74 75 72 6e 20 6f 66  83 and a turn of
+f113: 20 31 31 39 2e 35 35 20 64 65 67 72 65 65 73 2e   119.55 degrees.
+f123: 20 54 68 65 20 74 65 78 74 75 72 65 20 69 73 20   The texture is 
+f133: 6f 6e 65 20 73 75 63 68 20 73 74 65 70 2e 0d 0a  one such step...
+f143: 4f 6e 65 20 61 64 64 69 74 69 6f 6e 20 6f 66 20  One addition of 
+f153: 33 32 20 62 69 74 73 20 64 6f 65 73 20 7a 6f 6f  32 bits does .oo
+f163: 6d 20 61 6e 64 20 74 75 72 6e 20 66 6f 72 20 32  m and turn for 2
+f173: 20 70 69 78 65 6c 73 2e 0d 0a 53 31 3a 20 6f 74   pixels...S1: ot
+f183: 68 65 72 20 63 6f 6c 6f 72 73 20 20 20 53 32 3a  her colors   S2:
+f193: 20 74 75 72 6e 20 74 68 65 20 6f 74 68 65 72 20   turn the other 
+f1a3: 77 61 79 0d 0a 0a 00 05 00 00 00 04 00 00 00 03  wa..............
+f1b3: 00 00 00 02 00 00 00 01 00 00 00 ff 00 00 00 fc  ................
+f1c3: 00 00 00 1f 00 00 00 e3 00 00 00                 ...........
+f1d2: 42 fb                                            B.
+ffd4: ee f4 ee f4 ee f4 ec f4 ee f4 e9 f4              ............
+ffe4: ee f4 ee f4 ee f4 ec f4 ee f4 e9 f4              ............
+fff4: ee f4 ee f4 ee f4 ec f4 ce f1 e9 f4              ............
+
