@@ -1,0 +1,176 @@
+turn.math, made by math_asm.py. Page: user, 89 of 256 words
+
+ line  source
+         address word      operation
+
+    1  # The program of the math unit for demos/cube. The CPU loads it into the user page.
+    2  #
+    3  # The CPU writes ONE number for a point: 4 bytes, one for each digit of the coordinates (make_tables.py).
+    4  # It reads ONE number back: the place in the picture and the depth, ready for the drawing.
+    5  #
+    6  #   prepare   one time for each picture, after "rot" of the library: makes the numbers for "point"
+    7  #   point     one time for each point. The write of r0 starts it (automatic start)
+    8  #
+    9  # Formats: matrix 2.30. x, y, z of a point: 2.30 too. Depth and 1 / depth: 32 bits without sign.
+   10  # The depth is from 1.37 to 3.38, so it has no bit for a sign. ADD, SUB and RND are right with it, because
+   11  # they keep the low 32 bits. (RND can set OVERFLOW. The program does not look at it.)
+   12
+   13  .page user
+   14
+   15  DISTANCE = 2.375            # from the eye to the middle of the object
+   16  DIGITS   = 0x0c0c0c0c       # the digits of x in a point. y is 2 bits higher, z is 4 bits higher
+   17  GATHER   = 0x40100401       # x 1, x 2^10, x 2^20 and x 2^30: brings the 4 digits side by side
+   18  NUMBER   = 0x7f800000       # the 8 bits of a coordinate after that
+   19
+   20  w  = r0                     # the point
+   21  x  = r1
+   22  y  = r2
+   23  # r3 to r5, r7 to r9, r11 to r13: the matrix. r6, r10, r14: the move
+   24  a  = r15                    # from the left side of the picture, before the division
+   25  b  = r16                    # from the upper side
+   26  z  = r17                    # the depth, 1.0 = 2^30
+   27  inv = r18                   # 1 / z, 1.0 = 2^32
+   28  e  = r19
+   29  c  = r20                    # z of the point
+   30
+   31  dx = r21                    # constants
+   32  dy = r22
+   33  dz = r23
+   34  gather = r24
+   35  number = r25
+   36  c0 = r26
+   37  c1 = r27
+   38  zero = r28
+   39  rows = r29
+   40  high = r30
+   41  color = r31
+   42
+   43  # In: the matrix of "rot". Out: the numbers for "point".
+   44  # The middle of the picture is column 32 of 64 and row 32: 64 (x / z + 1/2) = 64 (x + z / 2) / z. So half of the
+   45  # last row goes to the first one and to the second one. Then no number for the middle is necessary.
+   46  # A coordinate comes as p = u / 128 with u from 0 to 255. The real one is p - 255 / 256. The move has this part.
+   47  .program prepare
+   48    SHR a,r11,1; SHR b,r12,1; SHR c,r13,1
+         000     00102de8  SHR r15,r11,1
+         001     00103208  SHR r16,r12,1
+         002     00103688  SHR r20,r13,1
+   49    ADD r3,r3,a; ADD r4,r4,b; ADD r5,r5,c
+         003     00078c62  ADD r3,r3,r15
+         004     00081082  ADD r4,r4,r16
+         005     000a14a2  ADD r5,r5,r20
+   50    ADD r7,r7,a; ADD r8,r8,b; ADD r9,r9,c
+         006     00079ce2  ADD r7,r7,r15
+         007     00082102  ADD r8,r8,r16
+         008     000a2522  ADD r9,r9,r20
+   51    LDC e,q30(255/256)
+         009     0000026f  LDC r19,number
+         00a     3fc00000  number 1069547520
+   52    LDC c0,q30(DISTANCE/2); LDC c1,q30(DISTANCE)
+         00b     0000034f  LDC r26,number
+         00c     4c000000  number 1275068416
+         00d     0000036f  LDC r27,number
+         00e     98000000  number -1744830464
+   53    ADD a,r3,r4;   ADD a,a,r5;   MUL a,a,e,30; SUB r6,c0,a
+         00f     00020de2  ADD r15,r3,r4
+         010     0002bde2  ADD r15,r15,r5
+         011     01e9bde1  MUL r15,r15,r19,30
+         012     0007e8c3  SUB r6,r26,r15
+   54    ADD a,r7,r8;   ADD a,a,r9;   MUL a,a,e,30; SUB r10,c0,a
+         013     00041de2  ADD r15,r7,r8
+         014     0004bde2  ADD r15,r15,r9
+         015     01e9bde1  MUL r15,r15,r19,30
+         016     0007e943  SUB r10,r26,r15
+   55    ADD a,r11,r12; ADD a,a,r13;  MUL a,a,e,30; SUB r14,c1,a
+         017     00062de2  ADD r15,r11,r12
+         018     0006bde2  ADD r15,r15,r13
+         019     01e9bde1  MUL r15,r15,r19,30
+         01a     0007edc3  SUB r14,r27,r15
+   56    LDC dx,DIGITS; LDC dy,DIGITS << 2; LDC dz,DIGITS << 4
+         01b     000002af  LDC r21,number
+         01c     0c0c0c0c  number 202116108
+         01d     000002cf  LDC r22,number
+         01e     30303030  number 808464432
+         01f     000002ef  LDC r23,number
+         020     c0c0c0c0  number -1061109568
+   57    LDC gather,GATHER; LDC number,NUMBER
+         021     0000030f  LDC r24,number
+         022     40100401  number 1074791425
+         023     0000032f  LDC r25,number
+         024     7f800000  number 2139095040
+   58    LDC c0,q32(0.924921); LDC c1,q32(0.194720)    # first guess for 1 / z: c0 - c1 z, for z from 1.37 to 3.38
+         025     0000034f  LDC r26,number
+         026     ecc79f66  number -322461850
+         027     0000036f  LDC r27,number
+         028     31d92b80  number 836316032
+   59    EOR zero,zero,zero
+         029     000e7392  EOR r28,r28,r28
+   60    LDC rows,0xfc0; LDC high,0x0f000000; LDC color,0
+         02a     000003af  LDC r29,number
+         02b     00000fc0  number 4032
+         02c     000003cf  LDC r30,number
+         02d     0f000000  number 251658240
+         02e     000003ef  LDC r31,number
+         02f     00000000  number 0
+   61    END r0
+         030     00000000  END r0
+   62
+   63  # In: r0 = the point. Out: r31 = bits 11:0 the place in the picture, 64 x row + column. Bits 27:24: 4 x depth.
+   64  .program point
+   65    AND x,w,dx; AND y,w,dy; AND c,w,dz
+         031     000a8030  AND r1,r0,r21
+         032     000b0050  AND r2,r0,r22
+         033     000b8290  AND r20,r0,r23
+   66    MULU x,x,gather,3; MULU y,y,gather,5; MULU c,c,gather,7
+         034     003c042e  MULU r1,r1,r24,3
+         035     005c084e  MULU r2,r2,r24,5
+         036     007c528e  MULU r20,r20,r24,7
+   67    AND x,x,number; AND y,y,number; AND c,c,number
+         037     000c8430  AND r1,r1,r25
+         038     000c8850  AND r2,r2,r25
+         039     000cd290  AND r20,r20,r25
+   68    MACC r3,x;  MACC r4,y;  MACC r5,c;  RND a,30; ADD a,a,r6
+         03a     00008c05  MACC r3,r1
+         03b     00011005  MACC r4,r2
+         03c     000a1405  MACC r5,r20
+         03d     01e001e7  RND r15,30
+         03e     00033de2  ADD r15,r15,r6
+   69    MACC r7,x;  MACC r8,y;  MACC r9,c;  RND b,30; ADD b,b,r10
+         03f     00009c05  MACC r7,r1
+         040     00012005  MACC r8,r2
+         041     000a2405  MACC r9,r20
+         042     01e00207  RND r16,30
+         043     00054202  ADD r16,r16,r10
+   70    MACC r11,x; MACC r12,y; MACC r13,c; RND z,30; ADD z,z,r14
+         044     0000ac05  MACC r11,r1
+         045     00013005  MACC r12,r2
+         046     000a3405  MACC r13,r20
+         047     01e00227  RND r17,30
+         048     00074622  ADD r17,r17,r14
+   71    MULU e,z,c1,30; SUB inv,c0,e
+         049     01edc66e  MULU r19,r17,r27,30
+         04a     0009ea43  SUB r18,r26,r19
+   72    MULU e,z,inv,31; SUB e,zero,e; MULU inv,inv,e,31      # 1/z = 1/z (2 - z 1/z), two times
+         04b     01f9466e  MULU r19,r17,r18,31
+         04c     0009f263  SUB r19,r28,r19
+         04d     01f9ca4e  MULU r18,r18,r19,31
+   73    MULU e,z,inv,31; SUB e,zero,e; MULU inv,inv,e,31
+         04e     01f9466e  MULU r19,r17,r18,31
+         04f     0009f263  SUB r19,r28,r19
+         050     01f9ca4e  MULU r18,r18,r19,31
+   74    MULU b,b,inv,50; AND b,b,rows                         # 64 x row
+         051     0329420e  MULU r16,r16,r18,50
+         052     000ec210  AND r16,r16,r29
+   75    MULU a,a,inv,56; ADD color,a,b                        # the column
+         053     03893dee  MULU r15,r15,r18,56
+         054     00083fe2  ADD r31,r15,r16
+   76    SHR z,z,4; AND z,z,high; ADD color,color,z            # 4 x depth
+         055     00404628  SHR r17,r17,4
+         056     000f4630  AND r17,r17,r30
+         057     0008ffe2  ADD r31,r31,r17
+   77    END color
+         058     000003e0  END r31
+
+Programs
+         address words  start  name
+         000        49  0x00   prepare
+         031        40  0x31   point

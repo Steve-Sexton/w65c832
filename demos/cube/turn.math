@@ -1,0 +1,77 @@
+# The program of the math unit for demos/cube. The CPU loads it into the user page.
+#
+# The CPU writes ONE number for a point: 4 bytes, one for each digit of the coordinates (make_tables.py).
+# It reads ONE number back: the place in the picture and the depth, ready for the drawing.
+#
+#   prepare   one time for each picture, after "rot" of the library: makes the numbers for "point"
+#   point     one time for each point. The write of r0 starts it (automatic start)
+#
+# Formats: matrix 2.30. x, y, z of a point: 2.30 too. Depth and 1 / depth: 32 bits without sign.
+# The depth is from 1.37 to 3.38, so it has no bit for a sign. ADD, SUB and RND are right with it, because
+# they keep the low 32 bits. (RND can set OVERFLOW. The program does not look at it.)
+
+.page user
+
+DISTANCE = 2.375            # from the eye to the middle of the object
+DIGITS   = 0x0c0c0c0c       # the digits of x in a point. y is 2 bits higher, z is 4 bits higher
+GATHER   = 0x40100401       # x 1, x 2^10, x 2^20 and x 2^30: brings the 4 digits side by side
+NUMBER   = 0x7f800000       # the 8 bits of a coordinate after that
+
+w  = r0                     # the point
+x  = r1
+y  = r2
+# r3 to r5, r7 to r9, r11 to r13: the matrix. r6, r10, r14: the move
+a  = r15                    # from the left side of the picture, before the division
+b  = r16                    # from the upper side
+z  = r17                    # the depth, 1.0 = 2^30
+inv = r18                   # 1 / z, 1.0 = 2^32
+e  = r19
+c  = r20                    # z of the point
+
+dx = r21                    # constants
+dy = r22
+dz = r23
+gather = r24
+number = r25
+c0 = r26
+c1 = r27
+zero = r28
+rows = r29
+high = r30
+color = r31
+
+# In: the matrix of "rot". Out: the numbers for "point".
+# The middle of the picture is column 32 of 64 and row 32: 64 (x / z + 1/2) = 64 (x + z / 2) / z. So half of the
+# last row goes to the first one and to the second one. Then no number for the middle is necessary.
+# A coordinate comes as p = u / 128 with u from 0 to 255. The real one is p - 255 / 256. The move has this part.
+.program prepare
+  SHR a,r11,1; SHR b,r12,1; SHR c,r13,1
+  ADD r3,r3,a; ADD r4,r4,b; ADD r5,r5,c
+  ADD r7,r7,a; ADD r8,r8,b; ADD r9,r9,c
+  LDC e,q30(255/256)
+  LDC c0,q30(DISTANCE/2); LDC c1,q30(DISTANCE)
+  ADD a,r3,r4;   ADD a,a,r5;   MUL a,a,e,30; SUB r6,c0,a
+  ADD a,r7,r8;   ADD a,a,r9;   MUL a,a,e,30; SUB r10,c0,a
+  ADD a,r11,r12; ADD a,a,r13;  MUL a,a,e,30; SUB r14,c1,a
+  LDC dx,DIGITS; LDC dy,DIGITS << 2; LDC dz,DIGITS << 4
+  LDC gather,GATHER; LDC number,NUMBER
+  LDC c0,q32(0.924921); LDC c1,q32(0.194720)    # first guess for 1 / z: c0 - c1 z, for z from 1.37 to 3.38
+  EOR zero,zero,zero
+  LDC rows,0xfc0; LDC high,0x0f000000; LDC color,0
+  END r0
+
+# In: r0 = the point. Out: r31 = bits 11:0 the place in the picture, 64 x row + column. Bits 27:24: 4 x depth.
+.program point
+  AND x,w,dx; AND y,w,dy; AND c,w,dz
+  MULU x,x,gather,3; MULU y,y,gather,5; MULU c,c,gather,7
+  AND x,x,number; AND y,y,number; AND c,c,number
+  MACC r3,x;  MACC r4,y;  MACC r5,c;  RND a,30; ADD a,a,r6
+  MACC r7,x;  MACC r8,y;  MACC r9,c;  RND b,30; ADD b,b,r10
+  MACC r11,x; MACC r12,y; MACC r13,c; RND z,30; ADD z,z,r14
+  MULU e,z,c1,30; SUB inv,c0,e
+  MULU e,z,inv,31; SUB e,zero,e; MULU inv,inv,e,31      # 1/z = 1/z (2 - z 1/z), two times
+  MULU e,z,inv,31; SUB e,zero,e; MULU inv,inv,e,31
+  MULU b,b,inv,50; AND b,b,rows                         # 64 x row
+  MULU a,a,inv,56; ADD color,a,b                        # the column
+  SHR z,z,4; AND z,z,high; ADD color,color,z            # 4 x depth
+  END color

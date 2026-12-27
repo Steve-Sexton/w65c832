@@ -1,32 +1,33 @@
-;; A wire cube and a ring of 512 points turn around 3 axes, with perspective, on the color LCD of page 2.
+;; A cube of 1016 points and a ring of 1024 points turn around 3 axes, with perspective, on the color LCD of page 2.
 ;;
-;; This is the first program for the math unit at 0x8030. The program looks for the unit at the start. If the unit is there,
-;; it does the math: "rot" makes the matrix, "project" turns a point and divides. See transform_unit.
-;; Without the unit, or after S1, the CPU does all the math alone. Both ways give the same places, or the next pixel.
+;; Two methods make the same picture, so you can compare their speed. S1 changes the method:
 ;;
-;; The CPU version has no multiplication at all:
+;;   Math unit    The CPU writes one number of 32 bits for a point and reads one back. While the unit calculates the next
+;;                point, the CPU draws this one. See draw_unit. The program of the unit is in turn.math
+;;   CPU alone    No multiplication at all, see draw_cpu:
+;;     Matrix       A product of a sine and a cosine is half of a sum of two sines: sin a cos b = (sin(a+b) + sin(a-b)) / 2.
+;;                  So all 9 numbers of the matrix are sums of sines from a table
+;;     Turn         A coordinate has 4 digits, each is -3, -1, 1 or 3. One digit of x, y and z together: 64 cases. For each
+;;                  digit, the program adds these 64 sums before the points. Then a point needs 4 loads and 3 additions for
+;;                  the depth, and the same for column and row together: both are in one number of 32 bits
+;;     Perspective  A division is a subtraction of logarithms. Two tables: logarithm, and back to a pixel
 ;;
-;;   Matrix       A product of a sine and a cosine is half of a sum of two sines: sin a cos b = (sin(a+b) + sin(a-b)) / 2.
-;;                So all 9 numbers of the matrix are sums of sines from a table
-;;   Turn         A coordinate has 4 digits, each is -3, -1, 1 or 3. One digit of x, y and z together: 64 cases. For each
-;;                row of the matrix, the program adds these 64 sums before the points. Then a point needs 4 additions
-;;                and 3 shifts for a row, and not 3 multiplications
-;;   Perspective  A division is a subtraction of logarithms. Two tables: logarithm, and back to a pixel
+;; Both methods read the same 4 bytes for a point. The places are equal, or in the next pixel.
 ;;
 ;; The picture is made in RAM, only the columns 16 to 79. The objects never leave them. Nearer things have a larger color
 ;; number, and a pixel keeps the larger one. So no sort is necessary.
 ;;
 ;; No tearing: the color LCD has two pictures (remap 0xf2). See "Pictures without tearing" in docs/hdmi-monitor.md.
 ;;
-;; S1 (IRQ): math unit or CPU. Without a unit, the text LCD says so. S2 (NMI): cube or ring.
+;; S1 (IRQ): math unit or CPU. Before the first S1, the method changes alone each 4 seconds. S2 (NMI): cube or ring.
+;; Without the unit, the CPU does the math, and the text LCD says so.
 ;;
 ;; Memory:
 ;;   0x0010  variables, see below
-;;   0x0200  PLACES: the result of "transform", 4 bytes for each point
-;;   0x0d00  SUMS: 3 x 64 sums, 32 bits each. No space is between them and FRAME
+;;   0x0800  SUMS: for each of the 4 digits 64 sums for the places and 64 for the depth, 32 bits each
 ;;   0x1000  FRAME: the picture, 64 rows of 64 bytes, RRRGGGBB
-;;   0x4000  this program, text, points
-;;   0xc000  tables
+;;   0x4000  this program, text, points, tables for the sine and the depth
+;;   0xc000  the other tables
 
 .65832
 
@@ -41,49 +42,49 @@ SPI_TX_1  equ 0x800e
 SPI_CTL_1 equ 0x8010
 SPI_CS_1  equ 0x8011
 SPI_DIV_1 equ 0x8012
-UNIT_ID   equ 0x803f     ; 0x31 = the math unit is there
 
-;; Variables, 32 bits each, direct page. D is always 0. check.py reads ANGLE_A to OBJECT.
+UNIT_DATA    equ 0x8030   ; the math unit, see docs/math-unit.md
+UNIT_CONTROL equ 0x8038
+UNIT_REG     equ 0x8039
+UNIT_START   equ 0x803a
+UNIT_LIB     equ 0x803b
+UNIT_AUTO    equ 0x803c
+UNIT_PROGRAM equ 0x803d
+UNIT_PADDR   equ 0x803e
+UNIT_ID      equ 0x803f   ; 0x31 = the math unit is there
+UNIT_ROT     equ 0x80     ; in the library
+
+;; Variables, 32 bits each, direct page. D is always 0. check.py reads ANGLE_A to LEFT.
 ANGLE_A   equ 0x10       ; around x. 2^32 = one turn
 ANGLE_B   equ 0x14       ; around y
 ANGLE_C   equ 0x18       ; around z
 PICTURES  equ 0x1c       ; + 1 for each picture
-MATH      equ 0x20       ; + 1 for each press of S1. Odd = the user wants the unit. 1 at the start if it is there
+MATH      equ 0x20       ; + 1 for each press of S1
 OBJECT    equ 0x24       ; + 1 for each press of S2
+FLIP      equ 0x28       ; + 1 when the method changes alone. MATH + FLIP is odd = use the unit
+LEFT      equ 0x2c       ; so many pictures until the method changes alone
 
-UNIT      equ 0x28       ; 1 = the math unit is there
-RING      equ 0x2c       ; this picture: 0 = cube, 1 = ring
-METHOD    equ 0x30       ; this picture: 0 = CPU, 1 = the user wants the unit, 2 = and it is there
-SHOWN     equ 0x34       ; the text LCD shows this: METHOD x 2 + RING
-POINT     equ 0x38       ; the points for transform: 4 x the number of the first one
-POINT_END equ 0x3c       ; and of the first one after them
+UNIT      equ 0x30       ; 1 = the math unit is there
+METHOD    equ 0x34       ; this picture: 0 = CPU, 1 = the user wants the unit, but it is not there, 2 = unit
+SHOWN     equ 0x38       ; the text LCD shows this: METHOD x 2 + RING
+POINT     equ 0x3c       ; address of the next point
 
 T         equ 0x40       ; for short use
-ZERO      equ 0x44       ; always 0: a read at T+2 gives bits 31:16 of T
-SIGN      equ 0x48
-SUM_1     equ 0x4c       ; ANGLE_A + ANGLE_B
-SUM_2     equ 0x50       ; ANGLE_A - ANGLE_B
-DEPTH     equ 0x54
-LOG_Z     equ 0x58
-ANGLE     equ 0x5c       ; for the routine wave
-ACROSS_2  equ 0x60       ; 2 x a number of the matrix
-DOWN_2    equ 0x64
-DEEP_2    equ 0x68
-
-LINE      equ 0x6c
-FROM      equ 0x70
-TO        equ 0x74
-X0        equ 0x78
-Y0        equ 0x7c
-WIDE      equ 0x80
-HIGH      equ 0x84
-STEP_X    equ 0x88
-STEP_Y    equ 0x8c
-STEP      equ 0x90
-STEP_BOTH equ 0x94
-MINOR_2   equ 0x98
-MAJOR_2   equ 0x9c
-COLOR     equ 0xa0
+RING      equ 0x44       ; this picture: 0 = cube, 1 = ring. It must be behind T: a load of 32 bits at T+3 gives
+                         ; byte 3 of T + 256 x RING, and this is the index for the table "colors"
+POINT_W   equ 0x48       ; the 4 bytes of a point
+PLACE     equ 0x4c
+LOG_Z     equ 0x50
+SIGN      equ 0x54
+SUM_1     equ 0x58       ; ANGLE_A + ANGLE_B
+SUM_2     equ 0x5c       ; ANGLE_A - ANGLE_B
+ANGLE     equ 0x60       ; for the routine wave
+ACROSS    equ 0x64       ; for row_sums: what one step of a digit adds. These 3 are one list
+DOWN      equ 0x68
+DEEP      equ 0x6c
+CAMERA_1  equ 0x70
+CAMERA_2  equ 0x74
+AT        equ 0x78
 
 WAVES     equ 0x0100     ; sine and cosine of 10 sums of angles, 80 bytes. The stack is above
 AB_P      equ WAVES      ; a + b
@@ -97,12 +98,23 @@ PPM       equ WAVES+56   ; a + b - c
 PMP       equ WAVES+64
 PMM       equ WAVES+72
 COS       equ 4
+ROW_X     equ 0x0150     ; the matrix, 3 rows of 3 numbers x 2^18
+ROW_Y     equ 0x015c
+ROW_Z     equ 0x0168
 
-PLACES    equ 0x0200     ; for each point: 4 x (column - 16), row, depth x 1024 (16 bits)
-SUMS_X    equ 0x0d00     ; for the point loop. Before that, 3 numbers x 2^18 of the matrix are at the start of each
-SUMS_Y    equ 0x0e00
-SUMS_Z    equ 0x0f00
+SUMS      equ 0x0800     ; 512 bytes for each digit, the digit x 1 first
+PLACES_0  equ SUMS       ; 65536 x column + row. Each is the coordinate x 2^5, with half of the depth
+DEPTHS_0  equ SUMS+0x100 ; the coordinate x 2^18
+PLACES_1  equ SUMS+0x200
+DEPTHS_1  equ SUMS+0x300
+PLACES_2  equ SUMS+0x400
+DEPTHS_2  equ SUMS+0x500
+PLACES_3  equ SUMS+0x600
+DEPTHS_3  equ SUMS+0x700
 FRAME     equ 0x1000
+
+UNIT_TIME equ 243        ; pictures in 4 seconds, with the unit
+CPU_TIME  equ 116        ; and with the CPU
 
 .org 0xc000
 .include "tables.inc"
@@ -112,7 +124,7 @@ FRAME     equ 0x1000
 
 ;; Data is before the code that reads it (docs/naken-asm.md).
 .include "points.inc"
-.include "points_16.inc"
+.include "turn.inc"
 
 ;; Set up the LCD: one picture, one byte for each pixel (remap 0x32).
 lcd_setup:
@@ -121,35 +133,34 @@ lcd_setup:
   .db 0x87, 0x06, 0x81, 0x91, 0x82, 0x50, 0x83, 0x7d, 0xaf
 lcd_setup_end:
 
-;; The pointer of the LCD goes to the first pixel.
+;; Only the columns 16 to 79. The others stay black. The pointer of the LCD goes to the first pixel.
 lcd_window:
-  .db 0x15, 0, 95, 0x75, 0, 63
+  .db 0x15, 16, 79, 0x75, 0, 63
 lcd_window_end:
 
-;; The text LCD: 2 lines for the object, 1 for the math, 1 for the buttons. 20 characters each.
+;; The text LCD: the object, the method with its pictures each second, a bar for this speed, the buttons.
+;; 20 characters each. check.py measures the speed.
 text_object:
-  .db "CUBE: 8 points      "
-  .db "60.7 pictures/second"
-  .db "RING: 512 points    "
-  .db "about 30 pictures/s "
-  .db "RING: 512 points    " ; with the math unit
-  .db "about 43 pictures/s "
-text_math:
-  .db "Math: CPU alone     "
-  .db "NO MATH UNIT: CPU   "
-  .db "Math: MATH UNIT     "
+  .db "CUBE: 1016 points   "
+  .db "RING: 1024 points   "
+text_method:
+  .db "CPU alone       29/s"
+  .db "##########          "
+  .db "NO UNIT: CPU    29/s"
+  .db "##########          "
+  .db "MATH UNIT x2.1  61/s"
+  .db "####################"
 text_buttons:
   .db "S1 math    S2 object"
 
 serial_text:
-  .db 13, 10, "A cube (8 points) and a ring (512 points) turn around 3 axes, live.", 13, 10
-  .db "The math unit does the math. Without it, or after S1, the CPU does it:", 13, 10
-  .db "it adds, shifts and uses tables. It has no multiplication.", 13, 10
-  .db "Clocks for the math of one picture, from the simulation:", 13, 10
-  .db "  cube: CPU 25043, unit 5968.   ring: CPU 551759, unit 291736.", 13, 10
-  .db "The screen takes a new picture each 444600 clocks. So the cube has 60.7", 13, 10
-  .db "pictures each second. The ring has about 30 (CPU) or 43 (math unit).", 13, 10
-  .db "S1: math unit or CPU   S2: cube or ring", 13, 10, 0, 0, 0
+  .db 13, 10, "A cube of 1016 points and a ring of 1024 points turn around 3 axes, live.", 13, 10
+  .db "Two methods make the same picture. S1 changes the method, S2 the object.", 13, 10
+  .db "Before the first S1, the method changes alone each 4 seconds.", 13, 10
+  .db "Clocks for math and drawing of one picture, from the simulation:", 13, 10
+  .db "  cube: CPU 765400, unit 222400.   ring: CPU 770200, unit 224200.", 13, 10
+  .db "Pictures each second: about 29 with the CPU alone, 60.7 with the math unit.", 13, 10
+  .db "The CPU version adds, shifts and uses tables. It has no multiplication.", 13, 10, 0, 0, 0
 
 begin:                   ; 6502 emulation, A, X and Y have 8 bits
   clc
@@ -167,8 +178,10 @@ begin:                   ; 6502 emulation, A, X and Y have 8 bits
   stz PICTURES
   stz MATH
   stz OBJECT
+  stz FLIP
   stz UNIT
-  stz ZERO
+  lda.l #UNIT_TIME
+  sta LEFT
   lda.l #0xffffffff      ; no text is there
   sta SHOWN
   cli
@@ -194,7 +207,17 @@ clear_frame:
   cmp.b #0x31
   bne no_unit
   inc UNIT
-  inc MATH               ; so use it. S1 changes to the CPU
+  inc FLIP               ; so begin with it
+  stz UNIT_CONTROL
+  lda.b #TURN_FIRST      ; its program
+  sta UNIT_PADDR
+  ldx.l #0
+load_unit:
+  lda turn_code,x
+  sta UNIT_PROGRAM
+  inx
+  cpx.l #TURN_BYTES
+  bne load_unit
 no_unit:
 
   ldx.l #0
@@ -255,6 +278,25 @@ picture:
   and.l #1
   sta RING
   lda MATH
+  bne method_known       ; the user has pressed S1
+  lda UNIT
+  beq method_known
+  lda LEFT
+  bne same_method
+  inc FLIP               ; 4 seconds are over: the other method
+  ldx.l #CPU_TIME
+  lda FLIP
+  and.l #1
+  beq new_time
+  ldx.l #UNIT_TIME
+new_time:
+  stx LEFT
+same_method:
+  dec LEFT
+method_known:
+  clc
+  lda MATH
+  adc FLIP
   and.l #1
   beq method             ; 0: the CPU
   clc
@@ -269,26 +311,18 @@ method:
   jsr show_text
 text_right:
 
+  ldy.l #points_cube
   lda RING
-  bne points_of_ring
-  stz POINT
-  lda.l #CUBE_END
-  bra points_set
-points_of_ring:
-  lda.l #CUBE_END
-  sta POINT
-  lda.l #RING_END
-points_set:
-  sta POINT_END
-math_start:              ; check.py measures from here to math_done
-  jsr transform
-math_done:
-  lda RING
-  bne ring
-  jsr draw_lines
+  beq math_start
+  ldy.l #points_ring
+math_start:              ; check.py measures from here to drawn
+  lda METHOD
+  cmp.l #2
+  beq with_unit
+  jsr draw_cpu
   bra drawn
-ring:
-  jsr draw_dots
+with_unit:
+  jsr draw_unit
 drawn:
 
   ;; The picture before this one is sent. Wait until it is on the screen. The pixels that come
@@ -337,99 +371,20 @@ send_window:
   inc PICTURES           ; check.py stops here
   jmp picture
 
-;; ==== The math ====
+;; ==== The math and the drawing ====
 ;;
-;; transform: 3 angles and a list of points in, a list of places out.
+;; draw_cpu and draw_unit: the 3 angles and a list of points in, the picture in FRAME out.
 ;;
 ;;   In   ANGLE_A, ANGLE_B, ANGLE_C: the turn around x, then y, then z. 2^32 = one turn
-;;        POINT, POINT_END: the points, 4 x their number in points.inc
-;;   Out  PLACES + POINT to PLACES + POINT_END, 4 bytes for each point:
-;;          byte 0     4 x (column - 16). Bits 1:0 can have any value
-;;          byte 1     row. So bits 13:2 of bytes 0 and 1 are the address in FRAME
-;;          byte 2, 3  depth x 1024: 1.0 is the size of the object, the eye is at 2.375
+;;        Y = address of the points (points.inc), 4 bytes for each. A 0 is the end
+;;        RING: which colors
 ;;   A, X and Y have 32 bits and can change.
 ;;
-;; The matrix is the one of the library program "rot" of the math unit, and the place is the one of "project":
-;; column = 48 + 64 x / z, row = 32 + 64 y / z.
-transform:
-  lda METHOD
-  cmp.l #2
-  bne transform_cpu
-  jmp transform_unit
-transform_cpu:
-  jsr make_matrix
-  jsr make_sums
+;; The matrix is the one of the library program "rot" of the math unit. The place of a point, with the eye at 2.375:
+;; column = 48 + 64 x / z, row = 32 + 64 y / z. In FRAME: column 32 of 64 is the middle.
 
-  ldy POINT
-next_point:
-.macro turn(sums)        ; C can add 1 to the last bit of 27 or more. This has no effect
-  ldx digit_3,y
-  lda sums,x
-  asl
-  asl
-  ldx digit_2,y
-  adc sums,x
-  asl
-  asl
-  ldx digit_1,y
-  adc sums,x
-  asl
-  asl
-  ldx digit_0,y
-  adc sums,x
-  sta T                  ; the coordinate x 2^18
-  lda T+2                ; x 4. ZERO is behind it, so bits 31:16 are 0
-.endm
-  turn(SUMS_Z)
-  sta DEPTH
-  and.l #0xfffe
-  tax
-  lda log_depth-NEAR-NEAR,x
-  sta LOG_Z
-
-  turn(SUMS_X)
-  and.l #0xfffe
-  tax
-  lda log_table,x
-  sec
-  sbc LOG_Z
-  and.l #0x1fff          ; the tables have 16 bits: remove the number behind it
-  tax
-  lda power_x-FIRST_X,x
-  sta PLACES,y           ; this store and the next one also change the bytes behind. They come later
-
-  turn(SUMS_Y)
-  and.l #0xfffe
-  tax
-  lda log_table,x
-  sec
-  sbc LOG_Z
-  and.l #0x1fff
-  tax
-  lda power_y,x
-  sta PLACES+1,y
-  lda DEPTH
-  sta PLACES+2,y
-  iny
-  iny
-  iny
-  iny
-  cpy POINT_END
-  beq transform_end
-  jmp next_point
-transform_end:
-  rts
-
-;; The same with the math unit: "rot" makes the matrix, "project" gives the place of each point. The third number of a
-;; point starts "project" (automatic start). A read of DATA waits for its end.
-UNIT_DATA    equ 0x8030
-UNIT_CONTROL equ 0x8038
-UNIT_REG     equ 0x8039
-UNIT_LIB     equ 0x803b
-UNIT_AUTO    equ 0x803c
-UNIT_ROT     equ 0x80
-UNIT_PROJECT equ 0xba
-transform_unit:
+;; ---- With the math unit ----
+draw_unit:
   sep #0x20
   stz UNIT_CONTROL
   stz UNIT_REG
@@ -441,102 +396,122 @@ transform_unit:
   lda ANGLE_C
   sta UNIT_DATA
   sep #0x20
-  lda.b #UNIT_ROT
+  lda.b #UNIT_ROT        ; the matrix
   sta UNIT_LIB
-  sep #0x20
-  lda.b #6
-  sta UNIT_REG
-  rep #0x20
-  stz UNIT_DATA          ; the move: x and y = 0, z = 2.375
-  sep #0x20
-  lda.b #10
-  sta UNIT_REG
-  rep #0x20
-  stz UNIT_DATA
-  sep #0x20
-  lda.b #14
-  sta UNIT_REG
-  rep #0x20
-  lda.l #0x02600000
-  sta UNIT_DATA
-  sep #0x20
-  lda.b #29
-  sta UNIT_REG
-  rep #0x20
-  lda.l #0x00400000      ; the size of the picture: 64
-  sta UNIT_DATA
-  lda.l #0x00200000      ; its center: column 48 - 16, row 32
-  sta UNIT_DATA
-  sta UNIT_DATA
-  sep #0x20
-  stz UNIT_REG
-  lda.b #UNIT_PROJECT
+  lda.b #MATH_PREPARE    ; this write waits for the end of "rot"
+  sta UNIT_START
+  lda.b #MATH_POINT
   sta UNIT_AUTO
-  lda.b #0xc2            ; automatic start in the library after register 2
+  stz UNIT_REG
+  lda.b #0x80            ; automatic start in the user page after register 0
   sta UNIT_CONTROL
   rep #0x20
 
-  ldy POINT
-  tya                    ; X = 6 x the number of the point
-  lsr
-  clc
-  adc POINT
-  tax
-                         ; bits 31:16 of each load are the number
-  lda words_16-2,x
-  and.l #0xffff0000
-  sta UNIT_DATA
-  lda words_16,x
-  and.l #0xffff0000
-  sta UNIT_DATA
-  lda words_16+2,x
-  and.l #0xffff0000
-  sta UNIT_DATA
-unit_point:              ; the unit works on the next point while the CPU stores this one
-  txa
-  clc
-  adc.l #6
-  tax
-  lda UNIT_DATA          ; column - 16. Waits for the end of "project"
-  sta SUM_1
-  lda UNIT_DATA          ; row
-  sta SUM_2
-  lda UNIT_DATA          ; depth x 2^24
-  sta DEPTH
-  lda words_16-2,x
-  and.l #0xffff0000
-  sta UNIT_DATA
-  lda words_16,x
-  and.l #0xffff0000
-  sta UNIT_DATA
-  lda words_16+2,x
-  and.l #0xffff0000
-  sta UNIT_DATA
-  lda SUM_1              ; after the last point, the unit gets one more. Nobody reads its result
-  asl
-  asl
-  sta SUM_1
-  lda SUM_1+2
-  sta PLACES,y
-  lda SUM_2+2
-  sta PLACES+1,y
-  lda DEPTH
-  asl
-  asl
-  sta DEPTH
+  lda.w 0x0000,y
+  sta UNIT_DATA          ; the first point
+unit_point:
+  iny
+  iny
+  iny
+  iny
+  lda.w 0x0000,y           ; the next point
+  beq unit_last
+  ldx UNIT_DATA          ; the result of this one. This read waits for the end of the program
+  sta UNIT_DATA          ; now the unit works on the next point, while the CPU draws this one
+.macro draw_result       ; bits 11:0 the address, bits 27:24 the color. The bits from 24 on have no effect in an address
+  stx T
+  ldx T+3
   sep #0x20
-  lda DEPTH+2
-  sta PLACES+2,y
-  lda DEPTH+3
-  sta PLACES+3,y
+  lda colors,x
+  ldx T
+.scope
+  cmp FRAME,x            ; keep the nearer color
+  bcc hidden
+  sta FRAME,x
+hidden:
+.ends
   rep #0x20
-  iny
-  iny
-  iny
-  iny
-  cpy POINT_END
-  bne unit_point
+.endm
+  draw_result
+  bra unit_point
+unit_last:
+  ldx UNIT_DATA
+  draw_result
   rts
+
+;; ---- With the CPU alone ----
+draw_cpu:
+  sty POINT
+  jsr make_matrix
+  jsr make_sums
+
+next_point:
+  ldx POINT
+  lda 0x00,x
+  bne turn_point
+  rts
+turn_point:
+  sta POINT_W
+  inx
+  inx
+  inx
+  inx
+  stx POINT
+  sep #0x10              ; X and Y have 8 bits: one digit of x, y and z
+  ldx POINT_W
+  ldy POINT_W+1
+  clc
+  lda PLACES_3,x         ; column and row together
+  adc PLACES_2,y
+  ldx POINT_W+2
+  ldy POINT_W+3
+  adc PLACES_1,x
+  adc PLACES_0,y
+  lsr
+  lsr
+  lsr
+  sta PLACE              ; two numbers: the coordinate x 4
+  lda DEPTHS_1,x         ; C can add 1 to the last bit, here and in the next additions. This has no effect
+  adc DEPTHS_0,y
+  ldx POINT_W
+  ldy POINT_W+1
+  adc DEPTHS_3,x
+  adc DEPTHS_2,y
+  sta T                  ; bits 31:16 are the depth x 1024, so byte 3 is the depth x 4
+  rep #0x10
+
+  lda T+2
+  and.l #0xfffe
+  tax
+  lda log_depth-NEAR-NEAR,x
+  sta LOG_Z
+  lda PLACE+2
+  and.l #0x1ffe
+  tax
+  lda log_table,x
+  sec
+  sbc LOG_Z              ; bits 15:0 are the address in the table "pixels". The bits above have no meaning, and
+  tay                    ; an access with 8 bits of address and X does not use them
+  lda PLACE
+  and.l #0x1ffe
+  tax
+  lda log_table,x
+  sec
+  sbc LOG_Z
+  tax
+  lda 0x02,x             ; 64 x row
+  tyx
+  ora 0x00,x             ; FRAME + column
+  tax                    ; again only bits 15:0
+  ldy T+3
+  sep #0x20
+  lda colors,y
+  cmp 0x00,x             ; keep the nearer color
+  bcc dot_hidden
+  sta 0x00,x
+dot_hidden:
+  rep #0x20
+  jmp next_point
 
 ;; Sine and cosine of all sums of the angles, then the matrix.
 .macro add(value)
@@ -596,7 +571,7 @@ make_matrix:
   lda BC_M+COS           ; xx = cos b cos c
   add(BC_P+COS)
   asl
-  sta SUMS_X
+  sta ROW_X
   lda AC_M               ; xy = sin a sin b cos c - cos a sin c
   sub(AC_P)
   asl
@@ -604,7 +579,7 @@ make_matrix:
   add(PMP+COS)
   sub(PPM+COS)
   sub(PPP+COS)
-  sta SUMS_X+4
+  sta ROW_X+4
   lda AC_M+COS           ; xz = cos a sin b cos c + sin a sin c
   sub(AC_P+COS)
   asl
@@ -612,11 +587,11 @@ make_matrix:
   add(PPM)
   sub(PMP)
   sub(PMM)
-  sta SUMS_X+8
+  sta ROW_X+8
   lda BC_P               ; yx = cos b sin c
   sub(BC_M)
   asl
-  sta SUMS_Y
+  sta ROW_Y
   lda AC_M+COS           ; yy = sin a sin b sin c + cos a cos c
   add(AC_P+COS)
   asl
@@ -624,7 +599,7 @@ make_matrix:
   sub(PMM)
   sub(PPP)
   add(PPM)
-  sta SUMS_Y+4
+  sta ROW_Y+4
   lda.l #0               ; yz = cos a sin b sin c - sin a cos c
   sub(AC_P)
   sub(AC_M)
@@ -633,38 +608,35 @@ make_matrix:
   sub(PPP+COS)
   sub(PMM+COS)
   add(PMP+COS)
-  sta SUMS_Y+8
+  sta ROW_Y+8
   lda.l #0               ; zx = - sin b
   sub(ANGLE_B)
   jsr sine
   asl
   asl
-  sta SUMS_Z
+  sta ROW_Z
   lda AB_P               ; zy = sin a cos b
   add(AB_M)
   asl
-  sta SUMS_Z+4
+  sta ROW_Z+4
   lda AB_M+COS           ; zz = cos a cos b
   add(AB_P+COS)
   asl
-  sta SUMS_Z+8
+  sta ROW_Z+8
 
-  ;; The middle of the screen: 48 + 64 x / z is 64 (x + 3/4 z) / z. So add 3/4 of the last row to the first one, and
-  ;; 1/2 of it to the second one.
+  ;; The middle of the screen: 32 + 64 x / z is 64 (x + z / 2) / z. So add half of the last row to the other two.
   ldx.l #8
 middle:
-  lda SUMS_Z,x
+  lda ROW_Z,x
   halve
   sta T
   clc
-  adc SUMS_Y,x
-  sta SUMS_Y,x
+  adc ROW_X,x
+  sta ROW_X,x
   lda T
-  halve
-  add(T)
   clc
-  adc SUMS_X,x
-  sta SUMS_X,x
+  adc ROW_Y,x
+  sta ROW_Y,x
   dex
   dex
   dex
@@ -711,63 +683,120 @@ forward:
 sine_end:
   rts
 
-;; For each row of the matrix: all 64 sums of  +-1 or +-3 x (first number)  +  the same for the other two  +  the camera.
+;; For each digit of the coordinates: all 64 sums of  +-1 or +-3 x (first number of a row)  +  the same for the other two.
+;; First for column and row together, then for the depth. The first sums also have the camera.
 make_sums:
-  ldy.l #CAMERA_X
+  ldx.l #20              ; the first two rows x 2^21: then bits 31:16 are x 2^5
+places_shift:
+  lda ROW_X,x
+  asl
+  asl
+  asl
+  sta ROW_X,x
+  dex
+  dex
+  dex
+  dex
+  bpl places_shift
+  lda.l #CAMERA_PLACE
+  sta CAMERA_1
+  lda.l #CAMERA_DEPTH
+  sta CAMERA_2
   ldx.l #0
+next_digit:
+  stx AT
+  ldx.l #8
+join_rows:               ; 65536 x (number of ROW_X)  +  (number of ROW_Y, with sign), both rounded
+  lda ROW_Y,x
+  add_number(0x8000)
+  sta T
+  lda T+2
+  and.l #0xffff
+  eor.l #0x8000
+  sec
+  sbc.l #0x8000
+  sta ACROSS,x
+  lda ROW_X,x
+  add_number(0x8000)
+  and.l #0xffff0000
+  clc
+  adc ACROSS,x
+  sta ACROSS,x
+  dex
+  dex
+  dex
+  dex
+  bpl join_rows
+  ldx AT
+  lda CAMERA_1
   jsr row_sums
-  ldy.l #CAMERA_Y
-  ldx.l #SUMS_Y-SUMS_X
+  lda ROW_Z
+  sta ACROSS
+  lda ROW_Z+4
+  sta DOWN
+  lda ROW_Z+8
+  sta DEEP
+  lda CAMERA_2
   jsr row_sums
-  ldy.l #CAMERA_Z
-  ldx.l #SUMS_Z-SUMS_X
+  stz CAMERA_1
+  stz CAMERA_2
+  stx AT
+  ldx.l #32              ; the next digit counts 4 times as much
+digit_shift:
+  lda ROW_X,x
+  asl
+  asl
+  sta ROW_X,x
+  dex
+  dex
+  dex
+  dex
+  bpl digit_shift
+  ldx AT
+  cpx.l #2048
+  bne next_digit
+  rts
 
-;; Y = the camera, X = the place of the row behind SUMS_X.
+;; 64 sums. A = the camera, X = the place behind SUMS. X = X + 256.
 row_sums:
-  lda SUMS_X,x
-  asl
-  sta ACROSS_2
-  lda SUMS_X+4,x
-  asl
-  sta DOWN_2
-  lda SUMS_X+8,x
-  asl
-  sta DEEP_2
-  tya                    ; the camera - 3 x all three
-  sub(ACROSS_2)
-  sec
-  sbc SUMS_X,x
-  sub(DOWN_2)
-  sec
-  sbc SUMS_X+4,x
-  sub(DEEP_2)
-  sec
-  sbc SUMS_X+8,x
   tay
+  lda ACROSS
+  add(DOWN)
+  add(DEEP)
+  sta T
+  asl
+  add(T)
+  sta T
+  tya                    ; the camera - 3 x all three
+  sub(T)
+  tay
+  asl ACROSS             ; the steps are 2
+  asl DOWN
+  asl DEEP
 .macro sums_8(at)        ; 4 forward, one down, 4 backward
   sta at,x
-  add(ACROSS_2)
+  add(ACROSS)
   sta at+4,x
-  add(ACROSS_2)
+  add(ACROSS)
   sta at+8,x
-  add(ACROSS_2)
+  add(ACROSS)
   sta at+12,x
-  add(DOWN_2)
+  add(DOWN)
   sta at+28,x
-  sub(ACROSS_2)
+  sub(ACROSS)
   sta at+24,x
-  sub(ACROSS_2)
+  sub(ACROSS)
   sta at+20,x
-  sub(ACROSS_2)
+  sub(ACROSS)
   sta at+16,x
 .endm
 sums_16:
   tya
-  sums_8(SUMS_X)
-  add(DOWN_2)
-  sums_8(SUMS_X+32)
+  sums_8(SUMS)
+  add(DOWN)
+  sums_8(SUMS+32)
   tya
-  add(DEEP_2)
+  add(DEEP)
   tay
   txa
   add_number(64)
@@ -778,176 +807,7 @@ sums_16:
 
 ;; ==== The picture ====
 
-;; Y = the point. Gives A = its address in FRAME.
-.macro address
-  lda PLACES,y
-  and.l #0x3ffc
-  lsr
-  lsr
-.endm
-
-;; The 12 lines of the cube. A line has one pixel in each column if it is more wide than high, else one in each row. The
-;; other coordinate goes to the nearest pixel.
-draw_lines:
-  ldx.l #0
-next_line:
-  stx LINE
-  ldy lines,x
-  address
-  add_number(FRAME)
-  sta FROM
-  lda PLACES,y
-  and.l #0xfc
-  sta X0                 ; 4 x the column
-  lda PLACES+1,y
-  and.l #0x3f
-  sta Y0
-  lda PLACES+2,y
-  and.l #0xffff
-  sta T
-  ldx LINE
-  ldy lines+4,x
-  address
-  add_number(FRAME)
-  sta TO
-
-  lda PLACES+2,y         ; the color comes from the mean depth of both ends
-  and.l #0xffff
-  add(T)
-  lsr
-  sta T
-  lda T+1
-  and.l #0xff
-  tax
-  lda ice-FIRST_COLOR,x
-  sta COLOR
-
-  ldx.l #1
-  lda PLACES,y
-  and.l #0xfc
-  sub(X0)
-  bpl to_the_right
-  eor.l #0xffffffff
-  inc
-  ldx.l #0-1
-to_the_right:
-  lsr
-  lsr
-  sta WIDE
-  stx STEP_X
-  ldx.l #64
-  lda PLACES+1,y
-  and.l #0x3f
-  sub(Y0)
-  bpl down
-  eor.l #0xffffffff
-  inc
-  ldx.l #0-64
-down:
-  sta HIGH
-  stx STEP_Y
-  txa
-  add(STEP_X)
-  sta STEP_BOTH
-
-  lda HIGH
-  cmp WIDE
-  bcs steep
-  asl
-  sta MINOR_2
-  lda STEP_X
-  sta STEP
-  lda WIDE
-  bra major
-steep:
-  lda WIDE
-  asl
-  sta MINOR_2
-  lda STEP_Y
-  sta STEP
-  lda HIGH
-major:
-  tay
-  asl
-  sta MAJOR_2
-  tya
-  eor.l #0xffffffff
-  inc
-  tay                    ; Y: negative until the line is half a pixel away
-  ldx FROM
-line_pixel:
-  sep #0x20
-  lda COLOR
-  cmp 0x00,x             ; keep the nearer color
-  bcc line_hidden
-  sta 0x00,x
-line_hidden:
-  rep #0x20
-  cpx TO
-  beq line_end
-  tya
-  add(MINOR_2)
-  bmi line_straight
-  sub(MAJOR_2)
-  tay
-  txa
-  add(STEP_BOTH)
-  tax
-  bra line_pixel
-line_straight:
-  tay
-  txa
-  add(STEP)
-  tax
-  bra line_pixel
-line_end:
-  lda LINE
-  add_number(8)
-  tax
-  cpx.l #lines_end-lines
-  beq lines_done
-  jmp next_line
-lines_done:
-  rts
-
-;; The points of the ring: 2 x 2 pixels if they are near, else one pixel.
-.macro dot(at)
-.scope
-  cmp FRAME+at,y         ; keep the nearer color
-  bcc hidden
-  sta FRAME+at,y
-hidden:
-.ends
-.endm
-draw_dots:
-  ldy POINT
-next_dot:
-  lda PLACES+3,y         ; bits 15:8 of the depth
-  and.l #0xff
-  tax
-  lda fire-FIRST_COLOR,x
-  sta COLOR
-  tyx
-  address
-  tay
-  sep #0x20
-  lda COLOR
-  dot(0)
-  cmp.b #BIG
-  bcc small
-  dot(1)
-  dot(64)
-  dot(65)
-small:
-  rep #0x20
-  txa
-  add_number(4)
-  tay
-  cpy POINT_END
-  bne next_dot
-  rts
-
-;; Send all 6144 pixels and make FRAME black again. A write of 2 to SPI_CTL_0 starts a byte (19 clocks). The next write
+;; Send the 4096 pixels of FRAME and make FRAME black again. A write of 2 to SPI_CTL_0 starts a byte (19 clocks). The next write
 ;; comes 22 clocks later or more, so no wait is necessary. SPI_TX_0 keeps its value: a black pixel needs only the start.
 .macro black_4
   sty SPI_CTL_0          ; 32 bits: 2 to SPI_CTL_0, 0 to SPI_DIV_0. The other two are read only
@@ -985,10 +845,6 @@ send_frame:
   stz SPI_TX_0           ; this also writes 0 to SPI_CTL_0. It has no effect
   ldx.l #0
 send_row:
-  black_4                ; the columns 0 to 15
-  black_4
-  black_4
-  black_4
   send_4(0)
   send_4(4)
   send_4(8)
@@ -1005,10 +861,6 @@ send_row:
   send_4(52)
   send_4(56)
   send_4(60)
-  black_4                ; the columns 80 to 95
-  black_4
-  black_4
-  black_4
   txa
   add_number(64)
   tax
@@ -1025,25 +877,21 @@ show_text:
   ldx.l #text_object
   lda RING
   beq object_text
-  ldx.l #text_object+40
-  lda METHOD
-  cmp.l #2
-  bne object_text
-  ldx.l #text_object+80
+  ldx.l #text_object+20
 object_text:
-  ldy.l #40
+  ldy.l #20
   jsr send_text
-  ldx.l #text_math
+  ldx.l #text_method
   ldy METHOD
-  beq math_text
+  beq method_text
 next_method:
   txa
-  add_number(20)
+  add_number(40)
   tax
   dey
   bne next_method
-math_text:
-  ldy.l #20
+method_text:
+  ldy.l #40
   jsr send_text
   ldx.l #text_buttons
   ldy.l #20
