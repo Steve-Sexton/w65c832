@@ -353,7 +353,7 @@ Verilator and g++. `check_debug_port.py` needs only yosys.
 | `check_debug_port.py` | A proof: while the debug port is not used, the core with it and the core without it are equal, for each register at each clock. Also with 4 planted defects | 1 min |
 
 The runners can run side by side, but do not start the same one two times: each has its own
-folder in `tb/build`. All 5 runners also test planted defects: 53, 29, 47, 38 and 24.
+folder in `tb/build`. All 5 runners also test planted defects: 53, 30, 49, 38 and 24.
 
 Most benches use short times, because the simulation is slow. A short time can hide a fault.
 So the jobs `real` of `run_link_tb.py` run the whole design with the times of the board: 27

@@ -120,6 +120,10 @@ Details: [tangnano20k/README.md](../tangnano20k/README.md#block-ram-do-not-use-1
 **Short answer:** in the HDMI designs, each dual port block RAM must have write mode 2 (read before
 write). `build.py` sets it. `tb/check_netlist.py` stops the build if a port that writes has another mode.
 
+**Use an OSS CAD Suite from after 2026-10-20** (tested: 2026-11-20). An older `gowin_pack` can ignore the
+write mode ([apicula 558](https://github.com/YosysHQ/apicula/pull/558)). The check does not see this, because it
+reads the netlist and not the bitstream. The board test `neighbors` can find it.
+
 **The fault (2026-12-26):** in `monitor`, one byte of the RAM changed and no program wrote it. The byte
 0x0E24 was 08 and had to be 09. The CPU writes only the 4 bytes after it, with one 32 bit STA. The
 program ran in RAM, so it crashed.
@@ -135,7 +139,7 @@ the 4 RAM blocks is different.
 
 - With mode 0 and reads at 0x0040, 0x0100 or 0x1000: 0 of 2 runs each. So the address where the
   second port stays is important. After the read at 0x0020 it stays at 0x0024.
-- With mode 0 and the second port at 26 places in turn: 6 of 26 failed. 0x0E24 failed at each of the 4
+- With mode 0, 26 runs with the second port at different places: 6 of 26 failed. 0x0E24 failed at each of the 4
   places with the same low 9 address bits. One time 0x0F1C changed. With mode 2: 0 of 26.
 - With the second LCD picture (another placement), mode 0 also failed with no requests, 4 of 4. There the
   wrong byte was 0x0664. With mode 2: 0 of 6 runs.

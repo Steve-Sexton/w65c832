@@ -259,7 +259,8 @@ old one.
 **The new mode:** the LCD has two pictures. One is on the screen. The pixels go to the other one.
 When it is complete, the two change places in the vertical blank.
 
-**Not seen on the board yet.** It passed only in simulation.
+**Seen on the board on 2026-12-26:** a rotozoomer that moves all pixels tore with one picture. With two
+pictures it did not.
 
 | Bits 7:6 of the remap value (command A0) | Mode |
 |---|---|
@@ -275,11 +276,14 @@ What a program must do:
 3. Wait until bit 0 of 0x8003 is 0. **Do not leave this out.** If CS goes to 1 before that, the
    last pixel is lost. Then the picture is never complete, and the screen can stay black.
 4. Set CS to 1. Now the LCD takes no bytes.
-5. Send a byte (its value has no effect) and read the receive register 0x8004. Do this again until
-   it is 0xFF. Then the new picture is on the screen.
+5. Send a byte (its value has no effect), wait until bit 0 of 0x8003 is 0, and then read the receive
+   register 0x8004. Do this again until it is 0xFF. Then the new picture is on the screen. If you read
+   too early, you get the 0xFF of the byte before, and the wait has no effect.
 6. If you send window commands (15 and 75) for each picture, send them now: CS = 0 and D/C = 0.
    Do not send A0 again.
 7. Set CS to 0 and D/C to 1, and send the next picture.
+
+Before each change of D/C or CS, the last byte must be complete: bit 0 of 0x8003 is 0.
 
 This code does steps 4 and 5. It is from `tb/tb_two_pictures.asm`, a complete small program. A
 has 8 bits. `send` sends A on SPI port 0 and waits for the end of the byte. So step 3 is already

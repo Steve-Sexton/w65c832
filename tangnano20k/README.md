@@ -7,7 +7,10 @@ formal proof, and on the board.
 ## What you need
 
 - [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) in
-  `C:\oss-cad-suite`, or its path in `OSS_CAD_SUITE`.
+  `C:\oss-cad-suite`, or its path in `OSS_CAD_SUITE`. Use a version from after
+  2026-10-20 (tested: 2026-11-20). An older `gowin_pack` can ignore the write mode
+  of the block RAM, and then the RAM of `monitor` loses bits. See
+  [fpga-memory.md](../docs/fpga-memory.md#rule-write-mode-2-for-dual-port-block-ram).
 - openFPGALoader. It is in the OSS CAD Suite. On Windows, interface 0 of the
   board needs the WinUSB driver ([Zadig](https://zadig.akeo.ie) can install it).
 - [naken_asm](https://github.com/mikeakohn/naken_asm), commit `ab593fc`
