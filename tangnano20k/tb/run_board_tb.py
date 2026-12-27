@@ -2,6 +2,7 @@
 """Simulate the two test builds for the board the way the PC uses them.
 
   python run_board_tb.py <SingleStepTests/65816/v1 folder>
+  python run_board_tb.py <SingleStepTests/65816/v1 folder> tb_iotest    only the benches with this text in the name
 
   tb_cputest   serial link of the CPU test build: load, run, stop, read back
   tb_ramtest   asm/ramtest.asm, also with planted errors
@@ -19,8 +20,8 @@
                and the times of UART, SPI, SD card, speaker and color LED on the pins; also
                with 9 defects. The clock must be the one in tang20k.sdc
   build.py     it must stop when nextpnr did not check the clock of the design
-  tb_iotest    whole design with SD card model, SPI, speaker, color LED, send buffer, multiplier;
-               also with 25 defects, each of which must fail its own groups and no other
+  tb_iotest    whole design with SD card model, SPI, speaker, color LED, send buffer, multiplier,
+               math unit; also with 32 defects, each of which must fail its own groups and no other
   tb_irqtest is also run with a defect that only an IRQ next to 42 FB can find.
 
 Works in a temporary folder and deletes it.
@@ -52,6 +53,7 @@ import build  # noqa: E402
 import fast_build  # noqa: E402
 import iotest_board  # noqa: E402
 import make_vectors  # noqa: E402
+import math_asm  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import singlestep_board  # noqa: E402
 from slots import Pool  # noqa: E402
@@ -63,6 +65,8 @@ SYSTEM_DEFINES = build.MORE_DEFINES["system"].split()
 IO_DEFINES = ["-DUART_BUFFER=64" if x.startswith("-DUART_BUFFER") else x for x in SYSTEM_DEFINES]
 FILL = 400                  # bytes to fill it, in place of 2300
 ROUNDS = 500                # of the multiplier, in place of 20000
+JOBS = 8                    # of the math unit, in place of 20000
+PARTS = ["sd_cache.v", "math_unit.v"]       # in the system design, and not in run_cpu_tests.BOARD
 SYSTEM = ["tang20k_system.v", "cpu_clock.v", "ws2812.v"]
 RTL = ["cputest_top.v", "serial.v", "ws2812.v"]
 
@@ -406,7 +410,7 @@ IO_DEFECTS = [
     ([6], "w65c832.v", "16'hfffa, 16'hffea, 16'hffda", "16'hfffa, 16'hffe8, 16'hffda"),
     ([6], "w65c832.v", "flags_next[FLAG_E8] = flag_c;", "flags_next[FLAG_E8] = flag_c || (!flag_v && !is_emulation_8);"),
     # The card never answers, so the program stops at group 3 and does not begin the later ones.
-    ([3, 4, 5, 6, 7, 9, 11, 12, 13], "sd_cache.v", "48'h400000000095", "48'h400000000000"),
+    ([3, 4, 5, 6, 7, 9, 11, 12, 13, 14, 15], "sd_cache.v", "48'h400000000095", "48'h400000000000"),
     ([8], "peripherals.v", ".sclk     (spi_clk_0)", ".sclk     ()"),
     # not divisor 3: the program reads the measured values with it
     ([8], "spi.v", "assign step = divisor == 0 ||", "assign step = divisor < 3 ||"),
@@ -421,9 +425,20 @@ IO_DEFECTS = [
     ([12], "uart_buffer.v", "assign full   = count_in == {", "assign full   = 0 && count_in == {"),
     ([12], "peripherals.v", "tx_busy || !tx_empty", "!tx_empty"),
     ([12], "peripherals.v", "rx_ready, tx_full }", "rx_ready, tx_busy }"),
-    # multiplier: one carry is lost, and a read-modify-write (high byte first) clears the high bytes
-    ([13], "multiplier.v", "{ part_3, 24'd0 }", "{ 1'd0, part_3[38:0], 24'd0 }"),
+    # multiplier: the top bit is lost, the operands have a sign, the product is one clock too late,
+    # and a read-modify-write (high byte first) clears the high bytes. The math test uses it too
+    ([13], "multiplier.v", "product <= a * b;", "product <= a * b & ~(64'd1 << 63);"),
+    ([13, 14], "multiplier.v", "product <= a * b;", "product <= $signed(a) * $signed(b);"),
+    ([13], "multiplier.v", "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
+     "reg [63:0] product = 0, late = 0, later = 0;\nalways @(posedge clk) { product, late, later } <= { late, later, { 32'd0, a } * b };"),
     ([13], "multiplier.v", "0: a[7:0]   <= data_in;", "0: a <= data_in;"),
+    # math unit: the CPU does not wait for it, its interrupt is lost, the pin is lost, no reset
+    ([14, 15], "memory_bus.v", "  || math_halt ", "  || 1'b0 "),
+    ([14, 15], "math_unit.v", "can_wait <= enable && !never_waits;", "can_wait <= 0;"),
+    ([14, 15], "tang20k_system.v", "irq_sync[1] || math_irq", "irq_sync[1]"),
+    ([6, 15], "tang20k_system.v", "irq_sync[1] || math_irq", "math_irq"),
+    ([15], "peripherals.v", "math_unit_0\n(\n  .clk          (raw_clk),\n  .reset        (reset),",
+     "math_unit_0\n(\n  .clk          (raw_clk),\n  .reset        (1'b0),"),
 ]
 # Defects with a pin that nothing drives. Only Icarus Verilog knows the value z.
 OPEN_PINS = [n for n, defect in enumerate(IO_DEFECTS, 1) if defect[3] in (".sclk     ()", ".I(led_d), .O(led_p), .OEN(6'h20)")]
@@ -435,7 +450,7 @@ def iotest(folder, number):
     work = os.path.join(folder, "iotest%d" % number)
     os.makedirs(work)
     rtl = ["iotest_top.v"] + SYSTEM
-    names = rtl + run_cpu_tests.BOARD + ["sd_cache.v"]
+    names = rtl + run_cpu_tests.BOARD + PARTS
     expected, *changed = IO_DEFECTS[number - 1] if number else ([], "", "", "")
     for name in names:
         with open(os.path.join(HERE, "rtl", name) if name in rtl
@@ -447,6 +462,7 @@ def iotest(folder, number):
             text = text.replace(*changed[1:])
         with open(os.path.join(work, name), "w") as fp:
             fp.write(text)
+    math_asm.main(["--init", work])         # the library of the math unit
     prims = os.path.join(TB, "gowin_prims_sim.v")
     rom = "=\"../build/iotest.txt\""
     if number and number not in OPEN_PINS and fast_build.has_msvc():
@@ -464,10 +480,10 @@ def iotest(folder, number):
     with open(os.path.join(work, "iotest_out.txt"), encoding="latin-1", newline="") as fp:
         text = fp.read()
     lines = []
-    failed = iotest_board.judge(text, 95, 3, FILL, ROUNDS, lines.append)
+    failed = iotest_board.judge(text, 95, 3, FILL, ROUNDS, JOBS, lines.append)
     if number:
         return failed == expected, "defect %d: groups %s fail" % (number, failed)
-    return not failed, "13 of 13 groups right" if not failed else " | ".join(lines)
+    return not failed, "15 of 15 groups right" if not failed else " | ".join(lines)
 
 
 def clock_report():
@@ -514,7 +530,7 @@ def times(folder, number):
     work = os.path.join(folder, "times%d" % number)
     os.makedirs(work)
     rtl = ["tang20k_top.v"] + SYSTEM
-    names = rtl + run_cpu_tests.BOARD + ["sd_cache.v"]
+    names = rtl + run_cpu_tests.BOARD + PARTS
     expected, *changed = TIME_DEFECTS[number - 1] if number else ("", "", "", "")
     for name in names:
         text = run_cpu_tests.read(os.path.join(HERE, "rtl" if name in rtl else run_cpu_tests.SRC, name))
@@ -524,6 +540,7 @@ def times(folder, number):
             text = text.replace(*changed[1:])
         run_cpu_tests.write(os.path.join(work, name), text)
     build.assemble(os.path.join(TB, "tb_times.asm"), os.path.join(work, "times"))
+    math_asm.main(["--init", work])
     hex_file(os.path.join(work, "times_sd.txt"), bytes((a * 29 + (a >> 8) * 7 + 53) & 255 for a in range(97 * 512)))
     subprocess.run(["iverilog", "-g2012", "-DTANG_NANO", "-DRGB_LED", *SYSTEM_DEFINES, "-I", run_cpu_tests.SRC, "-s", "tb_times",
                     "-o", "times.vvp"] + [os.path.join(TB, name) for name in (
@@ -541,7 +558,7 @@ def times(folder, number):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     with tempfile.TemporaryDirectory() as folder:
         os.makedirs(os.path.join(folder, "build"))
@@ -554,7 +571,7 @@ def main():
         with open(os.path.join(HERE, "asm", "irqtest.asm")) as fp:
             hex_file(os.path.join(folder, "build", "irqtest.txt"), board.assemble(fp.read(), 65536))
         with open(os.path.join(folder, "build", "iotest.asm"), "w") as fp:
-            fp.write(build.iotest_source(95, 13400, 3, FILL, ROUNDS))
+            fp.write(build.iotest_source(95, 13400, 3, FILL, ROUNDS, JOBS))
         build.assemble(os.path.join(folder, "build", "iotest.asm"), os.path.join(folder, "build", "iotest"))
         plain = {b: compile_bench(folder, b, "cputest_memory_bus.v")
                  for b in ("tb_cputest", "tb_ramtest", "tb_irqtest")}
@@ -590,6 +607,9 @@ def main():
         jobs += [("tb_link", lambda b=b: tb_link(folder, b, vectors, -1)) for b in ("cputest", "sst")]
         jobs += [("tb_link", lambda n=n: tb_link(folder, CPU_DEFECTS[n][0], vectors, n))
                  for n in range(len(CPU_DEFECTS))]
+        jobs = [job for job in jobs if "".join(sys.argv[2:]) in job[0]]
+        if not jobs:
+            sys.exit("no bench has such a name")
         failed = 0
         with Pool(8) as pool:
             for (name, _), (ok, note) in zip(jobs, pool.map(lambda j: j[1](), jobs)):

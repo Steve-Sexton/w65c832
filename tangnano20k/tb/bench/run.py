@@ -55,10 +55,11 @@ TB = os.path.dirname(BENCH)
 HERE = os.path.dirname(TB)
 REPO = os.path.dirname(HERE)
 WORK = os.path.join(TB, "build", "bench")
-sys.path[:0] = [HERE, TB, os.path.join(REPO, "tools")]
+sys.path[:0] = [HERE, TB, os.path.join(REPO, "tools"), os.path.join(HERE, "tools")]
 import build  # noqa: E402  (puts the OSS CAD Suite on the PATH)
 import divide_constant  # noqa: E402
 import lcd_models  # noqa: E402
+import math_asm  # noqa: E402
 import run_cpu_tests  # noqa: E402
 
 GXX = os.environ.get("SST_GXX", r"C:\altera_lite\25.1std\questa_fse\gcc-7.4.0-mingw64vc16\bin\g++.exe")
@@ -474,6 +475,8 @@ def run(name, program, exe, options, wait, profile):
         run_cpu_tests.write(os.path.join(work, file), "".join("%02x\n" % b for b in data))
     with open(os.path.join(work, "sd.bin"), "wb") as fp:
         fp.write(program.sd)
+    if "MATH_UNIT" in options:
+        math_asm.main(["--init", work])         # the library of the math unit
     more = dict(program.more, bit=options["BENCH_CLKS_PER_BIT"], wait=2 + wait, trace=int(profile), strict=int("SD_SECTORS" in options))
     began = time.time()
     result = subprocess.run([exe] + ["%s=%s" % item for item in more.items()], cwd=work, capture_output=True, text=True)

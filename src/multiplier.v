@@ -13,8 +13,12 @@
 // before the third clock after the one in which the write began. A bus with two clocks for
 // an access and one clock after it always does this.
 //
-// It is made of LUTs and not of the multiplier blocks of the FPGA, because nextpnr does
-// not check the time of a path through those blocks.
+// There are two versions with the same rule:
+//   without a define     made of LUTs. For all FPGAs. The tools check its time
+//   MULTIPLIER_BLOCK     one multiplier block of the Gowin FPGA (MULT36X36). About 1,900 LUTs less.
+//                        nextpnr does not check the time from a and b through the block to product.
+//                        A read that obeys the rule above gives this path two clocks: 29.6 ns at
+//                        67.5 MHz. On the board one clock was enough (docs/testing.md, dsptest)
 module multiplier
 (
   input            clk,
@@ -44,6 +48,15 @@ always @(posedge clk)
       7: b[31:24] <= data_in;
     endcase
 
+`ifdef MULTIPLIER_BLOCK
+
+// Only a, b and product are at this path, and no other logic. In the clock after a write product
+// can have any value. One clock later it takes the right one, still before the first read.
+reg [63:0] product = 0;
+always @(posedge clk) product <= a * b;
+
+`else
+
 // a times 2, 4 and 8 bits. Each sum has room for its largest value.
 function [33:0] times_2(input [31:0] a, input [1:0] b);
   times_2 = { 2'd0, b[0] ? a : 32'd0 } + { 1'd0, b[1] ? a : 32'd0, 1'd0 };
@@ -71,6 +84,8 @@ always @(posedge clk) begin
   part_3 <= times_8(a, b[31:24]);
   product <= { 24'd0, part_0 } + { 16'd0, part_1, 8'd0 } + { 8'd0, part_2, 16'd0 } + { part_3, 24'd0 };
 end
+
+`endif
 
 wire [31:0] word = address[3] ? (address[2] ? product[63:32] : product[31:0]) : address[2] ? b : a;
 assign data_out = address[1] ? (address[0] ? word[31:24] : word[23:16]) : address[0] ? word[15:8] : word[7:0];

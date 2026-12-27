@@ -7,11 +7,13 @@
 ;; The color LED is blue while the tests run. After them it is green when all
 ;; passed, and blinks red when one failed.
 ;; Ctrl-S reads the SD card. Ctrl-B receives up to 3072 bytes without an echo and
-;; prints their number and a checksum.
+;; prints their number and a checksum. Ctrl-A calculates with the math unit and the
+;; multiplier, with numbers that came with Ctrl-B (see math_test).
 ;;
 ;; The program is longer than 1 KB, so it also needs the whole 4 KB ROM.
 
 .65832
+.include "tangnano20k/tools/math_library.inc"
 
 ;; Peripherals (upstream memory map, bank 2).
 BUTTON        equ 0x8000
@@ -30,6 +32,20 @@ UART_RX_READY equ 2
 UART_SENDING  equ 5     ; 0 when all bytes have left the pin, with and without a send buffer
 SD_KEY        equ 0x13  ; received byte that reads the SD card (Ctrl-S)
 BYTES_KEY     equ 0x02  ; received byte that starts the receive test (Ctrl-B)
+MATH_KEY      equ 0x01  ; received byte that starts the math test (Ctrl-A)
+MU_DATA       equ 0x8030  ; the math unit, see docs/math-unit.md
+MU_STATUS     equ 0x8034
+MU_CONTROL    equ 0x8038
+MU_REG        equ 0x8039
+MU_LIB        equ 0x803b
+MU_AUTO_PC    equ 0x803c
+MU_PROGRAM    equ 0x803d
+MU_PADDR      equ 0x803e
+MU_ID         equ 0x803f
+MUL_A         equ 0x20    ; the multiplier, with D = 0x8000
+MUL_B         equ 0x24
+MUL_P         equ 0x28
+MUL_STEPS     equ 256     ; as in tools/selftest_board.py
 
 ;; Direct page variables (RAM bank 0), 4 bytes each.
 CRC   equ 0x10
@@ -45,6 +61,18 @@ RT_T    equ 0x34
 RT_MASK equ 0x38
 RT_BAD  equ 0x3c
 BYTES   equ 0x40
+M_ROUND equ 0x44
+M_BAD   equ 0x48        ; wrong numbers
+M_STATE equ 0x4c        ; all STATUS bytes with OR, then the ID
+
+;; Numbers of the math test. The PC sends them with Ctrl-B.
+M_IN     equ 0x0400     ; how many rounds
+M_ANGLES equ 0x0404
+M_MOVE   equ 0x0410
+M_VIEW   equ 0x041c
+M_POINTS equ 0x0428     ; 64 points of 12 bytes
+M_SIZE   equ 768        ; of the points, and of the results
+M_OUT    equ 0x0800     ; results of the first round: 64 x 3 numbers, then a product of 64 bits
 
 ;; One pass of delay_x is 45 clocks at 67.5 MHz: 44 steps, and 1 wait clock for UART_CTL.
 TICK_DELAY equ 321000     ; about 0.21 s per LED step
@@ -386,8 +414,13 @@ delay_x:
   jmp delay_x_none
 delay_x_not_sd:
   cmp.b #BYTES_KEY
-  bne delay_x_echo
+  bne delay_x_not_bytes
   jsr receive
+  jmp delay_x_none
+delay_x_not_bytes:
+  cmp.b #MATH_KEY
+  bne delay_x_echo
+  jsr math_test
   jmp delay_x_none
 delay_x_echo:
   jsr putc
@@ -526,6 +559,243 @@ receive_print:
   plp
   rts
 
+;; Math test. Each round calculates the same: a matrix from 3 angles, the places of 64 points, and
+;; a chain of products. The first round stores its results. The other rounds compare with them, so
+;; one wrong bit in any round shows. Then it prints the results of the first round, 8 numbers in a
+;; line, the number of rounds, the number of wrong numbers, STATUS and ID. At the end it writes and
+;; reads the user page of the program memory, and prints a checksum of the library.
+math_test:
+  php
+  rep #0x30
+  phx
+  sei                    ; an interrupt of the unit only ends WAI
+  lda.l #0
+  sta M_ROUND
+  sta M_BAD
+  sta M_STATE
+  sep #0x20
+  lda.b #0x46
+  sta MU_STATUS          ; DONE, OVERFLOW and ERROR = 0
+  rep #0x20
+math_round:
+  jsr math_one
+  inc M_ROUND
+  lda M_ROUND
+  cmp M_IN
+  bne math_round
+  sep #0x20
+  lda MU_ID
+  sta M_STATE + 1
+
+  ;; The user page: what the RAM has from 0x0400 to 0x07ff.
+  stz MU_CONTROL
+  stz MU_PADDR
+  ldx.l #0
+math_write:
+  lda 0x0400, x
+  sta MU_PROGRAM
+  inx
+  cpx.l #1024
+  bne math_write
+  stz MU_PADDR
+  ldx.l #0
+math_read:
+  lda MU_PROGRAM
+  cmp 0x0400, x
+  beq math_byte_good
+  rep #0x20
+  inc M_BAD
+  sep #0x20
+math_byte_good:
+  inx
+  cpx.l #1024
+  bne math_read
+  rep #0x20
+
+  ldx.l #s_math - strings
+  jsr puts
+  jsr newline
+  ldx.l #0
+math_print:
+  lda M_OUT, x
+  jsr puthex32
+  inx
+  inx
+  inx
+  inx
+  txa
+  and.l #31
+  bne math_same_line
+  jsr newline
+math_same_line:
+  cpx.l #M_SIZE + 8
+  bne math_print
+  jsr newline
+  ldx.l #s_rounds - strings
+  jsr puts
+  lda M_ROUND
+  jsr puthex32
+  ldx.l #s_wrong - strings
+  jsr puts
+  lda M_BAD
+  jsr puthex32
+  ldx.l #s_state - strings
+  jsr puts
+  lda M_STATE
+  jsr puthex32
+  jsr newline
+
+  ;; The library: to 0x0400, then the checksum of the receive test.
+  sep #0x20
+  lda.b #0x40
+  sta MU_CONTROL
+  stz MU_PADDR
+  ldx.l #0
+math_library:
+  lda MU_PROGRAM
+  sta 0x0400, x
+  inx
+  cpx.l #1024
+  bne math_library
+  stz MU_CONTROL
+  rep #0x20
+  jmp receive_end        ; prints, and takes X and the flags from the stack
+
+;; One round. In odd rounds the CPU sleeps until the interrupt of the unit. In even rounds it reads
+;; the result at once, and the unit makes it wait.
+math_one:
+  sep #0x20
+  stz MU_CONTROL
+  stz MU_REG
+  rep #0x20
+  lda M_ANGLES
+  sta MU_DATA
+  lda M_ANGLES + 4
+  sta MU_DATA
+  lda M_ANGLES + 8
+  sta MU_DATA
+  sep #0x20
+  lda.b #MATH_ROT
+  sta MU_LIB
+  lda.b #6
+  sta MU_REG             ; waits for the end of rot
+  rep #0x20
+  lda M_MOVE
+  sta MU_DATA
+  sep #0x20
+  lda.b #10
+  sta MU_REG
+  rep #0x20
+  lda M_MOVE + 4
+  sta MU_DATA
+  sep #0x20
+  lda.b #14
+  sta MU_REG
+  rep #0x20
+  lda M_MOVE + 8
+  sta MU_DATA
+  sep #0x20
+  lda.b #29
+  sta MU_REG
+  rep #0x20
+  lda M_VIEW
+  sta MU_DATA
+  lda M_VIEW + 4
+  sta MU_DATA
+  lda M_VIEW + 8
+  sta MU_DATA
+  sep #0x20
+  stz MU_REG
+  lda.b #MATH_PROJECT
+  sta MU_AUTO_PC
+  lda.b #0xe2            ; the write of r2 starts project. Interrupt on
+  sta MU_CONTROL
+  rep #0x20
+  ldx.l #0
+math_point:
+  lda M_POINTS, x
+  sta MU_DATA
+  lda M_POINTS + 4, x
+  sta MU_DATA
+  lda M_POINTS + 8, x
+  sta MU_DATA
+  lda M_ROUND
+  lsr
+  bcc math_no_sleep
+math_sleep:
+  wai
+  bit MU_STATUS          ; V = DONE
+  bvc math_sleep
+math_no_sleep:
+  lda MU_DATA
+  jsr math_result
+  lda MU_DATA
+  jsr math_result
+  lda MU_DATA
+  jsr math_result
+  sep #0x20
+  lda MU_STATUS
+  tsb M_STATE
+  rep #0x20
+  cpx.l #M_SIZE
+  bne math_point
+  sep #0x20
+  stz MU_CONTROL
+  rep #0x20
+
+  ;; The multiplier. Each product makes the next operands. With D = 0x8000 a read comes as soon as
+  ;; possible after the write. The last part writes the low byte of an operand and reads the top byte
+  ;; of the product at once: this is the longest way through the multiplier in the shortest time.
+  lda.l #0x8000
+  tcd
+  lda M_POINTS
+  sta MUL_A
+  lda M_POINTS + 4
+  sta MUL_B
+  ldy.l #MUL_STEPS
+math_multiply:
+  lda MUL_P
+  clc
+  adc.l #0x9e3779b9
+  sta MUL_A              ; A = low half + a constant
+  lda MUL_P
+  eor MUL_P + 4
+  sta MUL_B              ; B = low half ^ high half
+  sep #0x20
+  lda MUL_P + 7
+  sta MUL_A
+  eor MUL_P + 7
+  sta MUL_B
+  eor MUL_P + 7
+  sta MUL_A + 1
+  rep #0x20
+  dey
+  bne math_multiply
+  ldx MUL_P
+  ldy MUL_P + 4
+  lda.l #0
+  tcd
+  phy
+  txa
+  ldx.l #M_SIZE
+  jsr math_result
+  pla
+;; Store A as the result at X in the first round, or compare. X goes to the next one.
+math_result:
+  ldy M_ROUND
+  bne math_compare
+  sta M_OUT, x
+math_compare:
+  cmp M_OUT, x
+  beq math_result_good
+  inc M_BAD
+math_result_good:
+  inx
+  inx
+  inx
+  inx
+  rts
+
 ;; Print CR LF, wait until the line has left the pin, then pause. So no burst on the
 ;; wire is longer than one line, also with a send buffer. Received bytes are echoed
 ;; during the pause. Call with M=0.
@@ -637,6 +907,14 @@ s_sum:
   .asciiz " sum "
 s_loads:
   .asciiz " loads "
+s_math:
+  .asciiz "math"
+s_rounds:
+  .asciiz "rounds "
+s_wrong:
+  .asciiz " wrong "
+s_state:
+  .asciiz " state "
 s_exp:
   .asciiz " exp "
 s_pass:

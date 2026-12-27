@@ -4,6 +4,10 @@
 // The product here is the sum of A times each byte of B, in its place. That times_8 of the
 // source is A times a byte is proven in fv_times_8.vh, once for all four. The simulation compares
 // with the operator * of the simulator.
+//
+// With MULTIPLIER_BLOCK the product is that of the operands one clock before, by the operator * of
+// the source. The FPGA needs two clocks for it: fv_peripherals.vh proves that the operands are
+// the same in both clocks before a read of the product.
 reg [31:0] f_a = 0, f_b = 0;                // the operands that were written
 reg [31:0] f_a1 = 0, f_b1 = 0;              // the operands one clock before
 reg [31:0] f_a2 = 0, f_b2 = 0;              // two clocks before
@@ -19,7 +23,9 @@ end
 function [63:0] f_sum(input [39:0] p0, input [39:0] p1, input [39:0] p2, input [39:0] p3);
   f_sum = { 24'd0, p0 } + { 16'd0, p1, 8'd0 } + { 8'd0, p2, 16'd0 } + { p3, 24'd0 };
 endfunction
-`ifdef FV_SIM
+`ifdef MULTIPLIER_BLOCK
+wire [63:0] f_product = { 32'd0, f_a1 } * { 32'd0, f_b1 };
+`elsif FV_SIM
 wire [63:0] f_product = { 32'd0, f_a2 } * { 32'd0, f_b2 };
 `else
 wire [63:0] f_product = f_sum(times_8(f_a2, f_b2[7:0]), times_8(f_a2, f_b2[15:8]),
@@ -37,7 +43,9 @@ wire [31:0] f_operand = address[2] ? f_b : f_a;
   `COVER(mul_write_after_change, a != f_a1 && write && !address[3])
   // ---- relations for the induction ----
   `LINK(L_mul_operands, a == f_a && b == f_b)
-`ifndef FV_SIM
+`ifdef MULTIPLIER_BLOCK
+`elsif FV_SIM
+`else
   `LINK(L_mul_parts, part_0 == times_8(f_a1, f_b1[7:0]) && part_1 == times_8(f_a1, f_b1[15:8]) &&
                      part_2 == times_8(f_a1, f_b1[23:16]) && part_3 == times_8(f_a1, f_b1[31:24]))
 `endif

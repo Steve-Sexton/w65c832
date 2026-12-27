@@ -44,7 +44,11 @@ module math_unit
   // Clocks from the registers a and b through the multiplier blocks to product, 2 or more.
   // nextpnr does not check the time of this path.
   parameter MUL_CLOCKS = 3,
-  parameter TIME_BITS = 20                      // a program can use 2^TIME_BITS clocks, less 1
+  parameter TIME_BITS = 20,                     // a program can use 2^TIME_BITS clocks, less 1
+  // 1: the decoding of address for halt has a register. halt is then 0 in the first clock of an
+  // access and the same in all others. The CPU does not look at it in the first clock of an I/O
+  // access. address must not change in an access. For 67.5 MHz.
+  parameter HALT_REGISTER = 0
 )
 (
   input            clk,
@@ -87,7 +91,9 @@ wire idle = !busy && busy_last == 0;
 wire never_waits = address[3:2] == 1 || address == ID;
 wire act = enable && !taken && (never_waits || idle);
 wire put = act && write_enable;
-assign halt = enable && !taken && !never_waits && !idle;
+reg can_wait = 0;                   // for HALT_REGISTER: the access can wait, one clock later
+always @(posedge clk) can_wait <= enable && !never_waits;
+assign halt = enable && !taken && (HALT_REGISTER ? can_wait : !never_waits) && !idle;
 assign irq = done && irq_on;
 
 wire put_register = put && address == DATA_3;

@@ -9,14 +9,14 @@
   python build.py cputest:2     another placement (seed 2), build/cputest_2.fs
   python build.py clean         delete everything that builds and tests made
 
-  system   the whole design with asm/selftest.asm in ROM
+  system   the whole design with asm/selftest.asm in ROM, and with the math unit
   cputest  the CPU with 64 KB of RAM, for whole test programs
   sst      the CPU for single instruction test vectors
   iotest   the whole design with an SD card model, SPI loops and a speaker
            counter inside the FPGA
   cardtest the system design with asm/cardtest.asm in ROM: it reads a real SD card
            (tools/card_board.py). Only by name
-  prime    the system design with ../demos/prime/prime.asm in ROM. Only by name
+  prime    the system design with ../demos/prime/prime.asm in ROM, but without the math unit. Only by name
   dsptest  multiplier blocks and one port block RAM at 27, 40.5, 54 and 67.5 MHz. No CPU. 4 files,
            build/dsptest_<clock>MHz.fs, with the same placement (tools/dsptest_board.py). Only by name
   hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, with
@@ -46,27 +46,28 @@ CPU = ["../src/" + f for f in ("w65c832.v", "addressing_mode.v", "reg_mode.v")]
 SYSTEM = ["../src/" + f for f in ("memory_bus.v", "peripherals.v", "ram.v", "rom.v",
                                   "sd_card.v", "sd_cache.v", "spi.v", "uart.v", "uart_buffer.v",
                                   "multiplier.v")]
+MATH = ["../src/math_unit.v"]
 VIDEO = ["rtl/video/" + f for f in ("hdmi_phy.v", "tmds_encoder.v", "vid_dpram.v", "video_clocks.v",
                                     "text_core.v", "video_timing.v")]
 BOARD = ["rtl/tang20k_system.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]
 BUILDS = {
-    "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v"] + BOARD + SYSTEM),
-    "cardtest": ("tang20k_top", "tang20k.cst", ["build/cardtest_top.v"] + BOARD + SYSTEM),
+    "system": ("tang20k_top", "tang20k.cst", ["rtl/tang20k_top.v"] + BOARD + SYSTEM + MATH),
+    "cardtest": ("tang20k_top", "tang20k.cst", ["build/cardtest_top.v"] + BOARD + SYSTEM + MATH),
     "prime": ("tang20k_top", "tang20k.cst", ["build/prime_top.v"] + BOARD + SYSTEM),
     "cputest": ("cputest_top", "cputest.cst",
                 ["rtl/cputest_top.v", "rtl/cputest_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "sst": ("cputest_top", "cputest.cst",
             ["rtl/cputest_top.v", "rtl/sst_memory_bus.v", "rtl/serial.v", "rtl/ws2812.v"]),
     "iotest": ("iotest_top", "tang20k.cst",
-               ["rtl/iotest_top.v"] + BOARD + SYSTEM),
+               ["rtl/iotest_top.v"] + BOARD + SYSTEM + MATH),
     "hdmitest": ("hdmi_test_top", "hdmi_test.cst", ["rtl/hdmi_test_top.v", "rtl/screen_place.v"] + VIDEO),
     "monitor": ("monitor_top", "monitor.cst",
                 ["rtl/monitor_%s.v" % f for f in (
                     "top", "system", "control", "values", "paint", "lines", "disasm", "history", "link", "text", "copy",
                     "window", "memory_bus")]
                 + ["rtl/screen_place.v", "rtl/lcd_text.v", "rtl/lcd_ssd1331.v", "rtl/buttons.v", "rtl/serial.v", "rtl/ws2812.v"]
-                + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v", "math_unit.v")]
-                + VIDEO),
+                + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
+                + MATH + VIDEO),
     "dsptest": ("dsptest_top", "dsptest.cst",
                 ["rtl/dsptest_top.v", "rtl/dsptest_multiply.v", "rtl/dsptest_ram.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]),
 }
@@ -75,8 +76,8 @@ OTHER_ROM = {"cardtest": "asm/cardtest.asm", "prime": "../demos/prime/prime.asm"
 DEFAULT = ["system", "cputest", "sst", "iotest"]
 NO_CPU = ["hdmitest", "dsptest"]
 SCREEN = ["hdmitest", "monitor"]
-# The write mode of the dual port block RAMs in these designs: 2, read before write. With mode 0,
-# which yosys uses for a port that reads and writes, the RAM of monitor lost a bit on the board
+# The write mode of the dual port block RAMs in these designs, and in those with the math unit: 2,
+# read before write. With mode 0, which yosys uses for a port that reads and writes, the RAM of monitor lost a bit on the board
 # (../docs/fpga-memory.md). yosys does not use mode 2, because the Gowin guide UG285 says that
 # dual port blocks of this chip do not support it. While a port writes, its output is then the
 # old byte. No part of these designs uses that output.
@@ -87,9 +88,14 @@ DEFINES = "-DTANG_NANO -DRGB_LED"
 CPU_CLOCK = 67500000
 # SD_SECTORS: src/sd_cache.v keeps 4 sectors of the SD card. They fit in one block RAM.
 # UART_BUFFER: the bytes that can wait for the serial port, also one block RAM.
-# MULTIPLIER: 32 x 32 bits, made of LUTs.
+# MULTIPLIER: 32 x 32 bits, made of LUTs. With MULTIPLIER_BLOCK it is a multiplier block of the FPGA.
+# MATH_UNIT: the math unit. main() makes its library, build/math_init.vh.
+# prime does not use the unit. It stays as it was when it ran on the board: without the unit, and with the
+# multiplier made of LUTs.
 FAST = " -DRAW_CLK_HZ=%d -DSD_SECTORS=4 -DUART_BUFFER=2048 -DMULTIPLIER" % CPU_CLOCK
-MORE_DEFINES = {"monitor": " -DDEBUG_PORT -DMATH_UNIT -Ibuild", "system": FAST, "cardtest": FAST, "prime": FAST, "iotest": FAST}
+WITH_MATH = " -DMATH_UNIT -Ibuild"
+FAST_MATH = FAST + " -DMULTIPLIER_BLOCK" + WITH_MATH
+MORE_DEFINES = {"monitor": " -DDEBUG_PORT" + WITH_MATH, "system": FAST_MATH, "cardtest": FAST_MATH, "prime": FAST, "iotest": FAST_MATH}
 # The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
 # Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.
 CHECKED = {"system": [CPU_CLOCK / 1e6], "cardtest": [CPU_CLOCK / 1e6], "prime": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6],
@@ -111,7 +117,7 @@ def assemble(source, out, limit=4096):
     naken = os.environ.get("NAKEN_ASM") or shutil.which("naken_asm")
     if not naken:
         raise RuntimeError("naken_asm not found: put it on PATH or set NAKEN_ASM")
-    text = tool(naken, "-l", "-type", "bin", "-o", out + ".bin", source)
+    text = tool(naken, "-I..", "-l", "-type", "bin", "-o", out + ".bin", source)
     with open(os.path.join(HERE, out + ".bin"), "rb") as fp:
         code = fp.read()
     if "rror" in text or not 0 < len(code) <= limit:
@@ -133,10 +139,10 @@ def memory_blocks(base):
             fp.write("".join("%02x\n" % b for b in memory[block * 2048:block * 2048 + 2048]))
 
 
-def iotest_source(first_note=60, note_wait=120000, sectors=17, fill=2300, rounds=20000):
+def iotest_source(first_note=60, note_wait=120000, sectors=17, fill=2300, rounds=20000, jobs=20000):
     with open(os.path.join(HERE, "asm", "iotest.asm")) as fp:
         text = fp.read()
-    for name, value in (("FIRST_NOTE", first_note), ("NOTE_WAIT", note_wait), ("SECTORS", sectors), ("FILL", fill), ("ROUNDS", rounds)):
+    for name, value in (("FIRST_NOTE", first_note), ("NOTE_WAIT", note_wait), ("SECTORS", sectors), ("FILL", fill), ("ROUNDS", rounds), ("JOBS", jobs)):
         text = text.replace("#" + name, "#%d" % value)
     return text
 
@@ -205,16 +211,16 @@ def build(name):
         note = ", ROM %d bytes" % assemble("build/iotest.asm", "build/iotest")
     if name == "monitor":
         tool(sys.executable, "tools/disasm_table.py")
-        tool(sys.executable, "tools/math_asm.py", "--init", "build")     # the library of the math unit
         assemble("asm/monitor_demo.asm", "build/monitor_demo", 0xC000)
         memory_blocks("build/monitor_demo")
     if name not in NO_CPU:
         sources = sources + CPU
     clocks = pins.replace(".cst", ".sdc")
+    checked = name in SCREEN or MATH[0] in sources
     tool("yosys", "-q", "-l", base + ".ylog", "-p",
          "read_verilog -defer %s -I../src %s; synth_gowin -top %s -family gw2a; %swrite_json %s.json"
-         % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources), top, WRITE_MODE if name in SCREEN else "", base))
-    if name in SCREEN:
+         % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources), top, WRITE_MODE if checked else "", base))
+    if checked:
         note += ", " + tool(sys.executable, "tb/check_netlist.py", base + ".json").strip()
     if name == "dsptest":
         note += ", " + tool(sys.executable, "tb/check_dsptest.py", base + ".json").strip()
@@ -252,6 +258,8 @@ def main():
     os.makedirs(os.path.join(HERE, "build"), exist_ok=True)
     if set(n.partition(":")[0] for n in names) & set(SCREEN):
         tool(sys.executable, "tools/layout.py")
+    if any(MATH[0] in BUILDS[n.partition(":")[0]][2] for n in names):
+        tool(sys.executable, "tools/math_asm.py", "--init", "build")     # one time, before the threads
     failed = 0
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for name, job in [(n, pool.submit(build, n)) for n in names]:

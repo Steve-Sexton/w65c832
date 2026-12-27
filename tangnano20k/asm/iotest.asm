@@ -1,8 +1,9 @@
 ;; Test of the parts around the CPU, for the iotest build (rtl/iotest_top.v).
 ;; Prints values; tools/iotest_board.py knows what they must be.
-;; FIRST_NOTE, NOTE_WAIT, SECTORS, FILL and ROUNDS are filled in by the tool.
+;; FIRST_NOTE, NOTE_WAIT, SECTORS, FILL, ROUNDS and JOBS are filled in by the tool.
 
 .65832
+.include "tangnano20k/tools/math_library.inc"
 
 PORT0     equ 0x8008
 PORT1     equ 0x800a
@@ -27,6 +28,15 @@ LED_DIM   equ 0x10
 MUL_A     equ 0x20
 MUL_B     equ 0x24
 MUL_P     equ 0x28
+;; The math unit, see docs/math-unit.md.
+MU_DATA    equ 0x8030
+MU_STATUS  equ 0x8034
+MU_CONTROL equ 0x8038
+MU_REG     equ 0x8039
+MU_START   equ 0x803a
+MU_LIB     equ 0x803b
+MU_PROGRAM equ 0x803d
+MU_PADDR   equ 0x803e
 
 SUM    equ 0x10
 VALUE  equ 0x14
@@ -43,6 +53,12 @@ S_X    equ 0x32          ; after a push of X
 FAILED equ 0x34          ; not 0: the program saw an error
 RGB    equ 0x38          ; color to set: blue, green, red, 0
 FRAME  equ 0x3c          ; frame counter of the color LED at the last write
+PINS   equ 0x40          ; interrupts of the pin that the handler saw
+UNITS  equ 0x41          ; interrupts of the math unit that the handler saw
+AFTER  equ 0x42          ; STATUS and CONTROL of the unit after the second reset
+ST_A   equ 0x44          ; the numbers of the math test go around in these three
+ST_B   equ 0x48
+ST_C   equ 0x4c
 
 .org 0x4000
 start:
@@ -426,12 +442,199 @@ mul_round:
   ldx VALUE
   jsr hexline
 
+  ;; Math unit. Each job makes the numbers of the next one: 3 angles to a matrix, then one point.
+  ;; During rot the CPU uses the multiplier. tools/iotest_board.py has the same jobs in Python.
+  rep #0x20
+  lda.l #0x12345678
+  sta ST_A
+  lda.l #0x9abcdef1
+  sta ST_B
+  lda.l #0x2468ace3
+  sta ST_C
+  ldy.l #JOBS
+math_job:
+  sep #0x20
+  lda.b #0x46
+  sta MU_STATUS          ; DONE, OVERFLOW, ERROR = 0
+  stz MU_CONTROL
+  stz MU_REG
+  rep #0x20
+  lda ST_A
+  sta MU_DATA
+  lda ST_B
+  sta MU_DATA
+  lda ST_C
+  sta MU_DATA
+  sep #0x20
+  lda.b #MATH_ROT
+  sta MU_LIB
+  rep #0x20
+  lda ST_A               ; the unit works now
+  sta 0x8020
+  lda ST_B
+  sta 0x8024
+  lda 0x802a             ; the 32 bits in the middle
+  pha
+  sep #0x20
+  lda.b #6
+  sta MU_REG             ; waits for the end of rot. Then the move and the view
+  rep #0x20
+  lda.l #0x00003000
+  sta MU_DATA
+  sep #0x20
+  lda.b #10
+  sta MU_REG
+  rep #0x20
+  lda.l #0xffffe000
+  sta MU_DATA
+  sep #0x20
+  lda.b #14
+  sta MU_REG
+  rep #0x20
+  lda.l #0x00050000
+  sta MU_DATA
+  sep #0x20
+  lda.b #29
+  sta MU_REG
+  rep #0x20
+  lda.l #0x003c0000
+  sta MU_DATA
+  lda.l #0x00300000
+  sta MU_DATA
+  lda.l #0x00200000
+  sta MU_DATA
+  sep #0x20
+  stz MU_REG
+  lda.b #0x20
+  sta MU_CONTROL         ; interrupt on, for WAI
+  rep #0x20
+  lda ST_A
+  and.l #0xffff
+  sta MU_DATA
+  lda ST_B
+  and.l #0xffff
+  sta MU_DATA
+  lda ST_C
+  and.l #0xffff
+  sta MU_DATA
+  sep #0x20
+  lda.b #MATH_PROJECT
+  sta MU_LIB
+math_sleep:
+  wai                    ; I is 1: no handler
+  bit MU_STATUS          ; V = DONE
+  bvc math_sleep
+  rep #0x20
+  lda MU_DATA
+  eor ST_B
+  sta ST_A               ; A = place x ^ B
+  lda MU_DATA
+  clc
+  adc ST_C
+  sta ST_B               ; B = place y + C
+  pla
+  eor MU_DATA
+  sta ST_C               ; C = depth ^ product
+  dey
+  beq math_jobs_end
+  jmp math_job
+math_jobs_end:
+  sep #0x20
+  ldx.l #s_math - strings
+  jsr puts
+  ldx ST_A
+  jsr hex32
+  ldx ST_B
+  jsr hex32
+  ldx ST_C
+  jsr hexline
+
+  ;; The interrupt of the unit and the one of the pin have the same handler. Each group shows how
+  ;; often the CPU entered it, and how often it saw the pin and the unit.
+  ldx.l #s_irqs - strings
+  jsr puts
+  lda.b #0x46
+  sta MU_STATUS
+  jsr math_counts
+  ;; 1. only the unit
+  cli
+  jsr math_start_rot
+  ldy.l #200
+irqs_wait:
+  dey
+  bne irqs_wait
+  jsr math_show
+  ;; 2. both wait when the CPU looks
+  jsr math_start_rot
+  lda.b #8
+  sta PORT1
+  ldy.l #200
+irqs_both:
+  dey
+  bne irqs_both
+  cli
+  nop
+  nop
+  jsr math_show
+  ;; 3. the pin while the unit works. Then the CPU waits for the unit, and its interrupt comes
+  cli
+  jsr math_start_rot
+  lda.b #8
+  sta PORT1
+  nop
+  nop
+  nop
+  nop
+  nop
+  nop                    ; the CPU enters the handler here
+  lda MU_DATA + 3
+  nop
+  nop
+  jsr math_show
+  jsr newline
+
+  ;; The unit runs a program with no end when the second reset comes. The reset must stop it.
+  stz MU_CONTROL
+  stz MU_PADDR
+  lda.b #12              ; JMP 0
+  sta MU_PROGRAM
+  stz MU_PROGRAM
+  stz MU_PROGRAM
+  stz MU_PROGRAM
+  lda.b #0x20
+  sta MU_CONTROL
+  stz MU_START
+
   ldx.l #s_boot - strings
   jsr puts
   lda.b #2
   sta PORT1              ; reset, then start from the SD card
 hang:
   jmp hang
+
+;; Start rot, with the interrupt on: 500 clocks.
+math_start_rot:
+  lda.b #0x20
+  sta MU_CONTROL
+  lda.b #MATH_ROT
+  sta MU_LIB
+  rts
+
+math_show:
+  sei
+  lda COUNT
+  jsr hex8
+  lda PINS
+  jsr hex8
+  lda UNITS
+  jsr hex8
+  lda.b #' '
+  jsr putc
+math_counts:
+  stz COUNT
+  stz PINS
+  stz UNITS
+  rts
 
 ;; Wait until all bytes have left the serial port. Y = passes that this takes.
 sending:
@@ -779,6 +982,9 @@ s_sent:    .asciiz "sent "
 s_fill:    .asciiz "fill "
 s_waits:   .asciiz "waits "
 s_mul:     .asciiz "mul "
+s_math:    .asciiz "math "
+s_irqs:    .asciiz "irqs "
+s_after:   .asciiz "after "
 
 ;; One entry for each vector. The return address tells which one it was.
 .org 0x4e00
@@ -834,6 +1040,10 @@ s_mul:     .asciiz "mul "
 .org 0x4e80
 ;; JMP at 0x00c000 on the SD card comes here after the second reset.
 from_sd:
+  lda MU_STATUS
+  sta AFTER
+  lda MU_CONTROL
+  sta AFTER + 1
   lda.b #'S'
   jsr putc
   lda.b #'D'
@@ -855,6 +1065,13 @@ from_sd:
   sta PORT1
   lda.b #3
   sta SPI_DIV_1
+  ldx.l #s_after - strings
+  jsr puts
+  lda AFTER
+  jsr hex8
+  lda AFTER + 1
+  jsr hex8
+  jsr newline
   ;; The color LED: green when the program saw no error, else red.
   ldx.l #LED_DIM << 8
   lda FAILED
@@ -882,8 +1099,19 @@ vector:
   sep #0x20
   lda 1, s
   sta SEEN
+  lda PORT1
+  and.b #8
+  beq vector_not_pin
+  inc PINS
+vector_not_pin:
   lda.b #0
   sta PORT1
+  lda MU_STATUS          ; never waits, also when the unit works
+  and.b #0x40
+  beq vector_not_unit
+  sta MU_STATUS          ; DONE = 0: the request of the unit ends
+  inc UNITS
+vector_not_unit:
   inc COUNT
   pla
   pla

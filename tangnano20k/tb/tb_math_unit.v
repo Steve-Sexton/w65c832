@@ -32,6 +32,7 @@ always #5 clk = !clk;
 
 parameter MUL_CLOCKS = 3;
 parameter TIME_BITS = 20;
+parameter HALT_REGISTER = 0;
 
 reg        reset = 0, enable = 0, write_enable = 0;
 reg  [3:0] address = 0;
@@ -39,7 +40,7 @@ reg  [7:0] data_in = 0;
 wire [7:0] data_out;
 wire       halt, irq;
 
-math_unit #(.MUL_CLOCKS (MUL_CLOCKS), .TIME_BITS (TIME_BITS)) dut (
+math_unit #(.MUL_CLOCKS (MUL_CLOCKS), .TIME_BITS (TIME_BITS), .HALT_REGISTER (HALT_REGISTER)) dut (
   .clk (clk), .reset (reset), .enable (enable), .write_enable (write_enable), .address (address),
   .data_in (data_in), .data_out (data_out), .halt (halt), .irq (irq)
 );

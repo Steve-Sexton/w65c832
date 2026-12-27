@@ -195,6 +195,14 @@ DEFECTS = [
     ('peripherals_parts', 'peripherals.v', 'tx_busy || !tx_empty', '!tx_empty', ['P_read_800d_uart_ctrl']),
     ('peripherals_parts', 'peripherals.v', 'rx_ready, tx_full }', 'rx_ready, tx_busy }', ['P_read_800d_uart_ctrl']),
     ('peripherals_parts', 'peripherals.v', '.out    (tx_data)', '.out    ({ tx_data[0], tx_data[7:1] })', ['P_uart_frame_is_oldest_byte']),
+    # ---- multiplier with MULTIPLIER_BLOCK ----
+    ('multiplier_block', 'multiplier.v', "product <= a * b;", "product <= a * b & ~(64'd1 << 63);", ['P_mul_product']),
+    ('multiplier_block', 'multiplier.v', "product <= a * b;", "product <= { a * b };", ['P_mul_product']),
+    ('multiplier_block', 'multiplier.v', "address[2] ? b : a", "address[2] ? a : a", ['P_mul_operands_read_back']),
+    # The product is right in the simulation, but the path has only one clock.
+    ('peripherals_block', 'multiplier.v', "reg [31:0] b = 0;\n\nalways @(posedge clk)\n  if (reset) begin\n    a <= 0;\n    b <= 0;\n  end else if (write)",
+     "reg [31:0] b = 0;\nreg late = 0;\nalways @(posedge clk) late <= write;\nalways @(posedge clk)\n  if (reset) begin\n    a <= 0;\n"
+     "    b <= 0;\n  end else if (late)", ['P_mul_ready_at_first_read']),
     # ---- peripherals with MULTIPLIER ----
     ('peripherals_parts', 'peripherals.v', "multiplier_select = address[5:4] == 2'd2", "multiplier_select = address[5]", ['P_mul_registers']),
     ('peripherals_parts', 'peripherals.v', "if (multiplier_select) data_out", "if (multiplier_select && !address[0]) data_out", ['P_read_8020_multiplier']),

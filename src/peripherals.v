@@ -10,7 +10,8 @@
 module peripherals
 #(
   parameter CLOCK = 12000000,       // raw_clk in Hz, 12 MHz or more
-  parameter UART_CLKS_PER_BIT = 1250
+  parameter UART_CLKS_PER_BIT = 1250,
+  parameter MATH_HALT_REGISTER = 0  // see HALT_REGISTER in math_unit.v
 )
 (
   input enable,
@@ -147,7 +148,7 @@ multiplier multiplier_0
 wire math_select = address[5:4] == 2'd3;
 wire [7:0] math_data_out;
 
-math_unit math_unit_0
+math_unit #(.HALT_REGISTER (MATH_HALT_REGISTER)) math_unit_0
 (
   .clk          (raw_clk),
   .reset        (reset),

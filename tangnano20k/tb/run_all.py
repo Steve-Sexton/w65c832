@@ -54,6 +54,7 @@ def commands(vectors, archive):
         "math": [["tb/test_math.py"], ["tools/math_asm.py", "--check"]],
         "math-unit": [["tb/run_math_tb.py"]],
         "math-board": [["tb/run_math_board_tb.py"]],
+        "system": [["tb/run_system_tb.py"]],
     }
 
 

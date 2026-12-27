@@ -10,6 +10,8 @@
 //   rgb_led           color LED (WS2812), registers 0x8014 to 0x8016
 //   irq_n / nmi_n           interrupt requests on header pins 27 and 28, low =
 //                           request. The vectors are in bank 3, on the SD card.
+//                           The math unit (define MATH_UNIT) has the same IRQ. irq_n is a level,
+//                           so the handler looks at DONE of the unit, and no request is lost
 // The SPI, speaker and I/O pins are the ones of ../tangnano20k.cst, but
 // spi_clk_1 is on pin 72: the color LED has pin 79.
 module tang20k_system
@@ -67,6 +69,14 @@ assign led_n = ~{ ~sd_dat3, ioport };
 wire [23:0] rgb;
 ws2812 #(.CLOCK (CLOCK)) ws2812_0(.clk(clk), .rgb(rgb), .out(rgb_led));
 
+// The IRQ of the CPU: the pin, or the math unit.
+`ifdef MATH_UNIT
+wire math_irq;
+wire cpu_irq = irq_sync[1] || math_irq;
+`else
+wire cpu_irq = irq_sync[1];
+`endif
+
 w65c832 #(
   .ROM_FILE          (ROM_FILE),
   .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)
@@ -96,8 +106,11 @@ w65c832 #(
   .spi_mosi_1            (spi_mosi_1),
   .spi_miso_1            (spi_miso_1),
   .uart_tx_0             (uart_tx),
-  .irq                   (irq_sync[1]),
+  .irq                   (cpu_irq),
   .nmi                   (nmi_sync[1]),
+`ifdef MATH_UNIT
+  .math_irq              (math_irq),
+`endif
   .rgb                   (rgb),
   .uart_rx_0             (rx_sync[1])
 );

@@ -404,7 +404,8 @@ MODULES = {
                     [{"-DUART_BUFFER": size, "CPB": cpb, "ACCESS": access}
                      for size, cpb in ((4, 16), (16, 32), (2048, 16)) for access in (1, 2)]),
     "multiplier": (["peripherals.v", "spi.v", "uart.v", "multiplier.v"], [],
-                   [{"-DMULTIPLIER": 1, "ACCESS": access, "COUNT": 4000} for access in (1, 2)]),
+                   [{"-DMULTIPLIER": 1, "ACCESS": access, "COUNT": 4000} for access in (1, 2)]
+                   + [{"-DMULTIPLIER": 1, "-DMULTIPLIER_BLOCK": 1, "ACCESS": access, "COUNT": 4000} for access in (1, 2)]),
     "rom_ram": (["rom.v", "ram.v"], [], [{}]),
     "memory_bus": (["memory_bus.v", "peripherals.v", "ram.v", "rom.v", "sd_card.v", "spi.v", "uart.v"],
                    ["sd_card_model.v"], [{}]),
@@ -515,6 +516,16 @@ MODULE_MUTANTS = {
     "multiplier_operand_order": ("multiplier", "multiplier.v", "2: a[23:16] <= data_in;", "2: a[31:24] <= data_in;"),
     "multiplier_low_byte_clears": ("multiplier", "multiplier.v", "0: a[7:0]   <= data_in;", "0: a <= data_in;"),
     "multiplier_product_order": ("multiplier", "multiplier.v", "(address[2] ? product[63:32]", "(!address[2] ? product[63:32]"),
+    "multiplier_block_late": ("multiplier", "multiplier.v", "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
+                              "reg [63:0] product = 0, late = 0, later = 0;\n"
+                              "always @(posedge clk) { product, late, later } <= { late, later, { 32'd0, a } * b };"),
+    # All products are right in the simulation, but the path through the block has only one clock
+    "multiplier_block_one_clock": ("multiplier", "multiplier.v",
+                                   "reg [31:0] b = 0;\n\nalways @(posedge clk)\n  if (reset) begin\n    a <= 0;\n    b <= 0;\n  end else if (write)",
+                                   "reg [31:0] b = 0;\nreg late = 0;\nalways @(posedge clk) late <= write;\n`ifdef MULTIPLIER_BLOCK\nwire write_now = late;\n`else\nwire write_now = write;\n`endif\nalways @(posedge clk)\n  if (reset) begin\n    a <= 0;\n    b <= 0;\n  end else if (write_now)"),
+    "multiplier_block_top_bit": ("multiplier", "multiplier.v", "product <= a * b;", "product <= a * b & ~(64'd1 << 63);"),
+    "multiplier_block_sign": ("multiplier", "multiplier.v", "product <= a * b;", "product <= $signed(a) * $signed(b);"),
+    "multiplier_block_32_bits": ("multiplier", "multiplier.v", "product <= a * b;", "product <= { a * b };"),
     "multiplier_all_addresses": ("multiplier", "peripherals.v", "multiplier_select = address[5:4] == 2'd2;",
                                  "multiplier_select = address[5];"),
     "multiplier_no_reset": ("multiplier", "peripherals.v", "(\n  .clk      (raw_clk),\n  .reset    (reset),",

@@ -73,8 +73,10 @@ end
 
 `ifdef MULTIPLIER
 // ==== multiplier ====
-// fv_multiplier.vh proves that the product is that of the operands two clocks before. Here: a
-// read of the product never begins earlier, so it is the product of the operands now.
+// fv_multiplier.vh proves that the product is that of the operands two clocks before (one clock
+// with MULTIPLIER_BLOCK). Here: a read of the product never begins before the operands have been the
+// same for two clocks. So it is the product of the operands now, and the path through the multiplier
+// block always has two clocks.
 reg [63:0] r_operands = 0;                              // B, A
 reg [1:0] f_after_reset = 2;                            // clocks since a reset
 reg [1:0] r_age = 2;                                    // clocks since the operands changed
@@ -192,7 +194,7 @@ wire [17:0] f_two = 2 * f_run;          // two half periods, at a change
 `endif
 `ifdef MULTIPLIER
   if (f_was_read && f_ra[5:4] == 2'd2) `PROVE(P_read_8020_multiplier, f_good)
-  if (f_product_read) `PROVE(P_mul_ready_at_first_read, multiplier_0_s_operands == r_operands)
+  if (f_product_read) `PROVE(P_mul_ready_at_first_read, multiplier_0_s_operands == r_operands && multiplier_0_s_operands_1 == r_operands)
   `PROVE(P_mul_registers, multiplier_0_write == (write_enable && address[5:4] == 2'd2) && multiplier_0_address == address[3:0] &&
          multiplier_0_data_in == data_in && multiplier_0_reset == reset)
   `COVER(io_product_read, f_product_read && f_first && multiplier_0_s_product[63:32] != 0 && r_operands != 0)

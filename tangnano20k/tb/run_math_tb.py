@@ -10,7 +10,8 @@
    OVERFLOW, ERROR, RP and clocks.
 2. Bus port, as the CPU uses it: each kind of access at each clock around the start and the end of a
    program. Then random accesses. Compared: each byte, the clocks of each wait, each change of irq.
-3. The same bus port with the block RAM of the chip (math_sp.v), and with other MUL_CLOCKS and TIME_BITS.
+3. The same bus port with the block RAM of the chip (math_sp.v), with the register for halt of the system
+   design (HALT_REGISTER), and with other MUL_CLOCKS and TIME_BITS.
 4. Netlist: yosys must make one block RAM in the safe form and one multiplier block without registers.
 5. Planted defects: 1 and 2 must find each one.
 
@@ -48,8 +49,10 @@ CONTROL = ("END", "LOOP", "BF", "BNF", "JMP", "CNT", "CAL", "RET")
 CALCULATE = [number for name, (number, _) in math_asm.OPERATIONS.items() if name not in CONTROL]
 WRONG = (26, 27, 30, 31)
 
-# Folder: MUL_CLOCKS, TIME_BITS, defines. "chip" has the block RAM of the chip.
-MODELS = {"unit": (3, 20, []), "short": (4, 7, []), "two": (2, 9, []), "chip": (3, 20, ["-DSYNTHESIS"])}
+# Folder: MUL_CLOCKS, TIME_BITS, HALT_REGISTER, defines. "chip" has the block RAM of the chip, "system" has
+# the register for halt, as in the system design at 67.5 MHz. No access may need another number of clocks with it.
+MODELS = {"unit": (3, 20, 0, []), "short": (4, 7, 0, []), "two": (2, 9, 0, []), "chip": (3, 20, 0, ["-DSYNTHESIS"]),
+          "system": (3, 20, 1, [])}
 
 
 # ---- programs ----
@@ -421,7 +424,7 @@ def make_accesses(seed, steps, limit):
 
 def make(kind, seed, count, model, path):
     """The file with the records, and the changes of irq."""
-    clocks, bits, _ = MODELS[model]
+    clocks, bits, *_ = MODELS[model]
     for name in ("MUL", "MULU", "MACC"):    # the clocks of math_model.py are for MUL_CLOCKS = 3
         math_model.OPERATIONS[math_asm.OPERATIONS[name][0]] = (name, 3 + clocks)
     irqs = []
@@ -462,7 +465,7 @@ def simulate(command, path):
 def compile_unit(folder, model, change=None, icarus=False):
     """The bench with this model of MODELS. change: (text, damaged text). Returns the command."""
     os.makedirs(folder)
-    clocks, bits, defines = MODELS[model]
+    clocks, bits, register, defines = MODELS[model]
     with open(SOURCE) as fp:
         text = fp.read()
     if change:
@@ -477,7 +480,7 @@ def compile_unit(folder, model, change=None, icarus=False):
     files = ["tb_math_unit.v", "math_unit.v", *(["math_sp.v"] if defines else [])]
     icarus = icarus or not fast_build.has_msvc()
     place = "-Ptb_math_unit." if icarus else "-G"
-    values = [place + "MUL_CLOCKS=%d" % clocks, place + "TIME_BITS=%d" % bits]
+    values = [place + "MUL_CLOCKS=%d" % clocks, place + "TIME_BITS=%d" % bits, place + "HALT_REGISTER=%d" % register]
     if icarus:
         vvp = os.path.join(folder, "bench.vvp")
         run_tool(["iverilog", "-g2012", *values, *defines, "-s", "tb_math_unit", "-o", vvp, *files], folder)
@@ -536,11 +539,13 @@ def check_unit_netlist():
 # What is wrong, text, damaged text
 DEFECTS = [
     # bus
-    ("the write that starts a program waits for its end", "enable && !taken && !never_waits && !idle", "enable && !never_waits && !idle"),
+    ("the write that starts a program waits for its end", "assign halt = enable && !taken && (", "assign halt = enable && ("),
     ("a long access has its effect two times", "taken <= enable && (taken || act);", "taken <= 0;"),
     ("STATUS waits", "address[3:2] == 1 || address == ID", "address == ID"),
     ("ID waits", "address[3:2] == 1 || address == ID", "address[3:2] == 1"),
     ("a wait ends one clock too early for PROGRAM", "busy_last <= { busy_last[0], busy };", "busy_last <= { 1'b0, busy };"),
+    ("register for halt: it stays 0", "can_wait <= enable && !never_waits;", "can_wait <= 0;"),
+    ("register for halt: STATUS and ID wait", "can_wait <= enable && !never_waits;", "can_wait <= enable;"),
     ("the wait does not hold a write", "wire act = enable && !taken && (never_waits || idle);", "wire act = enable && !taken;"),
     ("a CPU write reaches the library page", "auto_page && !write_enable", "auto_page"),
     ("PROGRAM always reads the user page", "auto_page && !write_enable", "1'b0"),
@@ -625,7 +630,8 @@ def main():
 
     def defect(number, files):
         what, *change = DEFECTS[number]
-        command = compile_unit(os.path.join(WORK, "defect_%d" % number), "unit", change)
+        model = "system" if "can_wait" in change[0] else "unit"
+        command = compile_unit(os.path.join(WORK, "defect_%d" % number), model, change)
         for path in files:
             good, text = simulate(command, path)
             if not good:
@@ -656,6 +662,7 @@ def main():
                 add("programs, part %d" % (seed + 1), one, commands["unit"], "programs", seed + 1, part, "unit")
             for seed in (1, 2):
                 add("bus, random accesses, part %d" % seed, one, commands["unit"], "bus", seed, 6000, "unit")
+                add("bus, register for halt, part %d" % seed, one, commands["system"], "bus", seed - 1, 6000, "system")
                 add("bus, block RAM of the chip, part %d" % seed, one, commands["chip"], "bus", seed - 1, 3000, "chip")
             for name in ("short", "two"):
                 text = "MUL_CLOCKS %d, limit 2^%d" % MODELS[name][:2]

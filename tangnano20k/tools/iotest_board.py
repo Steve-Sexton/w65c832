@@ -13,8 +13,11 @@ import re
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [HERE, os.path.join(HERE, "tools"), os.path.join(HERE, "tb")]
 import build  # noqa: E402
+import math_asm  # noqa: E402
+import math_model  # noqa: E402
 
 CLOCK = build.CPU_CLOCK      # the test device counts the period of a note in these clocks
 VECTORS = (                 # bytes in A and X, then BRK COP IRQ NMI: slot = (address - 0xffd0) / 2
@@ -63,7 +66,23 @@ def multiplier_result(rounds):
     return a * b
 
 
-def judge(text, first_note=60, sectors=17, fill=2300, rounds=20000, show=print):
+def math_result(jobs):
+    """The three numbers after the jobs of asm/iotest.asm, by the model of the math unit."""
+    library, mask = math_asm.load_library(), 0xffffffff
+    words, rot, project = math_asm.image(library), library.names["rot"], library.names["project"]
+    registers, a, b, c = [0] * 32, 0x12345678, 0x9abcdef1, 0x2468ace3
+    for _ in range(jobs):
+        registers[:3] = a, b, c
+        registers = list(math_model.run(words, rot, registers).registers)
+        registers[6], registers[10], registers[14] = 0x3000, 0xffffe000, 0x50000
+        registers[29:] = 0x3c0000, 0x300000, 0x200000
+        registers[:3] = a & 0xffff, b & 0xffff, c & 0xffff
+        registers = list(math_model.run(words, project, registers).registers)
+        a, b, c = registers[15] ^ b, registers[16] + c & mask, registers[17] ^ a * b >> 16 & mask
+    return a, b, c
+
+
+def judge(text, first_note=60, sectors=17, fill=2300, rounds=20000, jobs=20000, show=print):
     """Shows a line for each group, returns the numbers of the failed groups."""
     lines = text.split("\r\n")
     failed, groups = [], []
@@ -127,6 +146,14 @@ def judge(text, first_note=60, sectors=17, fill=2300, rounds=20000, show=print):
     want = [["%016X" % multiplier_result(rounds)]]
     check("multiplier: %d rounds with 32 bit, 8 bit and read-modify-write accesses" % rounds, values("mul") == want,
           "" if values("mul") == want else " %s, not %s" % (values("mul"), want))
+    want = [["%08X%08X%08X" % math_result(jobs)]]
+    check("math unit: %d jobs with rot and project, wait, WAI, and the multiplier at the same time" % jobs, values("math") == want,
+          "" if values("math") == want else " %s, not %s" % (values("math"), want))
+    # Entries of the handler, and how often it saw the pin and the unit.
+    want = [["010001", "010101", "020101"]], [["0000"]]
+    got = values("irqs"), values("after")
+    check("math unit: its interrupt alone, together with the IRQ pin, and in a wait. A reset stops it", got == want,
+          "" if got == want else " %s" % (got,))
     return failed
 
 

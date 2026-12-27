@@ -171,6 +171,9 @@ rom #(.ROM_FILE (ROM_FILE)) rom_0(
 
 peripherals #(
   .CLOCK             (CLOCK),
+`ifdef MATH_UNIT
+  .MATH_HALT_REGISTER (1),
+`endif
   .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)
 ) peripherals_0(
   .enable       (peripherals_enable),

@@ -39,6 +39,7 @@ D = {
     'uart': Design({'uart': 'fv_uart'}, cpb=[1250, 234, 586, 256, 15], sim_cpb=15, clocks=400000),
     'uart_buffer': Design({'uart_buffer': 'fv_uart_buffer'}, cpb=[2048, 16, 2], sim_cpb=8),
     'multiplier': Design({'multiplier': 'fv_multiplier'}),
+    'multiplier_block': Design({'multiplier': 'fv_multiplier'}, defines=['SIM_multiplier', 'MULTIPLIER_BLOCK']),
     'times_8': Design({'multiplier': 'fv_times_8'}, clocks=50000),          # a function of multiplier.v
     'memory_bus': Design({'memory_bus': 'fv_memory_bus'}, ['models.v'], clocks=20000),
     # with the card reader sd_cache.v
@@ -60,11 +61,16 @@ D = {
                                  'multiplier': 'fv_multiplier'},
                                 ['bus_rules.v', 'spi_port.v'], ['SIM_BUS', 'SIM_peripherals', 'RGB_LED', 'UART_BUFFER=4', 'MULTIPLIER'],
                                 cpb=[234], sim_cpb=15, clocks=800000),
+    # the multiplier made of a multiplier block, as in the system design of the Tang Nano 20K
+    'peripherals_block': Design({'peripherals': 'fv_peripherals', 'spi': 'fv_spi', 'uart': 'fv_uart', 'multiplier': 'fv_multiplier'},
+                                ['bus_rules.v', 'spi_port.v'], ['SIM_BUS', 'SIM_peripherals', 'MULTIPLIER', 'MULTIPLIER_BLOCK'],
+                                cpb=[586], sim_cpb=15, clocks=800000),
     'w65c832': Design({'w65c832': 'fv_w65c832', 'addressing_mode': None, 'reg_mode': None},
                       ['bus_rules.v', '../fv_memory_bus.v'], ['FV_CPU', 'FV_STALL', 'TANG_NANO'], clocks=400000),
 }
 MODULE = {'bus_ram': 'memory_bus', 'memory_bus_cache': 'memory_bus', 'peripherals_rgb': 'peripherals',
-          'peripherals_parts': 'peripherals', 'times_8': 'multiplier'}                  # top module, if it is not the name
+          'peripherals_parts': 'peripherals', 'peripherals_block': 'peripherals', 'multiplier_block': 'multiplier',
+          'times_8': 'multiplier'}                  # top module, if it is not the name
 
 
 def tool(name, args, cwd, ok=(0,)):
@@ -283,6 +289,8 @@ Proven for runs of any length, from power-up (induction over one clock):
   uart_buffer  2048, 16 and 2 bytes. No byte is lost, doubled or out of order. Also through the registers.
   multiplier   the product of any two operands. A read of it never begins before it is ready. The proof has the
                steps "A times 8 bits" and "sum of the four": the simulation also compares with the operator *.
+               With MULTIPLIER_BLOCK (designs multiplier_block and peripherals_block) it is the operator * of
+               the source. The operands are then the same for two clocks before each read of the product.
   sd_card      At 12 MHz (default) and 67.5 MHz. 512 byte buffer, real shift register and delays.
                The CPU gets the byte of the card at its address, for any address and card content. Commands, order, 80 clocks before CS.
   sd_cache     The same for the reader with SECTORS sectors: 4 at 67.5 and 12 MHz, and 2 at 12 MHz. Also: the CPU
@@ -297,7 +305,7 @@ Assumed:
     falling edge of SCLK or earlier.
   - The SD card answers. While it does not, or if it reports an error, the CPU waits for ever.
   - The data token does not come as the first byte after the command (a card may not do that).
-Not proven: a real SD card or its analog timing, synthesis and the FPGA bitstream.
+Not proven: src/math_unit.v and its wait (tb/run_math_tb.py tests them), a real SD card or its analog timing, synthesis and the FPGA bitstream.
 """
 
 

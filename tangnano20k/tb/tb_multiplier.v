@@ -4,6 +4,9 @@
 //   - Operands in pieces of 1, 2 and 4 bytes, low byte first (store) and high byte first
 //     (the write of a read-modify-write).
 //   - The product is read as soon as a CPU can do it, in pieces of 1, 2 and 4 bytes.
+//   - With the define MULTIPLIER_BLOCK: at each read of the product, a and b have not changed for the
+//     two clocks before product took its value. The simulation has no delay there, and nextpnr does not
+//     check this path, so only this check sees a path with one clock.
 // ACCESS = 2: an access lasts two clocks and one clock without an access follows (the CPU
 // in src). ACCESS = 1: one clock, and the next access follows at once. Then the bench reads the
 // opcode and one address byte of the next instruction before it reads the product.
@@ -23,6 +26,21 @@ peripherals #(.UART_CLKS_PER_BIT(16)) dut (
   .enable(enable), .address(address), .data_in(din), .data_out(dout), .write_enable(we),
   .clk(clk), .raw_clk(clk), .button_0(1'b1), .spi_miso_0(1'b1), .spi_miso_1(1'b1),
   .uart_rx_0(1'b1), .load_count(8'h00), .reset(reset));
+
+reg watch = 1;
+`ifdef MULTIPLIER_BLOCK
+// The operands of the last clocks. product now is the one of now_1.
+reg [63:0] now_1 = 0, now_2 = 0;
+integer reads = 0, too_early = 0;
+always @(posedge clk) begin
+  if (enable && !we && address[5:3] == 3'b101 && !reset && watch) begin
+    reads = reads + 1;
+    if (now_1 !== now_2 || dut.multiplier_0.product !== { 32'd0, now_1[63:32] } * now_1[31:0]) too_early = too_early + 1;
+  end
+  now_1 <= { dut.multiplier_0.a, dut.multiplier_0.b };
+  now_2 <= now_1;
+end
+`endif
 
 integer errors = 0, checks = 0;
 task check(input cond, input [8*100-1:0] what);
@@ -126,13 +144,14 @@ initial begin
   check(bad == 0, "a read-modify-write of an operand");
 
   // ---- a read that comes too early does no harm ----
-  bad = 0;
+  bad = 0; watch = 0;
   for (i = 0; i < 64; i = i + 1) begin
     a = $random; b = $random; store(6'h20, a, 4, 0); store(6'h24, b, 4, 0);
     if (ACCESS == 1) begin repeat (i & 3) rd(6'h28 + i / 4 % 8, byte_in); end
     load(6'h28, 8, 4); if (got !== { 32'd0, a } * b) bad = bad + 1;
   end
   check(bad == 0, "a read in the clocks after a write changes nothing");
+  watch = 1;
 
   // ---- an interrupt between any two bytes: save the operands, multiply, restore ----
   bad = 0;
@@ -167,6 +186,10 @@ initial begin
   reset = 1; repeat (3) @(negedge clk); reset = 0; @(negedge clk);
   load(6'h20, 8, 4); want = got; load(6'h28, 8, 4);
   check(want === 0 && got === 0, "a reset sets the operands to 0");
+
+`ifdef MULTIPLIER_BLOCK
+  check(reads > 0 && too_early == 0, "the path through the multiplier block has two clocks before each read");
+`endif
 
   if (errors == 0) $display("tb_multiplier: ALL TESTS PASSED (%0d checks)", checks);
   else $display("tb_multiplier: %0d FAILED (%0d checks)", errors, checks);
