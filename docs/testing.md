@@ -537,8 +537,8 @@ It runs 15 tests of the link, the memory, steps, breakpoints, interrupts, speeds
 (also a text LCD) and the yellow color. It cannot see the HDMI signal or the color LCD: look at the screen.
 On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 picture of commit
 `6a2378f`, with the final 1280 x 720 picture, with the faster CPU of `ce60d77`, and on 2026-12-26 with `0ca8d28` and `df61fea`. In simulation all 15 pass.
-The test `neighbors` is new and did not run on the board yet. It should fail with a `monitor` from before
-write mode 2 ([fpga-memory.md](fpga-memory.md#rule-write-mode-2-for-dual-port-block-ram)).
+On 2026-12-26 all 15 passed on the board with write mode 2. The new test `neighbors` fails there with a `monitor` from before
+write mode 2, as it must ([fpga-memory.md](fpga-memory.md#rule-write-mode-2-for-dual-port-block-ram)).
 
 ### A real SD card
 

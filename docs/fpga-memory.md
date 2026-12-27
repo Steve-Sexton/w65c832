@@ -135,9 +135,12 @@ the 4 RAM blocks is different.
 
 - With mode 0 and reads at 0x0040, 0x0100 or 0x1000: 0 of 2 runs each. So the address where the
   second port stays is important. After the read at 0x0020 it stays at 0x0024.
-- With the second LCD picture (another placement), mode 0 also failed with no requests, 3 of 3.
-- A small design without a CPU (1 read, then 1 write, 1,536,000 times for each of 8 patterns) found no
-  fault in any mode. It did not repeat the 4 writes of the CPU, so it does not show that mode 0 is safe.
+- With mode 0 and the second port at 26 places in turn: 6 of 26 failed. 0x0E24 failed at each of the 4
+  places with the same low 9 address bits. One time 0x0F1C changed. With mode 2: 0 of 26.
+- With the second LCD picture (another placement), mode 0 also failed with no requests, 4 of 4. There the
+  wrong byte was 0x0664. With mode 2: 0 of 6 runs.
+- Two small designs without a CPU found no fault in any mode. The second one repeats the 4 writes
+  of the CPU (mode 0 only). So we cannot make the fault without the complete design.
 
 **What we know, and what we do not know**
 
