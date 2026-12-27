@@ -64,6 +64,7 @@ The CPU reads and writes one byte at a time. The parts behind the registers have
 | Color LED | 3 registers | 8 bits each | 24 bits to `ws2812`. It sends them on 1 line |
 | Button | 1 register | 1 bit in use | 1 line in |
 | Multiplier, only in `system` | 4 bits | 8 bits | None. 32 x 32 bits give 64 bits |
+| [Math unit](math-unit.md), only in `monitor` | 4 bits | 8 bits | 1 line: interrupt request `math_irq`. Inside, it multiplies 32 x 32 bits, and its program memory gives 16 bits in each clock |
 | Load count of the SD card | 1 register | 8 bits, read only | None |
 
 ## Design `system`: from the bus to the board
@@ -116,7 +117,7 @@ The first 7 rows are the debug port of the CPU. It exists only with the define `
 | `dbg_mem_write` | 1 | Monitor to memory | The access is a write | PC link |
 | `dbg_mem_data_out` | 8 | Memory to monitor | Read data | Memory access |
 | `dbg_mem_busy` | 1 | CPU to monitor | The CPU writes on this clock edge: read again | Memory access |
-| `irq`, `nmi`, reset | 1 each | Monitor to CPU | From the buttons or from the PC | Buttons |
+| `irq`, `nmi`, reset | 1 each | Monitor to CPU | From the buttons or from the PC. `irq` comes from the math unit too | Buttons |
 | `program_select` | 1 | Monitor to CPU | Start address: 0x4000 or 0xC000 | PC link |
 
 ### Between the peripherals and the monitor
@@ -126,6 +127,8 @@ These signals go to header pins, S2 or USB in `system`. Here they stay in the FP
 | Signal | Bits | Goes to or comes from |
 |---|---|---|
 | Serial port of the program | 1 out, 1 in | PC link. It puts the text and the commands on one USB line |
+| `math_irq` | 1 out | `monitor_system.v` joins it with the interrupt of S1. The result is `irq` of the CPU |
+| Button input, 0x8000 bit 0 | 1 in | 1 = S1 or key 1 was waiting when the interrupt handler started. Only while the buttons are interrupts |
 | SPI port 0: clock, data out | 2 | Color LCD |
 | SPI port 0: data in | 1 in | Color LCD. 0 = a complete picture waits for the screen, see [pictures without tearing](hdmi-monitor.md#pictures-without-tearing) |
 | `ioport[1]`, `ioport[2]`, `ioport[3]` | 3 | Color LCD: reset, data or command, select. Also LEDs 1 to 3 |

@@ -11,7 +11,7 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 - `sst` is the largest of the four: 51% of LUT4.
 - `cputest` uses the most block RAM of the four: 32 of 46 blocks.
 - `system` and `iotest` use one PLL each. `cputest` and `sst` use none. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
-- `monitor` is the largest design of all: 64% of LUT4, 44 of 46 blocks and one PLL.
+- `monitor` is the largest design of all: about 73% of LUT4, 45 of 46 blocks and one PLL. The [math unit](math-unit.md) needs about 2,000 LUT4 of it.
 - `system` and `iotest` run at 67.5 MHz, the CPU of all other designs at 27 MHz. All pass (tool estimate).
 
 ![Bars for the used and free part of LUT4, flip-flops, ALU cells, block RAM and LUT RAM in the four designs. The same numbers are in the tables below.](images/fpga-fabric.svg)
@@ -171,19 +171,21 @@ In `sst`, only 10,263 LUT4 places are free. So fewer than 13,812 ALU cells are u
 
 | Resource | Total | `monitor` | `hdmitest` |
 |---|---|---|---|
-| LUT4 | 20,736 | 13,046 (63%) | 567 (3%) |
-| Flip-flops | 15,552 | 3,979 (26%) | 383 (2%) |
-| ALU | 15,552 | 2,908 (19%) | 264 (2%) |
-| LUT RAM cells | 648 | 24 (4%) | 0 |
-| Block RAM | 46 | 44 (96%) | 8 (17%) |
-| Multipliers | 48 | 0 | 0 |
+| LUT4 | 20,736 | 15,070 (73%) | 567 (3%) |
+| Flip-flops | 15,552 | 4,586 (29%) | 383 (2%) |
+| ALU | 15,552 | About 3,150 (20%) | 264 (2%) |
+| LUT RAM cells | 648 | 56 (9%) | 0 |
+| Block RAM | 46 | 45 (98%) | 8 (17%) |
+| Multipliers | 48 | 4 (8%): one block of 36 x 36 bits | 0 |
 | PLLs | 2 | 1 | 1 |
 | Clock dividers | 8 | 1 | 1 |
 
 | Clock | Needs | `monitor` | `hdmitest` |
 |---|---|---|---|
-| CPU | 27 MHz | 61.04 MHz | No CPU |
-| Picture | 64.8 MHz | 153.47 MHz | 189.90 MHz |
+| CPU | 27 MHz | 62.04 MHz | No CPU |
+| Picture | 64.8 MHz | 166.83 MHz | 189.90 MHz |
+
+The numbers of `monitor` are from the build with the [math unit](math-unit.md) that ran on the board. Before the unit, `monitor` had 13,046 LUT4, 3,979 flip-flops and 44 blocks.
 
 nextpnr gives no result for the serial clock (324 MHz), and it checks no pin of the HDMI
 serializers.
@@ -250,7 +252,7 @@ These statements come only from the numbers above.
 - `system` has 12,106 free LUT4 places. That is 1.4 times what it uses now.
 - `system` has 14,291 free flip-flops. That is 11 times what it uses now.
 - `system` has 40 free block RAM blocks. `cputest` has only 14.
-- One PLL is free in `system` and `iotest`. Both are free in `cputest` and `sst`. All 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
+- One PLL is free in `system` and `iotest`. Both are free in `cputest` and `sst`. In these four designs, all 48 multipliers are free, except in `iotest` (see [Multipliers](#multipliers)).
 - `sst` has the least free logic of the four: 10,263 LUT4 places. `monitor` has 7,369.
 
 A free count does not prove that new logic fits. Routing and timing can fail before the count reaches 100%. Only a build shows the result.

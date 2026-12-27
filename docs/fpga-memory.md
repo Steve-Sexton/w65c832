@@ -1,7 +1,7 @@
 # Tang Nano 20K: memory
 
 **Short answer:** the `system` design uses 6 of 46 block RAMs. 40 are free. The HDMI
-design `monitor` uses the most: 44. Only 2 are free.
+design `monitor` uses the most: 45. Only 1 is free.
 The SDRAM and the SPI flash are not used.
 
 Units: KB = 1024 bytes. MB = 1024 KB. Kbit = 1024 bits. Mbit = 1024 Kbit.
@@ -12,7 +12,7 @@ Units: KB = 1024 bytes. MB = 1024 KB. Kbit = 1024 bits. Mbit = 1024 Kbit.
 | `iotest` | 6 of 46 (13.0%) | 40 (87.0%) | 0 of 648 (0.0%) | 648 (100.0%) |
 | `cputest` | 32 of 46 (69.6%) | 14 (30.4%) | 0 of 648 (0.0%) | 648 (100.0%) |
 | `sst` | 0 of 46 (0.0%) | 46 (100.0%) | 84 of 648 (13.0%) | 564 (87.0%) |
-| `monitor` | 44 of 46 (95.7%) | 2 (4.3%) | 24 of 648 (3.7%) | 624 (96.3%) |
+| `monitor` | 45 of 46 (97.8%) | 1 (2.2%) | 56 of 648 (8.6%) | 592 (91.4%) |
 | `hdmitest` | 8 of 46 (17.4%) | 38 (82.6%) | 0 of 648 (0.0%) | 648 (100.0%) |
 
 The picture shows the first four designs.
@@ -26,7 +26,7 @@ See also: [FPGA fabric](fpga-fabric.md) and [pins](fpga-pins.md).
 | Memory | Where | Size | Used by this project | Free |
 |---|---|---|---|---|
 | Block RAM (BSRAM) | In the FPGA | 46 blocks of 18 Kbit = 828 Kbit | Yes: all but `sst` | See the table above |
-| Distributed RAM (SSRAM) | In the FPGA, made from LUTs | 41,472 bits (40.5 Kbit) | Yes: `sst` and `monitor` | 36,096 bits in `sst`, 39,936 in `monitor`, all in the others |
+| Distributed RAM (SSRAM) | In the FPGA, made from LUTs | 41,472 bits (40.5 Kbit) | Yes: `sst` and `monitor` | 36,096 bits in `sst`, 37,888 in `monitor`, all in the others |
 | SDRAM | In the GW2AR chip package | 64 Mbit (8 MB), 32 bits wide | No | All |
 | SPI flash | On the board | 64 Mbit (8 MB) | No. The project does not read or write it | Not checked: its content is not known |
 | microSD slot | On the board | Set by the card | `system` and `monitor`: yes. Others: no | Set by the card |
@@ -65,7 +65,8 @@ are a 9th bit for each byte. A block that is only partly filled is still used.
 | | Tables of the painter and the disassembler | 3 | 54 Kbit | 48 Kbit |
 | | Text of the program, for the screen and for the PC | 2 | 36 Kbit | 32 Kbit |
 | | SD card page buffer, 512 bytes | 1 | 18 Kbit | 4 Kbit |
-| | **Total** | **44** | **792 Kbit** | **691 Kbit** |
+| | Programs of the [math unit](math-unit.md), 512 words of 32 bits | 1 | 18 Kbit | 16 Kbit |
+| | **Total** | **45** | **810 Kbit** | **707 Kbit** |
 | `hdmitest` | Text and colors of 1 page, and half of the font: the page has no other characters | 8 | 144 Kbit | 102 Kbit |
 
 Small memories in `sst`:
@@ -167,6 +168,7 @@ the 4 RAM blocks is different.
 | | 16 program | One port reads and writes (the PC), one reads | 2, was 0 |
 | | 4 text and colors | One port reads and writes, one reads | 2, was 0 |
 | | 6 LCD, 2 text of the program, 1 SD card | One port writes, one reads | 2, was 1 |
+| | 1 math unit | Single port, 16 bits wide. The CPU writes only complete words | 2, from the start |
 | `hdmitest` | 8 for text, colors and font | Single port, nobody writes | 2, not changed |
 | `system`, `iotest`, `cardtest` | 1 send buffer, 1 SD card | One port writes, one reads | 1, not changed |
 | | RAM, 4 KB | Single port, 4 bits wide | 0, not changed |
@@ -190,7 +192,7 @@ still build and meet the timing: 67.5 MHz for `system` and `iotest`, 27 MHz for 
 | `system`, `iotest` | 40 | 80 KB |
 | `cputest` | 14 | 28 KB (92 KB in total, so 128 KB does not fit) |
 | `sst` | 46 | 92 KB |
-| `monitor` | 2 | 4 KB |
+| `monitor` | 1 | 2 KB |
 
 - In `system`, RAM and ROM can each grow from 4 KB to 16 KB and stay in their
   address windows. This needs 12 more blocks (18 used, 28 free). It also needs

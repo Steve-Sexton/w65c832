@@ -39,6 +39,7 @@ More documents:
 * [Testing](docs/testing.md)
 * [Tang Nano 20K](tangnano20k/README.md)
 * [HDMI monitor](docs/hdmi-monitor.md): see the CPU work on a screen
+* [Math unit](docs/math-unit.md): a calculator beside the CPU for 3D points, matrices, sine and cosine, only in `monitor`
 * Tang Nano 20K, what is used and what is free: [FPGA fabric](docs/fpga-fabric.md),
   [memory](docs/fpga-memory.md), [pins](docs/fpga-pins.md)
 * [Study of W65C832 designs](docs/research/README.md): why the core has these rules
@@ -735,7 +736,8 @@ Peripheral Registers
 
 The peripherals area contains the following:
 
-* 0x8000: input from push button: bit 0 is 1 while it is pressed
+* 0x8000: input from push button: bit 0 is 1 while it is pressed. In `monitor`, it says if S1 was the reason of an
+  interrupt: see [Math unit](docs/math-unit.md#with-a-handler)
 * 0x8001: SPI_TX0
 * 0x8003: SPI_CTRL0: write bit 1: SPI start, read bit 0: busy
 * 0x8004: SPI_RX0
@@ -817,6 +819,23 @@ prints numbers on the serial port.
 
 Measured on 2026-12-26 with `tangnano20k/tb/bench/run.py`. The two lines with "old CPU" are from before RAM and
 ROM got the address one clock early. They were not measured again and need fewer clocks now.
+
+Math unit (define `MATH_UNIT`, only in the design `monitor`):
+
+| Address | Register | Access |
+|---|---|---|
+| 0x8030 to 0x8033 | DATA: a number for the unit, or a result. Low byte first | Read and write |
+| 0x8034 to 0x8037 | STATUS: bit 7 busy, 6 done, 2 overflow, 1 error, 0 flag | Read. Write only 0x8034 |
+| 0x8038 | CONTROL: automatic start, interrupt | Read and write |
+| 0x8039 | REG: number of the register for DATA | Read and write |
+| 0x803a | START: starts a program of the user page | Write only |
+| 0x803b | START_LIB: starts a program of the library | Write only |
+| 0x803c | AUTO_PC: address of the automatic start | Read and write |
+| 0x803d | PROGRAM: next byte of the program memory | Read and write |
+| 0x803e | PADDR: address for PROGRAM | Write only |
+| 0x803f | ID: 0x31 | Read only |
+
+How to use it, with examples: [docs/math-unit.md](docs/math-unit.md).
 
 SPI clock: raw_clk / 2 with divisor 0, raw_clk / 2^(n + 2) with divisor n = 1
 to 7.

@@ -181,7 +181,7 @@ first. Press the key again to go on.
 | Instructions | Clocks | The CPU |
 |---|---|---|
 | Moves | Moves in small steps | Runs slowly |
-| Stands still | Runs fast | Waits for something: `BUS WAIT` = the SD card (a read or a write), `WAIT` = an interrupt (WAI) |
+| Stands still | Runs fast | Waits for something: `BUS WAIT` = the SD card (a read or a write) or the [math unit](math-unit.md), `WAIT` = an interrupt (WAI) |
 | Stands still | Stands still | The monitor stopped it |
 
 **Breakpoints.** Press B, then one key:
@@ -447,7 +447,7 @@ The place for the color LCD has 768 x 384 dots. The picture in its middle has 57
 
 | Field | Rule |
 |---|---|
-| State box | RUN, SLOW, STEP, BREAK, WAIT (WAI), STOPPED (STP), ERROR, BUS WAIT (no SD card), RESET |
+| State box | RUN, SLOW, STEP, BREAK, WAIT (WAI), STOPPED (STP), ERROR, BUS WAIT (no SD card, or the math unit still works), RESET |
 | Text right of it | Why it stopped: a breakpoint, `BRK`, `IRQ`, `NMI` or a key |
 | NEXT | The instruction at PBR:PC. It runs at the next step |
 | DATA | The last data access: address, read or write, value, bytes |
@@ -459,7 +459,7 @@ The place for the color LCD has 768 x 384 dots. The picture in its middle has 57
 | A, X, Y | With 8 bit X and Y, the upper digits of X and Y are 0. The upper digits of A keep their value |
 | Instructions | A block move counts as one, plus one after each interrupt in it |
 | Clocks | 27 MHz clocks that the CPU used: 1 for each CPU step, and 1 more for each byte of an I/O register or the SD card. The time to load from the SD card counts too |
-| BUTTONS | S1 and S2 up or down. IRQ: `none`, `waits`, or `waits: I flag is 1`. NMI: `none` or `waits` |
+| BUTTONS | S1 and S2 up or down. IRQ: `none`, `waits`, or `waits: I flag is 1`. NMI: `none` or `waits`. An IRQ of the math unit also counts as `waits` here, but not in the tool on the PC |
 
 The screen changes after each step or stop. In full speed it changes 4 times each
 second, with no yellow. When the CPU stops, yellow shows what the last instruction changed,
@@ -516,12 +516,16 @@ the program. The program still sees 115,200 baud.
 |---|---|
 | 0x0000 to 0x3FFF | RAM, 8 KB, repeated 2 times |
 | 0x4000 to 0x7FFF | Program, 16 KB. The CPU cannot write it. The PC can |
-| 0x8000 to 0xBFFF | Peripherals, as in `system` |
+| 0x8000 to 0xBFFF | Peripherals, as in `system`. In place of the multiplier it has the [math unit](math-unit.md) at 0x8030 to 0x803F |
 | 0xC000 to 0xFFFF | Program and vectors, 16 KB. The CPU cannot write it. The PC can |
 | From 0x010000 | SD card, as in `system`. Without a card, an access waits for ever |
 
 The monitor reads memory through the second port of the block RAM. This port has no
 wire to the peripherals or the SD card, so a look at memory does not change them.
+
+**Two sources of the IRQ:** button S1 (or key 1) and the math unit. While the buttons are interrupts, bit 0 of 0x8000 tells
+the handler if it was S1. The bit is set when the CPU enters the handler. The interrupt of the math unit is off after a reset, so a
+program that does not use it needs no change. Example: [math-unit.md](math-unit.md#with-a-handler).
 
 ## Video
 
@@ -613,7 +617,8 @@ makes two blocks from one, with an enable. The rule for the writes of the link i
 | Design | LUT4 | FF | Block RAM | Max CPU clock | Max pixel clock |
 |---|---|---|---|---|---|
 | `hdmitest`, 1280 x 720 | 567 of 20,736 | 383 | 8 of 46 | No CPU | 190 MHz (needs 64.8) |
-| **`monitor`, 1280 x 720** | **13,046 of 20,736** | **3,979** | **44 of 46** | **61 MHz (needs 27)** | **153 MHz (needs 64.8)** |
+| **`monitor`, 1280 x 720, with the math unit** | **15,070 of 20,736** | **4,586** | **45 of 46** | **62 MHz (needs 27)** | **167 MHz (needs 64.8)** |
+| Before: `monitor`, 1280 x 720, without the math unit | 13,046 of 20,736 | 3,979 | 44 of 46 | 61 MHz (needs 27) | 153 MHz (needs 64.8) |
 | Before: `monitor`, stage 2, 640 x 480 | 7,677 of 20,736 | 1,754 | 15 of 46 | 77 MHz (needs 27) | 145 MHz (needs 25.2) |
 | Before: `monitor`, stages 3 to 6, 640 x 480 | 12,298 of 20,736 | 3,702 | 38 of 46 | 64 MHz (needs 27) | 84 MHz (needs 25.2) |
 
@@ -621,6 +626,6 @@ The maximum pixel clock is only the result inside of the picture part. nextpnr g
 result for the serial clock of 324 MHz, and it does not check any pin of the serializers
 (data, reset, pixel clock against serial clock). See [the start of the serializers](#start-of-the-serializers).
 
-Only 2 blocks are free. The font uses 8. The LCD picture has 16 bits for each pixel (6 blocks). The
+Only 1 block is free. The font uses 8, the math unit 1. The LCD picture has 16 bits for each pixel (6 blocks). The
 mode with two pictures uses the same 6 blocks: 8 bits for each picture. With
 `COLOR_BITS` = 8 in `lcd_ssd1331.v` it needs 3 blocks less, but then there is only one picture.

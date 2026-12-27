@@ -31,8 +31,8 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
 | Test design of the math unit: `rtl/dsptest_*.v`, `tools/dsptest_board.py`, `tb/check_dsptest.py` | `tb/run_dsptest_tb.py` | [`dsptest`](#multiplier-blocks-and-block-ram-dsptest) |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
-| `src/math_unit.v` | `tb/run_math_tb.py` | (no design uses it yet) |
-| `tools/math_asm.py`, `math_library.math`, `math_user.math`, `tb/math_model.py` | `tools/math_asm.py`, then `tb/test_math.py` and `tb/run_math_tb.py` | (no design uses them yet) |
+| `src/math_unit.v` | `tb/run_math_tb.py` | The demo `cube` in the design `monitor`. See [math-unit.md](math-unit.md) |
+| `tools/math_asm.py`, `math_library.math`, `math_user.math`, `tb/math_model.py` | `tools/math_asm.py`, then `tb/test_math.py` and `tb/run_math_tb.py` | The demo `cube` in the design `monitor` |
 | `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
 | `test/print_decimal.asm`, `divide.inc`, `tools/divide_constant.py` | `tb/bench/run.py --only divide_`, then `--only print_` | Put it in the ROM of `system` and look at the serial port. The `monitor` design has no multiplier |
 | `test/lcd.asm`, `winbond_lcd.asm`, `serlcd.asm`, `serlcd_tang_nano.asm` | `tb/run_lcd_tb.py` | Load it with `monitor.py`. Look at page 2 |
@@ -398,6 +398,19 @@ The limits: 1 unit of the last bit for a matrix, 0.000001 for sine and cosine, 0
 pixel for `project`.
 
 **Does not check:** the Verilog of the unit, the bus, or the board. An error in the plan of the unit is also in the model.
+
+### Math unit in the monitor: `tools/math_board.py`
+
+```
+python tools/math_board.py --port COM9     on the board, about 1 minute
+python tb/run_math_board_tb.py             the same in a simulation, with 4 planted defects
+```
+
+**Checks:** the real CPU, the bus and the unit together. The program memory comes back right, before and after the other
+tests. Matrix and places of random points are equal to `math_model.py`, also after stops, steps and resets at any time.
+The interrupt, WAI, and the IRQ of the PC (as S1) at the same time: no press is lost.
+
+**Does not check:** the button S1 itself, NMI while the CPU waits for the unit, and the bus port with a formal proof.
 
 ### Math unit: `tb/run_math_tb.py`
 
