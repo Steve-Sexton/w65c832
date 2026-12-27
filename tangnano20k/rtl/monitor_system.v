@@ -54,6 +54,20 @@ wire [23:0] cmd_count, bp_address, window_address;
 wire [2:0]  cmd_speed_value, sw_value;
 wire [1:0]  bp_slot, bp_type;
 wire        op_on, page, window_set, mode_system, program_select, hold_cpu;
+// The IRQ of the CPU: button S1, key 1 of the PC, or the math unit. irq is only the button and the key. It ends when
+// the CPU enters the handler. So the handler must know if it was the button: then bit 0 of 0x8000 is 1.
+`ifdef MATH_UNIT
+wire math_irq;
+wire cpu_irq = irq || math_irq;
+reg  button_served = 0;
+always @(posedge clk)
+  if (reset) button_served <= 0;
+  else if (irq_taken) button_served <= irq;
+wire port_button = button_0 && !(button_served && !mode_system);
+`else
+wire cpu_irq = irq;
+wire port_button = button_0;
+`endif
 wire [7:0]  op_value;
 wire        key_irq, key_nmi, key_reset;
 wire        core_tx, core_rx;
@@ -187,7 +201,7 @@ monitor_control #(.CLOCK (CLOCK), .SPEED (SPEED)) control(
   .sw_write        (sw_write),
   .sw_value        (sw_value),
   .dbg             (dbg),
-  .irq             (irq),
+  .irq             (cpu_irq),
   .mem_request     (control_request),
   .mem_address     (control_address),
   .mem_grant       (control_grant),
@@ -219,7 +233,7 @@ monitor_values values(
   .clk            (clk),
   .reset          (reset),
   .dbg            (dbg),
-  .irq            (irq),
+  .irq            (cpu_irq),
   .full           (full),
   .speed          (speed),
   .copy           (copy),
@@ -450,7 +464,7 @@ w65c832 #(
   .button_reset          (!reset),
   .button_halt           (1'b1),
   .button_program_select (program_select),
-  .button_0              (button_0),
+  .button_0              (port_button),
   .spi_clk_0             (lcd_clk),
   .spi_mosi_0            (lcd_mosi),
   .spi_miso_0            (lcd_miso),
@@ -459,8 +473,11 @@ w65c832 #(
   .spi_mosi_1            (spi_mosi_1),
   .spi_miso_1            (1'b1),
   .uart_tx_0             (core_tx),
-  .irq                   (irq),
+  .irq                   (cpu_irq),
   .nmi                   (nmi),
+`ifdef MATH_UNIT
+  .math_irq              (math_irq),
+`endif
   .rgb                   (rgb),
   .dbg_stop              (stop || hold_cpu),
   .dbg                   (dbg),

@@ -16,4 +16,7 @@ Programs for the designs of the Tang Nano 20K. naken_asm assembles them.
 | [`ramtest.asm`](ramtest.asm) | Block RAM test of bank 0 (`tools/board.py ram`) |
 | [`monitor_demo.asm`](monitor_demo.asm) | Demo of the `monitor` design: all CPU modes in an endless loop |
 | [`monitor_busy.asm`](monitor_busy.asm) | Busy loop with no I/O, to look for faults in the HDMI picture |
+| [`mathtest.asm`](mathtest.asm) | Matrix and 64 points with the math unit, again and again (`tools/math_board.py`) |
+| [`mathirq.asm`](mathirq.asm) | Interrupt of the math unit, WAI, and S1 at the same time (`tools/math_board.py`) |
+| [`mathmem.asm`](mathmem.asm) | Writes and reads the program memory of the math unit (`tools/math_board.py`) |
 | `<name>.hex`, `<name>.lst` | For each `.asm` here: the output of naken_asm. The machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../tools/assemble.py) |

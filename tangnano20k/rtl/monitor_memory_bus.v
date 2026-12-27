@@ -57,6 +57,9 @@ module memory_bus
   output sd_card_clk,
   output sd_card_cs,
   output [23:0] rgb,
+`ifdef MATH_UNIT
+  output math_irq,
+`endif
   input  [23:0] dbg_address,
   input  [7:0]  dbg_data_in,
   input         dbg_write,
@@ -88,7 +91,14 @@ wire [7:0] io_data_out;
 wire [7:0] sd_data_out;
 wire [7:0] load_count;
 wire sd_busy;
-assign bus_halt = is_sd && bus_enable && sd_busy;
+`ifdef MATH_UNIT
+wire math_halt;
+`endif
+assign bus_halt = is_sd && bus_enable && sd_busy
+`ifdef MATH_UNIT
+  || math_halt      // the CPU uses the math unit, and the unit still works
+`endif
+  ;
 assign data_out = is_sd ? sd_data_out : is_io ? io_data_out : out_a[select_a];
 assign dbg_data_out = out_b[select_b];
 
@@ -152,6 +162,10 @@ peripherals #(.UART_CLKS_PER_BIT (UART_CLKS_PER_BIT)) peripherals_0(
   .uart_tx_0    (uart_tx_0),
   .uart_rx_0    (uart_rx_0),
   .rgb          (rgb),
+`ifdef MATH_UNIT
+  .math_halt    (math_halt),
+  .math_irq     (math_irq),
+`endif
   .load_count   (load_count),
   .reset        (reset)
 );

@@ -65,7 +65,7 @@ BUILDS = {
                     "top", "system", "control", "values", "paint", "lines", "disasm", "history", "link", "text", "copy",
                     "window", "memory_bus")]
                 + ["rtl/screen_place.v", "rtl/lcd_text.v", "rtl/lcd_ssd1331.v", "rtl/buttons.v", "rtl/serial.v", "rtl/ws2812.v"]
-                + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
+                + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v", "math_unit.v")]
                 + VIDEO),
     "dsptest": ("dsptest_top", "dsptest.cst",
                 ["rtl/dsptest_top.v", "rtl/dsptest_multiply.v", "rtl/dsptest_ram.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]),
@@ -89,7 +89,7 @@ CPU_CLOCK = 67500000
 # UART_BUFFER: the bytes that can wait for the serial port, also one block RAM.
 # MULTIPLIER: 32 x 32 bits, made of LUTs.
 FAST = " -DRAW_CLK_HZ=%d -DSD_SECTORS=4 -DUART_BUFFER=2048 -DMULTIPLIER" % CPU_CLOCK
-MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "cardtest": FAST, "prime": FAST, "iotest": FAST}
+MORE_DEFINES = {"monitor": " -DDEBUG_PORT -DMATH_UNIT -Ibuild", "system": FAST, "cardtest": FAST, "prime": FAST, "iotest": FAST}
 # The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
 # Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.
 CHECKED = {"system": [CPU_CLOCK / 1e6], "cardtest": [CPU_CLOCK / 1e6], "prime": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6],
@@ -205,6 +205,7 @@ def build(name):
         note = ", ROM %d bytes" % assemble("build/iotest.asm", "build/iotest")
     if name == "monitor":
         tool(sys.executable, "tools/disasm_table.py")
+        tool(sys.executable, "tools/math_asm.py", "--init", "build")     # the library of the math unit
         assemble("asm/monitor_demo.asm", "build/monitor_demo", 0xC000)
         memory_blocks("build/monitor_demo")
     if name not in NO_CPU:

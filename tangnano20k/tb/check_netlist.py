@@ -77,6 +77,8 @@ def check(path):
         for key, write in (("WRITE_MODE0", "WREA"), ("WRITE_MODE1", "WREB")):
             if key in parameters and pins.get(write, ["0"])[0] not in zeros and number(key) != 2:
                 errors.append("%s: %s = %d" % (name, key, number(key)))
+        if "WRITE_MODE" in parameters and pins.get("WRE", ["0"])[0] not in zeros and cell["type"] == "SP" and number("WRITE_MODE") != 2:
+            errors.append("%s: WRITE_MODE = %d" % (name, number("WRITE_MODE")))
         for pin in ("CE", "CEA", "CEB", "OCE", "OCEA", "OCEB"):
             if pin in pins and pins[pin][0] not in ones and ENABLE_ALLOWED not in name:
                 errors.append("%s: %s is not constant 1" % (name, pin))
@@ -105,6 +107,10 @@ def check(path):
             continue
         pins = cell["connections"]
         clocked = {p: pins[p][0] for p in ("CLK", "CLKA", "CLKB") if p in pins}
+        if cell["type"].startswith("MULT"):     # without its registers it is logic
+            if any(int(str(v), 2) for k, v in cell["parameters"].items() if k.endswith("REG")):
+                errors.append("%s: a register of the multiplier block is on" % name)
+            clocked = {}
         for pin, bits in pins.items():
             if cell["port_directions"][pin] == "output":
                 for bit in bits:

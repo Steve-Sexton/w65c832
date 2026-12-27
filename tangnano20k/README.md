@@ -85,7 +85,7 @@ pin 53, and a screen drives the same wire of the cable.
 | Part | Use |
 |---|---|
 | S1 | Reset |
-| S2 | Bit 0 of 0x8000 |
+| S2 | Bit 0 of 0x8000 (in `monitor` only after key U, see [math-unit.md](../docs/math-unit.md)) |
 | LED 0 | PORT0 bit 0 (0x8008) |
 | LEDs 1 to 4 | PORT1 bits 0 to 3 (0x800a) |
 | LED 5 | SD card selected |

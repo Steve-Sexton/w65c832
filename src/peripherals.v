@@ -41,6 +41,10 @@ module peripherals
 `ifdef RGB_LED
   output [23:0] rgb,   // color LED: red 23:16, green 15:8, blue 7:0
 `endif
+`ifdef MATH_UNIT
+  output math_halt,    // 1 = the CPU must wait: it uses the math unit, and the unit still works
+  output math_irq,     // interrupt request of the math unit, a level
+`endif
   input reset
 );
 
@@ -134,6 +138,26 @@ multiplier multiplier_0
   .address  (address[3:0]),
   .data_in  (data_in),
   .data_out (multiplier_data_out)
+);
+`endif
+
+`ifdef MATH_UNIT
+// Registers 0x8030 to 0x803f. The unit gives its byte in the same clock, and data_out takes it at
+// each clock of the access. So it has the right byte in the first clock without math_halt.
+wire math_select = address[5:4] == 2'd3;
+wire [7:0] math_data_out;
+
+math_unit math_unit_0
+(
+  .clk          (raw_clk),
+  .reset        (reset),
+  .enable       (enable && math_select),
+  .write_enable (write_enable),
+  .address      (address[3:0]),
+  .data_in      (data_in),
+  .data_out     (math_data_out),
+  .halt         (math_halt),
+  .irq          (math_irq)
 );
 `endif
 
@@ -273,6 +297,9 @@ always @(posedge raw_clk) begin
       endcase
 `ifdef MULTIPLIER
       if (multiplier_select) data_out <= multiplier_data_out;
+`endif
+`ifdef MATH_UNIT
+      if (math_select) data_out <= math_data_out;
 `endif
     end
   end

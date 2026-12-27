@@ -17,6 +17,7 @@ The board tools need pyserial. [../../docs/testing.md](../../docs/testing.md#boa
 | [`dsptest_board.py`](dsptest_board.py) | Loads `dsptest` at 4 clocks, reads its lines and judges them. `--read` judges saved lines again |
 | [`monitor.py`](monitor.py) | Controls the `monitor` design with one key for each action. Loads and runs a program |
 | [`monitor_board.py`](monitor_board.py) | Tests the monitor on the board. No person is needed |
+| [`math_board.py`](math_board.py) | Tests the math unit of the monitor on the board: program memory, numbers against the model, stops and resets, interrupt. No person is needed |
 
 ## Tables and test data
 
@@ -30,7 +31,7 @@ The board tools need pyserial. [../../docs/testing.md](../../docs/testing.md#boa
 
 ## Programs of the math unit
 
-The math unit is not in a design yet. These files are its programs, and the tool that assembles them.
+The [math unit](../../docs/math-unit.md) is in the design `monitor`. These files are its programs, and the tool that assembles them.
 
 | File | What it is |
 |---|---|

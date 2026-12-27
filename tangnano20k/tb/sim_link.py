@@ -114,7 +114,7 @@ def verilate(work, real=False):
             raise RuntimeError("%s\n%s" % (command[0], (result.stdout + result.stderr)[-3000:]))
 
     tool("verilator_bin", "--cc", "-O3", "--threads", "1", "--x-assign", "fast", "-Wno-fatal", "-Wno-lint", "-Wno-style",
-         "-Wno-MULTIDRIVEN", "-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-Isrc", "--top-module", "monitor_top",
+         "-Wno-MULTIDRIVEN", "-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-DMATH_UNIT", "-Isrc", "--top-module", "monitor_top",
          "--Mdir", "obj", os.path.join(TB, "fast_main.vlt"), os.path.join(TB, "fast_stubs.v"), *sources)
     shutil.copy(os.path.join(TB, "fast_main.cpp"), work)
     fast_build.compile_model(lambda command, _: tool(*command), GXX, FLAGS, work, "fast_main.cpp", "fast.exe", os.path.dirname(work))

@@ -1,0 +1,330 @@
+;; Board test of the interrupt of the math unit, for tools/math_board.py. The PC sends IRQ (as S1) at the same time.
+;; Handler: bit 0 of 0x8000 = S1 or key 1, DONE = the unit. Each job runs two times: with the handler, and with SEI and WAI.
+;;   0x20 jobs   0x24 interrupts of the unit   0x28 presses   0x2c interrupts without a cause   0x30 wrong results
+;;   0x34 jobs with WAI
+.65832
+.org 0x4000
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+  sec
+0x4002: 38               sec                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb
+  rep #0x30
+0x4006: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x01ff
+0x4008: a2 ff 01 00 00   ldx #0x01ff                              cycles: ?
+
+  txs
+0x400d: 9a               txs                                      cycles: ?
+
+  stz 0x20
+0x400e: 64 20            stz 0x20                                 cycles: ?
+
+  stz 0x24
+0x4010: 64 24            stz 0x24                                 cycles: ?
+
+  stz 0x28
+0x4012: 64 28            stz 0x28                                 cycles: ?
+
+  stz 0x2c
+0x4014: 64 2c            stz 0x2c                                 cycles: ?
+
+  stz 0x30
+0x4016: 64 30            stz 0x30                                 cycles: ?
+
+  stz 0x34
+0x4018: 64 34            stz 0x34                                 cycles: ?
+
+  stz 0x38
+0x401a: 64 38            stz 0x38                                 cycles: ?
+
+  sep #0x20              ; A has 8 bits from here on, also in the handler
+0x401c: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #0x40
+0x401e: a9 40            lda #0x0040                              cycles: ?
+
+  sta 0x8034             ; DONE = 0
+0x4020: 8d 34 80         sta 0x8034                               cycles: ?
+
+  lda.b #0x20
+0x4023: a9 20            lda #0x0020                              cycles: ?
+
+  sta 0x8038             ; interrupt on
+0x4025: 8d 38 80         sta 0x8038                               cycles: ?
+
+  cli
+0x4028: 58               cli                                      cycles: ?
+
+again:
+  ;; 1. with the handler: r0 = the number of the job << 20, sincos
+  lda 0x24
+0x4029: a5 24            lda 0x24                                 cycles: ?
+
+  sta 0x3c
+0x402b: 85 3c            sta 0x3c                                 cycles: ?
+
+  stz 0x8039
+0x402d: 9c 39 80         stz 0x8039                               cycles: ?
+
+  lda.b #0
+0x4030: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0x8030
+0x4032: 8d 30 80         sta 0x8030                               cycles: ?
+
+  sta 0x8030+1
+0x4035: 8d 31 80         sta 0x8031                               cycles: ?
+
+  lda 0x20
+0x4038: a5 20            lda 0x20                                 cycles: ?
+
+  sta 0x8030+2
+0x403a: 8d 32 80         sta 0x8032                               cycles: ?
+
+  sta 0x8030+3
+0x403d: 8d 33 80         sta 0x8033                               cycles: ?
+
+  lda.b #0x6f            ; MATH_SINCOS
+0x4040: a9 6f            lda #0x006f                              cycles: ?
+
+  sta 0x803b
+0x4042: 8d 3b 80         sta 0x803b                               cycles: ?
+
+wait_handler:
+  lda 0x24
+0x4045: a5 24            lda 0x24                                 cycles: ?
+
+  cmp 0x3c
+0x4047: c5 3c            cmp 0x3c                                 cycles: ?
+
+  beq wait_handler
+0x4049: f0 fa            beq 0x4045 (offset=-6)                   cycles: ?
+
+  lda 0x8033             ; the top byte of the sine: it moves RP to r2
+0x404b: ad 33 80         lda 0x8033                               cycles: ?
+
+  sta 0x40
+0x404e: 85 40            sta 0x40                                 cycles: ?
+
+  lda 0x8033             ; of the cosine
+0x4050: ad 33 80         lda 0x8033                               cycles: ?
+
+  sta 0x44
+0x4053: 85 44            sta 0x44                                 cycles: ?
+
+  ;; 2. the same with SEI and WAI: no handler
+  sei
+0x4055: 78               sei                                      cycles: ?
+
+  stz 0x8039
+0x4056: 9c 39 80         stz 0x8039                               cycles: ?
+
+  lda.b #0
+0x4059: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0x8030
+0x405b: 8d 30 80         sta 0x8030                               cycles: ?
+
+  sta 0x8030+1
+0x405e: 8d 31 80         sta 0x8031                               cycles: ?
+
+  lda 0x20
+0x4061: a5 20            lda 0x20                                 cycles: ?
+
+  sta 0x8030+2
+0x4063: 8d 32 80         sta 0x8032                               cycles: ?
+
+  sta 0x8030+3
+0x4066: 8d 33 80         sta 0x8033                               cycles: ?
+
+  lda.b #0x6f
+0x4069: a9 6f            lda #0x006f                              cycles: ?
+
+  sta 0x803b
+0x406b: 8d 3b 80         sta 0x803b                               cycles: ?
+
+sleep:
+  wai
+0x406e: cb               wai                                      cycles: ?
+
+  bit 0x8034             ; V = DONE
+0x406f: 2c 34 80         bit 0x8034                               cycles: ?
+
+  bvc sleep
+0x4072: 50 fa            bvc 0x406e (offset=-6)                   cycles: ?
+
+  lda.b #0x40
+0x4074: a9 40            lda #0x0040                              cycles: ?
+
+  sta 0x8034
+0x4076: 8d 34 80         sta 0x8034                               cycles: ?
+
+  cli
+0x4079: 58               cli                                      cycles: ?
+
+  rep #0x20
+0x407a: c2 20            rep #0x20                                cycles: ?
+
+  inc 0x34
+0x407c: e6 34            inc 0x34                                 cycles: ?
+
+  sep #0x20
+0x407e: e2 20            sep #0x20                                cycles: ?
+
+  lda 0x8033
+0x4080: ad 33 80         lda 0x8033                               cycles: ?
+
+  cmp 0x40
+0x4083: c5 40            cmp 0x40                                 cycles: ?
+
+  bne wrong
+0x4085: d0 07            bne 0x408e (offset=7)                    cycles: ?
+
+  lda 0x8033
+0x4087: ad 33 80         lda 0x8033                               cycles: ?
+
+  cmp 0x44
+0x408a: c5 44            cmp 0x44                                 cycles: ?
+
+  beq right
+0x408c: f0 06            beq 0x4094 (offset=6)                    cycles: ?
+
+wrong:
+  rep #0x20
+0x408e: c2 20            rep #0x20                                cycles: ?
+
+  inc 0x30
+0x4090: e6 30            inc 0x30                                 cycles: ?
+
+  sep #0x20
+0x4092: e2 20            sep #0x20                                cycles: ?
+
+right:
+  rep #0x20
+0x4094: c2 20            rep #0x20                                cycles: ?
+
+  inc 0x20
+0x4096: e6 20            inc 0x20                                 cycles: ?
+
+  sep #0x20
+0x4098: e2 20            sep #0x20                                cycles: ?
+
+  jmp again
+0x409a: 4c 29 40         jmp 0x4029                               cycles: ?
+
+
+irq_handler:             ; A has 8 bits or 32 bits: PHA and PLA with the same size
+  pha
+0x409d: 48               pha                                      cycles: ?
+
+  phx
+0x409e: da               phx                                      cycles: ?
+
+  ldx.l #0
+0x409f: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  php
+0x40a4: 08               php                                      cycles: ?
+
+  sep #0x20
+0x40a5: e2 20            sep #0x20                                cycles: ?
+
+  lda 0x8000
+0x40a7: ad 00 80         lda 0x8000                               cycles: ?
+
+  and.b #1
+0x40aa: 29 01            and #0x0001                              cycles: ?
+
+  beq no_press
+0x40ac: f0 07            beq 0x40b5 (offset=7)                    cycles: ?
+
+  rep #0x20
+0x40ae: c2 20            rep #0x20                                cycles: ?
+
+  inc 0x28
+0x40b0: e6 28            inc 0x28                                 cycles: ?
+
+  sep #0x20
+0x40b2: e2 20            sep #0x20                                cycles: ?
+
+  inx
+0x40b4: e8               inx                                      cycles: ?
+
+no_press:
+  bit 0x8034
+0x40b5: 2c 34 80         bit 0x8034                               cycles: ?
+
+  bvc no_unit
+0x40b8: 50 0c            bvc 0x40c6 (offset=12)                   cycles: ?
+
+  lda.b #0x40
+0x40ba: a9 40            lda #0x0040                              cycles: ?
+
+  sta 0x8034
+0x40bc: 8d 34 80         sta 0x8034                               cycles: ?
+
+  rep #0x20
+0x40bf: c2 20            rep #0x20                                cycles: ?
+
+  inc 0x24
+0x40c1: e6 24            inc 0x24                                 cycles: ?
+
+  sep #0x20
+0x40c3: e2 20            sep #0x20                                cycles: ?
+
+  inx
+0x40c5: e8               inx                                      cycles: ?
+
+no_unit:
+  cpx.l #0
+0x40c6: e0 00 00 00 00   cpx #0x0000                              cycles: ?
+
+  bne known
+0x40cb: d0 06            bne 0x40d3 (offset=6)                    cycles: ?
+
+  rep #0x20
+0x40cd: c2 20            rep #0x20                                cycles: ?
+
+  inc 0x2c
+0x40cf: e6 2c            inc 0x2c                                 cycles: ?
+
+  sep #0x20
+0x40d1: e2 20            sep #0x20                                cycles: ?
+
+known:
+  plp
+0x40d3: 28               plp                                      cycles: ?
+
+  plx
+0x40d4: fa               plx                                      cycles: ?
+
+  pla
+0x40d5: 68               pla                                      cycles: ?
+
+none:
+  rti
+0x40d6: 40               rti                                      cycles: ?
+
+
+.org 0xffd4              ; 65832
+  .dw none, none, none, none, none, irq_handler
+.org 0xffe4              ; 65816
+  .dw none, none, none, none, none, irq_handler
+.org 0xfff4
+  .dw none, none, none, none, 0x4000, irq_handler
+data sections:
+4004: 42 fb                                            B.
+ffd4: d6 40 d6 40 d6 40 d6 40 d6 40 9d 40              .@.@.@.@.@.@
+ffe4: d6 40 d6 40 d6 40 d6 40 d6 40 9d 40              .@.@.@.@.@.@
+fff4: d6 40 d6 40 d6 40 d6 40 00 40 9d 40              .@.@.@.@.@.@
+

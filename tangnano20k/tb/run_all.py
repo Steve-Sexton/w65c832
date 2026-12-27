@@ -53,6 +53,7 @@ def commands(vectors, archive):
         "hex-files": [["tools/assemble.py", "--check"]],
         "math": [["tb/test_math.py"], ["tools/math_asm.py", "--check"]],
         "math-unit": [["tb/run_math_tb.py"]],
+        "math-board": [["tb/run_math_board_tb.py"]],
     }
 
 

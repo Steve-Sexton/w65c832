@@ -78,6 +78,9 @@ module memory_bus
 `ifdef RGB_LED
   output [23:0] rgb,
 `endif
+`ifdef MATH_UNIT
+  output math_irq,
+`endif
   input  reset
 );
 
@@ -118,12 +121,19 @@ wire peripherals_enable;
 assign peripherals_enable = (bank == 2 && upper_page == 0) && bus_enable;
 
 wire flash_rom_busy;
+`ifdef MATH_UNIT
+wire math_halt;
+`endif
 `ifdef SD_SECTORS
 // The card is read only. With sd_cache.v a write to it does not load a sector.
-assign bus_halt = flash_rom_enable && !write_enable && flash_rom_busy;
+assign bus_halt = flash_rom_enable && !write_enable && flash_rom_busy
 `else
-assign bus_halt = flash_rom_enable && flash_rom_busy;
+assign bus_halt = flash_rom_enable && flash_rom_busy
 `endif
+`ifdef MATH_UNIT
+  || math_halt      // the CPU uses the math unit, and the unit still works
+`endif
+  ;
 
 // Based on the selected bank of memory (address[14:13]) select if
 // memory should read from ram.v, rom.v, peripherals.v.
@@ -189,6 +199,10 @@ peripherals #(
   .uart_rx_0    (uart_rx_0),
 `ifdef RGB_LED
   .rgb          (rgb),
+`endif
+`ifdef MATH_UNIT
+  .math_halt    (math_halt),
+  .math_irq     (math_irq),
 `endif
   .load_count   (load_count),
   .reset        (reset)

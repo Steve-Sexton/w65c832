@@ -63,6 +63,11 @@ module w65c832
   // Color LED registers: red 23:16, green 15:8, blue 7:0.
   output [23:0] rgb,
 `endif
+`ifdef MATH_UNIT
+  // Interrupt request of the math unit, a level. The CPU does not use it: the module
+  // around it can connect it to irq.
+  output math_irq,
+`endif
 `ifdef DEBUG_PORT
   // For the monitor. dbg_stop = 1 holds the CPU before the next instruction.
   input          dbg_stop,
@@ -2557,6 +2562,9 @@ memory_bus #(
   //.debug          (debug),
 `ifdef RGB_LED
   .rgb            (rgb),
+`endif
+`ifdef MATH_UNIT
+  .math_irq       (math_irq),
 `endif
 `ifdef DEBUG_PORT
   .dbg_address    (dbg_mem_address),

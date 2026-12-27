@@ -17,6 +17,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`run_board_tb.py`](run_board_tb.py) | The board test designs, driven the way the PC drives them |
 | [`run_monitor_tb.py`](run_monitor_tb.py) | The HDMI designs `monitor` and `hdmitest` |
 | [`run_link_tb.py`](run_link_tb.py) | Serial link of the monitor and its PC tools |
+| [`run_math_board_tb.py`](run_math_board_tb.py) | `tools/math_board.py` on the simulated monitor: real CPU, bus, math unit, interrupt. Also with 4 planted defects |
 | [`run_lcd_tb.py`](run_lcd_tb.py) | Page 2 of the monitor, LCD models, two pictures without tearing, and the 4 LCD programs |
 | [`run_dsptest_tb.py`](run_dsptest_tb.py) | The test design `dsptest` with delays, wrong models, planted defects and the PC program. `--netlist` also runs the netlist |
 | [`run_control_tb.py`](run_control_tb.py) | Run control and buttons |

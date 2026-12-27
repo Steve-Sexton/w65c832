@@ -245,7 +245,7 @@ def screen(number, view, change):
 
 # ---- The monitor design ----
 
-PARTS = ["w65c832.v", "addressing_mode.v", "reg_mode.v", "peripherals.v", "sd_card.v", "spi.v", "uart.v"]
+PARTS = ["w65c832.v", "addressing_mode.v", "reg_mode.v", "peripherals.v", "sd_card.v", "spi.v", "uart.v", "math_unit.v"]
 RTL = [n for n in build.BUILDS["monitor"][2] if n.startswith("rtl/")]
 LOG = [os.path.join(TB, "monitor_log.v"), os.path.join(TB, "sd_card_model.v")]
 SYSTEM = [n for n in RTL if not n.startswith("rtl/video") and n not in ("rtl/monitor_top.v", "rtl/ws2812.v")]
@@ -357,6 +357,7 @@ def monitor_folder(number, program, change):
     base = os.path.join(work, "build", "program")
     disasm_table = os.path.join(HERE, "tools", "disasm_table.py")
     build.tool(sys.executable, disasm_table, run_disasm_tb.OPTABLE, os.path.join(work, "build", "disasm_table.hex"))
+    build.tool(sys.executable, os.path.join(HERE, "tools", "math_asm.py"), "--init", work)     # math_program.txt
     build.assemble(base + ".asm", base, 0xC000)
     build.memory_blocks(base)
     return work
@@ -365,7 +366,7 @@ def monitor_folder(number, program, change):
 def compile_monitor(work, bench, files, change, *parameters):
     files = [os.path.join(TB, bench + ".v"), *(os.path.join(work, name) for name in files),
              *(os.path.join(work, "src", name) for name in PARTS)]
-    return compile_bench(work, bench, files, ["-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-I" + os.path.join(work, "src")],
+    return compile_bench(work, bench, files, ["-DTANG_NANO", "-DRGB_LED", "-DDEBUG_PORT", "-DMATH_UNIT", "-I" + os.path.join(work, "src")],
                          parameters, change)
 
 

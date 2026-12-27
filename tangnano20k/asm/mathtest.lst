@@ -1,0 +1,256 @@
+;; Board test of the math unit, for tools/math_board.py: 3 angles make a matrix (rot), then 64 points get their places
+;; (project), again and again. The PC writes the input and compares the output with tb/math_model.py.
+;;   0x0020 rounds   0x0024 ID   0x0100 angles, move, view   0x0200 points   0x0600 places and depth
+.65832
+.include "tangnano20k/tools/math_library.inc"
+DATA equ 0x8030
+REG  equ 0x8039
+LIB  equ 0x803b
+.org 0x4000
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+  sec
+0x4002: 38               sec                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: 65832 mode
+  rep #0x30
+0x4006: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x01ff
+0x4008: a2 ff 01 00 00   ldx #0x01ff                              cycles: ?
+
+  txs
+0x400d: 9a               txs                                      cycles: ?
+
+  stz 0x20
+0x400e: 64 20            stz 0x20                                 cycles: ?
+
+again:
+  sep #0x20
+0x4010: e2 20            sep #0x20                                cycles: ?
+
+  lda 0x803f             ; ID
+0x4012: ad 3f 80         lda 0x803f                               cycles: ?
+
+  sta 0x24
+0x4015: 85 24            sta 0x24                                 cycles: ?
+
+  stz REG
+0x4017: 9c 39 80         stz 0x8039                               cycles: ?
+
+  rep #0x20
+0x401a: c2 20            rep #0x20                                cycles: ?
+
+  ldx.l #0
+0x401c: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+angles:
+  lda 0x0100,x
+0x4021: bd 00 01         lda 0x0100,x                             cycles: ?
+
+  sta DATA
+0x4024: 8d 30 80         sta 0x8030                               cycles: ?
+
+  inx
+0x4027: e8               inx                                      cycles: ?
+
+  inx
+0x4028: e8               inx                                      cycles: ?
+
+  inx
+0x4029: e8               inx                                      cycles: ?
+
+  inx
+0x402a: e8               inx                                      cycles: ?
+
+  cpx.l #12
+0x402b: e0 0c 00 00 00   cpx #0x000c                              cycles: ?
+
+  bne angles
+0x4030: d0 ef            bne 0x4021 (offset=-17)                  cycles: ?
+
+  sep #0x20
+0x4032: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #MATH_ROT
+0x4034: a9 80            lda #0x0080                              cycles: ?
+
+  sta LIB
+0x4036: 8d 3b 80         sta 0x803b                               cycles: ?
+
+  lda.b #6
+0x4039: a9 06            lda #0x0006                              cycles: ?
+
+  sta REG
+0x403b: 8d 39 80         sta 0x8039                               cycles: ?
+
+  rep #0x20
+0x403e: c2 20            rep #0x20                                cycles: ?
+
+  lda 0x010c
+0x4040: ad 0c 01         lda 0x010c                               cycles: ?
+
+  sta DATA
+0x4043: 8d 30 80         sta 0x8030                               cycles: ?
+
+  sep #0x20
+0x4046: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #10
+0x4048: a9 0a            lda #0x000a                              cycles: ?
+
+  sta REG
+0x404a: 8d 39 80         sta 0x8039                               cycles: ?
+
+  rep #0x20
+0x404d: c2 20            rep #0x20                                cycles: ?
+
+  lda 0x0110
+0x404f: ad 10 01         lda 0x0110                               cycles: ?
+
+  sta DATA
+0x4052: 8d 30 80         sta 0x8030                               cycles: ?
+
+  sep #0x20
+0x4055: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #14
+0x4057: a9 0e            lda #0x000e                              cycles: ?
+
+  sta REG
+0x4059: 8d 39 80         sta 0x8039                               cycles: ?
+
+  rep #0x20
+0x405c: c2 20            rep #0x20                                cycles: ?
+
+  lda 0x0114
+0x405e: ad 14 01         lda 0x0114                               cycles: ?
+
+  sta DATA
+0x4061: 8d 30 80         sta 0x8030                               cycles: ?
+
+  sep #0x20
+0x4064: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #29
+0x4066: a9 1d            lda #0x001d                              cycles: ?
+
+  sta REG
+0x4068: 8d 39 80         sta 0x8039                               cycles: ?
+
+  rep #0x20
+0x406b: c2 20            rep #0x20                                cycles: ?
+
+  lda 0x0118
+0x406d: ad 18 01         lda 0x0118                               cycles: ?
+
+  sta DATA
+0x4070: 8d 30 80         sta 0x8030                               cycles: ?
+
+  lda 0x011c
+0x4073: ad 1c 01         lda 0x011c                               cycles: ?
+
+  sta DATA
+0x4076: 8d 30 80         sta 0x8030                               cycles: ?
+
+  lda 0x0120
+0x4079: ad 20 01         lda 0x0120                               cycles: ?
+
+  sta DATA
+0x407c: 8d 30 80         sta 0x8030                               cycles: ?
+
+  ldx.l #0
+0x407f: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+point:
+  sep #0x20
+0x4084: e2 20            sep #0x20                                cycles: ?
+
+  stz REG
+0x4086: 9c 39 80         stz 0x8039                               cycles: ?
+
+  rep #0x20
+0x4089: c2 20            rep #0x20                                cycles: ?
+
+  lda 0x0200,x
+0x408b: bd 00 02         lda 0x0200,x                             cycles: ?
+
+  sta DATA
+0x408e: 8d 30 80         sta 0x8030                               cycles: ?
+
+  lda 0x0204,x
+0x4091: bd 04 02         lda 0x0204,x                             cycles: ?
+
+  sta DATA
+0x4094: 8d 30 80         sta 0x8030                               cycles: ?
+
+  lda 0x0208,x
+0x4097: bd 08 02         lda 0x0208,x                             cycles: ?
+
+  sta DATA
+0x409a: 8d 30 80         sta 0x8030                               cycles: ?
+
+  sep #0x20
+0x409d: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #MATH_PROJECT
+0x409f: a9 ba            lda #0x00ba                              cycles: ?
+
+  sta LIB
+0x40a1: 8d 3b 80         sta 0x803b                               cycles: ?
+
+  rep #0x20
+0x40a4: c2 20            rep #0x20                                cycles: ?
+
+  lda DATA               ; waits for the end of the program
+0x40a6: ad 30 80         lda 0x8030                               cycles: ?
+
+  sta 0x0600,x
+0x40a9: 9d 00 06         sta 0x0600,x                             cycles: ?
+
+  lda DATA
+0x40ac: ad 30 80         lda 0x8030                               cycles: ?
+
+  sta 0x0604,x
+0x40af: 9d 04 06         sta 0x0604,x                             cycles: ?
+
+  lda DATA
+0x40b2: ad 30 80         lda 0x8030                               cycles: ?
+
+  sta 0x0608,x
+0x40b5: 9d 08 06         sta 0x0608,x                             cycles: ?
+
+  txa
+0x40b8: 8a               txa                                      cycles: ?
+
+  clc
+0x40b9: 18               clc                                      cycles: ?
+
+  adc.l #12
+0x40ba: 69 0c 00 00 00   adc #0x000c                              cycles: ?
+
+  tax
+0x40bf: aa               tax                                      cycles: ?
+
+  cpx.l #768
+0x40c0: e0 00 03 00 00   cpx #0x0300                              cycles: ?
+
+  bne point
+0x40c5: d0 bd            bne 0x4084 (offset=-67)                  cycles: ?
+
+  inc 0x20
+0x40c7: e6 20            inc 0x20                                 cycles: ?
+
+  jmp again
+0x40c9: 4c 10 40         jmp 0x4010                               cycles: ?
+
+data sections:
+4004: 42 fb                                            B.
+

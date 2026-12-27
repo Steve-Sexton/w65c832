@@ -1,0 +1,126 @@
+;; Board test of the math unit, for tools/math_board.py: writes 1 KB from 0x0400 into the user page of the program memory
+;; and reads both pages back: user page to 0x0800, library to 0x0c00. 0x20 = 1 at the end.
+.65832
+.org 0x4000
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+  sec
+0x4002: 38               sec                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: 65832 mode
+  rep #0x30
+0x4006: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x01ff
+0x4008: a2 ff 01 00 00   ldx #0x01ff                              cycles: ?
+
+  txs
+0x400d: 9a               txs                                      cycles: ?
+
+  sep #0x20              ; A has 8 bits
+0x400e: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #0x40            ; page of the reads: library. The writes go to the user page
+0x4010: a9 40            lda #0x0040                              cycles: ?
+
+  sta 0x8038
+0x4012: 8d 38 80         sta 0x8038                               cycles: ?
+
+  stz 0x803e
+0x4015: 9c 3e 80         stz 0x803e                               cycles: ?
+
+  ldx.l #0
+0x4018: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+write:
+  lda 0x0400,x
+0x401d: bd 00 04         lda 0x0400,x                             cycles: ?
+
+  sta 0x803d
+0x4020: 8d 3d 80         sta 0x803d                               cycles: ?
+
+  inx
+0x4023: e8               inx                                      cycles: ?
+
+  cpx.l #1024
+0x4024: e0 00 04 00 00   cpx #0x0400                              cycles: ?
+
+  bne write
+0x4029: d0 f2            bne 0x401d (offset=-14)                  cycles: ?
+
+  stz 0x8038
+0x402b: 9c 38 80         stz 0x8038                               cycles: ?
+
+  stz 0x803e
+0x402e: 9c 3e 80         stz 0x803e                               cycles: ?
+
+  ldx.l #0
+0x4031: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+read_user:
+  lda 0x803d
+0x4036: ad 3d 80         lda 0x803d                               cycles: ?
+
+  sta 0x0800,x
+0x4039: 9d 00 08         sta 0x0800,x                             cycles: ?
+
+  inx
+0x403c: e8               inx                                      cycles: ?
+
+  cpx.l #1024
+0x403d: e0 00 04 00 00   cpx #0x0400                              cycles: ?
+
+  bne read_user
+0x4042: d0 f2            bne 0x4036 (offset=-14)                  cycles: ?
+
+  lda.b #0x40
+0x4044: a9 40            lda #0x0040                              cycles: ?
+
+  sta 0x8038
+0x4046: 8d 38 80         sta 0x8038                               cycles: ?
+
+  stz 0x803e
+0x4049: 9c 3e 80         stz 0x803e                               cycles: ?
+
+  ldx.l #0
+0x404c: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+read_library:
+  lda 0x803d
+0x4051: ad 3d 80         lda 0x803d                               cycles: ?
+
+  sta 0x0c00,x
+0x4054: 9d 00 0c         sta 0x0c00,x                             cycles: ?
+
+  inx
+0x4057: e8               inx                                      cycles: ?
+
+  cpx.l #1024
+0x4058: e0 00 04 00 00   cpx #0x0400                              cycles: ?
+
+  bne read_library
+0x405d: d0 f2            bne 0x4051 (offset=-14)                  cycles: ?
+
+  rep #0x20
+0x405f: c2 20            rep #0x20                                cycles: ?
+
+  lda.l #1
+0x4061: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta 0x20
+0x4066: 85 20            sta 0x20                                 cycles: ?
+
+stay:
+  bra stay
+0x4068: 80 fe            bra 0x4068 (offset=-2)                   cycles: ?
+
+data sections:
+4004: 42 fb                                            B.
+
