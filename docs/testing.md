@@ -377,7 +377,7 @@ python tools/math_asm.py
 python tb/test_math.py
 ```
 
-**Needs:** naken_asm and yosys. **Time:** 10 seconds.
+**Needs:** naken_asm and yosys. **Time:** 15 seconds.
 
 This test checks the programs of the math unit and its reference model. The next section checks the unit:
 
@@ -390,9 +390,9 @@ This test checks the programs of the math unit and its reference model. The next
 | Operations | Each operation: numbers calculated by hand, edge values against a second definition, all shift distances from 0 to 63, all 33 results of CLZ |
 | Control | Jumps, loops, subroutines, wrong operations, the time limit, and each exact rule of the model |
 | Library | 10,000 cases for each program, against floating point numbers. The clocks. The registers that must stay |
-| Assembler | The words, 41 errors with their line, and back from the listing to the same words |
+| Assembler | The words, 55 errors with their line, and back from the listing to the same words |
 | Files | The committed files are new. naken_asm reads the `.inc` files. The block RAM gets the same words in the simulation and in the build |
-| Planted defects | 46 defects in the assembler, the model and the programs. The test must find each one |
+| Planted defects | 52 defects in the assembler, the model and the programs. The test must find each one |
 
 The limits: 1 unit of the last bit for a matrix, 0.000001 for sine and cosine, 0.000003 for the matrix of `rot`, 0.05
 pixel for `project`.
@@ -405,7 +405,7 @@ pixel for `project`.
 python tb/run_math_tb.py
 ```
 
-**Needs:** Verilator, Icarus Verilog, yosys and MSVC. **Time:** 80 seconds with 3 jobs at the same time. Without MSVC,
+**Needs:** Verilator, Icarus Verilog, yosys and MSVC. **Time:** 90 seconds with 3 jobs at the same time. Without MSVC,
 Icarus Verilog runs all of it. That needs more than 10 minutes.
 
 **Checks:** `src/math_unit.v` alone, against two models: `math_model.py` (what a program does) and `math_port.py` (what
@@ -420,7 +420,7 @@ the CPU sees, clock by clock).
 | Other parameters | `MUL_CLOCKS` 2 and 4, and a short time limit, so that it cuts programs at each place |
 | Multiplier path | The operands do not change for `MUL_CLOCKS` clocks before the product is stored |
 | Netlist | One block RAM in the safe form of [fpga-memory.md](fpga-memory.md), with the library in it. One multiplier block without registers |
-| Planted defects | 48 defects in all parts. The test must find each one |
+| Planted defects | 53 defects in all parts. The test must find each one |
 
 Icarus Verilog runs the special programs and a part of the bus test too. It shows a signal that nobody set.
 
@@ -503,7 +503,7 @@ Verilator: `tb/fast_build.py` compiles the same testbench to a program, 5 to 20 
 | `python tb/run_cpu_tests.py --mutants` | 60 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 15 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
-| `python tb/run_math_tb.py` | 48 defects of the math unit are found (part of the normal run) |
+| `python tb/run_math_tb.py` | 53 defects of the math unit are found (part of the normal run) |
 | `python tb/compare/run.py --selftest` | 32 broken copies are caught, 5 of them with early memory ports. 2 CPUs without a defect show no difference. About 2 min |
 
 `board.py klaus` and `board.py irq` also have a test that must fail (a damaged

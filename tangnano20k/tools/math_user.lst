@@ -11,78 +11,80 @@ math_user.math, made by math_asm.py. Page: user, 49 of 256 words
     6  # ---- 3 x 3 times 3 x 3 ----
     7  # In: r3 to r11 and r12 to r20. Out: r21 to r29 = first x second.
     8  # The numbers of one of the two matrices must not be larger than 1.0. Else the sum can be too large.
-    9  .program mm33
-   10    MACC r3,r12; MACC r4,r15; MACC r5,r18; RND r21,30
+    9  # After it, send r24 to r26 (constants) and r29 of "project" again.
+   10  .program mm33
+   11    MACC r3,r12; MACC r4,r15; MACC r5,r18; RND r21,30
          000     00060c05  MACC r3,r12
          001     00079005  MACC r4,r15
          002     00091405  MACC r5,r18
          003     01e002a7  RND r21,30
-   11    MACC r3,r13; MACC r4,r16; MACC r5,r19; RND r22,30
+   12    MACC r3,r13; MACC r4,r16; MACC r5,r19; RND r22,30
          004     00068c05  MACC r3,r13
          005     00081005  MACC r4,r16
          006     00099405  MACC r5,r19
          007     01e002c7  RND r22,30
-   12    MACC r3,r14; MACC r4,r17; MACC r5,r20; RND r23,30
+   13    MACC r3,r14; MACC r4,r17; MACC r5,r20; RND r23,30
          008     00070c05  MACC r3,r14
          009     00089005  MACC r4,r17
          00a     000a1405  MACC r5,r20
          00b     01e002e7  RND r23,30
-   13    MACC r6,r12; MACC r7,r15; MACC r8,r18; RND r24,30
+   14    MACC r6,r12; MACC r7,r15; MACC r8,r18; RND r24,30
          00c     00061805  MACC r6,r12
          00d     00079c05  MACC r7,r15
          00e     00092005  MACC r8,r18
          00f     01e00307  RND r24,30
-   14    MACC r6,r13; MACC r7,r16; MACC r8,r19; RND r25,30
+   15    MACC r6,r13; MACC r7,r16; MACC r8,r19; RND r25,30
          010     00069805  MACC r6,r13
          011     00081c05  MACC r7,r16
          012     0009a005  MACC r8,r19
          013     01e00327  RND r25,30
-   15    MACC r6,r14; MACC r7,r17; MACC r8,r20; RND r26,30
+   16    MACC r6,r14; MACC r7,r17; MACC r8,r20; RND r26,30
          014     00071805  MACC r6,r14
          015     00089c05  MACC r7,r17
          016     000a2005  MACC r8,r20
          017     01e00347  RND r26,30
-   16    MACC r9,r12; MACC r10,r15; MACC r11,r18; RND r27,30
+   17    MACC r9,r12; MACC r10,r15; MACC r11,r18; RND r27,30
          018     00062405  MACC r9,r12
          019     0007a805  MACC r10,r15
          01a     00092c05  MACC r11,r18
          01b     01e00367  RND r27,30
-   17    MACC r9,r13; MACC r10,r16; MACC r11,r19; RND r28,30
+   18    MACC r9,r13; MACC r10,r16; MACC r11,r19; RND r28,30
          01c     0006a405  MACC r9,r13
          01d     00082805  MACC r10,r16
          01e     0009ac05  MACC r11,r19
          01f     01e00387  RND r28,30
-   18    MACC r9,r14; MACC r10,r17; MACC r11,r20; RND r29,30
+   19    MACC r9,r14; MACC r10,r17; MACC r11,r20; RND r29,30
          020     00072405  MACC r9,r14
          021     0008a805  MACC r10,r17
          022     000a2c05  MACC r11,r20
          023     01e003a7  RND r29,30
-   19    END r21
+   20    END r21
          024     000002a0  END r21
-   20
-   21  # ---- Up to 64 Mandelbrot steps ----
-   22  # In: r0, r1 = z. r2, r3 = c. r7 = 4.0. Format 8.24. Out: r0, r1 = the new z.
-   23  # FLAG = 1: z was outside the circle (z x z > 4) before the last step. Work: r4 to r6.
-   24  .program mandel
-   25    CNT 64
+   21
+   22  # ---- Up to 64 Mandelbrot steps ----
+   23  # In: r0, r1 = z. r2, r3 = c. r7 = 4.0. Format 8.24. Out: r0, r1 = the new z.
+   24  # All parts of z and c: from -4.0 to 4.0. Else a step can be too large, and only OVERFLOW shows it.
+   25  # FLAG = 1: z was outside the circle (z x z > 4) before the last step. Work: r4 to r6.
+   26  .program mandel
+   27    CNT 64
          025     0400000d  CNT 64
-   26  mandel_next:
-   27    MUL r4,r0,r0,24; MUL r5,r1,r1,24; MUL r1,r0,r1,23
+   28  mandel_next:
+   29    MUL r4,r0,r0,24; MUL r5,r1,r1,24; MUL r1,r0,r1,23
          026     01800081  MUL r4,r0,r0,24
          027     018084a1  MUL r5,r1,r1,24
          028     01708021  MUL r1,r0,r1,23
-   28    ADD r1,r1,r3; SUB r0,r4,r5; ADD r0,r0,r2
+   30    ADD r1,r1,r3; SUB r0,r4,r5; ADD r0,r0,r2
          029     00018422  ADD r1,r1,r3
          02a     00029003  SUB r0,r4,r5
          02b     00010002  ADD r0,r0,r2
-   29    ADD r6,r4,r5; CMP r7,r6; BF mandel_end
+   31    ADD r6,r4,r5; CMP r7,r6; BF mandel_end
          02c     000290c2  ADD r6,r4,r5
          02d     00031c04  CMP r7,r6
          02e     0300000b  BF 0x030
-   30    LOOP mandel_next
+   32    LOOP mandel_next
          02f     0260000a  LOOP 0x026
-   31  mandel_end:
-   32    END r0
+   33  mandel_end:
+   34    END r0
          030     00000000  END r0
 
 Programs

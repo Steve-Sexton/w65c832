@@ -6,6 +6,7 @@
 # ---- 3 x 3 times 3 x 3 ----
 # In: r3 to r11 and r12 to r20. Out: r21 to r29 = first x second.
 # The numbers of one of the two matrices must not be larger than 1.0. Else the sum can be too large.
+# After it, send r24 to r26 (constants) and r29 of "project" again.
 .program mm33
   MACC r3,r12; MACC r4,r15; MACC r5,r18; RND r21,30
   MACC r3,r13; MACC r4,r16; MACC r5,r19; RND r22,30
@@ -20,6 +21,7 @@
 
 # ---- Up to 64 Mandelbrot steps ----
 # In: r0, r1 = z. r2, r3 = c. r7 = 4.0. Format 8.24. Out: r0, r1 = the new z.
+# All parts of z and c: from -4.0 to 4.0. Else a step can be too large, and only OVERFLOW shows it.
 # FLAG = 1: z was outside the circle (z x z > 4) before the last step. Work: r4 to r6.
 .program mandel
   CNT 64

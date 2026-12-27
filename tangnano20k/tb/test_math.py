@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test of tools/math_asm.py, the library of the math unit, and the reference model math_model.py.
 
-  python test_math.py                all: 10 seconds
+  python test_math.py                all: 15 seconds
   python test_math.py --cases 500    fewer cases for each library program
   python test_math.py --defects      only the planted defects
 
@@ -404,7 +404,7 @@ def case_project(rnd, k):
         rows, p = [[(x == y) * ONE for x in range(3)] for y in range(3)], [0, 0, 0]
         next_to = min((2 << rnd.randrange(29)) + rnd.choice((-1, 1)), ONE - 1)
         z = rnd.choice([1, 2, 3, ONE - 1, ONE - 2, 1 << rnd.randrange(30), next_to] + [round(2 ** rnd.uniform(0, 29.999))] * 4)
-        top = min(2 * z - 1, 2 * ONE - 1)
+        top = 199 * z // 100
         move = [rnd.choice([top, -top, 0] + [rnd.randint(-top, top)] * 5) for _ in range(2)] + [z]
         if behind:
             move[2] = rnd.choice([0, -1, -z])
@@ -553,6 +553,7 @@ ERRORS = [
     ("LDC r1,0x100000000\nEND r0", 3, "range"),
     ("LDC r1,0.5\nEND r0", 3, "not a whole number"),
     ("LDC r1,q30(1e999)\nEND r0", 3, "too large"),
+    ("LDC r1,q30(1e999-1e999)\nEND r0", 3, "too large"),
     ("LDC r1,1/0\nEND r0", 3, "division by 0"),
     ("LDC r1,2**9\nEND r0", 3, "cannot read"),
     ("LDC r1,1<<99\nEND r0", 3, "wrong shift"),
@@ -560,6 +561,11 @@ ERRORS = [
     ("JMP there\nEND r0", 3, "unknown name 'there'"),
     ("JMP 9\nEND r0", 3, "no operation at address 9"),
     ("JMP 2\nLDC r1,5\nEND r0", 3, "the number of LDC"),
+    ("JMP 0x170\nEND r0", 3, "the number of LDC"),
+    ("CMP r1,r2\nBF x\nEND r0\nx:", 6, "no operation after the label 'x'"),
+    ("CMP r1,r2\nBF x\nEND r0\nx:\n.program q\nEND r0", 6, "no operation after the label 'x'"),
+    ("BF x\nEND r0\nx:\n.org 9\n.program q\nEND r0", 5, "no operation after the label 'x'"),
+    ("BF x\n" + "ADD r1,r1,r1\n" * 254 + "END r0\nx:", 259, "no operation after the label 'x'"),
     ("a: END r0\na: END r0", 4, "'a' is there already"),
     ("cosine: END r0", 3, "'cosine' is there already"),
     ("r5 = 3\nEND r0", 3, "has a meaning"),
@@ -574,7 +580,15 @@ ERRORS = [
     ("CAL s\nEND r0\n.subroutine s\nJMP u\n.program u\nCAL cosine\nEND r0", 8, "only one level"),
     ("LOOP p\nEND r0", 3, "LOOP without CNT"),
     ("BF x\nCNT 3\nx: LOOP x\nEND r0", 5, "LOOP without CNT"),
+    ("CNT 3\na: LOOP a\nb: LOOP b\nEND r0", 5, "LOOP without CNT"),
+    ("CNT 3\na: CNT 4\nb: LOOP b\nLOOP a\nEND r0", 6, "LOOP without CNT"),
+    ("CNT 3\na: CAL s\nLOOP a\nEND r0\n.subroutine s\nCNT 4\nb: LOOP b\nRET", 5, "LOOP without CNT"),
+    ("CAL s\nADD r1,r1,r1\n.subroutine s\nRET", 4, "past its last word"),
+    ("BNF s\nEND r0\n.subroutine s\nRET", 6, "RET in 'p' without CAL"),
+    ("a: JMP a", 3, "'p' has no way to END"),
+    ("BF x\nCAL s\nx: END r0\n.subroutine s\nMOV r1,r2\nJMP s", 7, "'s' has no way to RET or END"),
     ("END r0\n.program q", 4, "'q' has no operation"),
+    ("BF q\nEND r0\n.program q", 5, "'q' has no operation"),
     ("END r0\n.org 0\nEND r0", 4, "higher address"),
     ("END r0\n.org 9\nEND r0", 5, "write .program or .subroutine"),
     ("END r0\n.word 9", 4, "unknown word"),
@@ -604,17 +618,18 @@ def operations_of_listing(code, text):
 
 
 def random_source(rnd, asm):
-    """A program with each kind of operation."""
+    """A program with each kind of operation. LOOP has its own CNT, and JMP goes forward: so there is
+    always a way to END."""
     count = rnd.randrange(3, 60)
     lines = [".page user", ".org %d" % rnd.randrange(100), ".program p", "CNT 3"]
     for n in range(count):
         name = rnd.choice([name for name in asm.OPERATIONS if name not in ("RET", "END")])
         make = {"n": lambda: str(rnd.randrange(64)), "s": lambda: str(rnd.randrange(32)), "c": lambda: str(rnd.randrange(1, 512)),
                 "w": lambda: str(rnd.choice([rnd.getrandbits(32), -rnd.getrandbits(31)])),
-                "t": lambda: "s" if name == "CAL" else "l%d" % rnd.randrange(count)}
+                "t": lambda: "s" if name == "CAL" else "l%d" % rnd.randrange(n + 1 if name == "JMP" else 0, count + 1)}
         operands = [make.get(kind, lambda: "r%d" % rnd.randrange(32))() for kind in asm.OPERATIONS[name][1]]
-        lines.append("l%d: %s %s" % (n, name, ",".join(operands)))
-    return "\n".join([*lines, "END r3", ".subroutine s", "RET"])
+        lines.append("l%d: %s%s %s" % (n, "CNT 9; " if name == "LOOP" else "", name, ",".join(operands)))
+    return "\n".join([*lines, "l%d: END r3" % count, ".subroutine s", "RET"])
 
 
 def check_assembler(parts):
@@ -819,7 +834,13 @@ DEFECTS = [
     ("asm", 'if pc + size > code.page + 256', 'if pc + size > code.page + 257'),
     ("asm", 'if value in code.numbers or', 'if'),
     ("asm", 'enumerate(code.source, 1):\n        text = line', 'enumerate(code.source, 0):\n        text = line'),
+    ("asm", 'library and value in library.numbers', 'False'),
+    ("asm", 'elif not first <= code.names[name] < first + size:', 'elif code.names[name] not in code.words:'),
     ("asm", 'if back is not None:', 'if False:'),
+    ("asm", 'elif back >= 0:', 'elif False:'),
+    ("asm", 'operation in ("JMP", "LOOP", "BF", "BNF")', 'operation in ("JMP", "LOOP", "BF")'),
+    ("asm", 'counted and not (ended and way == following)', 'counted'),
+    ("asm", 'if not ends and not found:', 'if False:'),
     ("asm", 'word >> 8 * n & 255', 'word >> 24 - 8 * n & 255'),
     ("asm", 'for half in (word & 0xFFFF, word >> 16)', 'for half in (word >> 16, word & 0xFFFF)'),
     ("asm", 'reversed(row)', 'row'),

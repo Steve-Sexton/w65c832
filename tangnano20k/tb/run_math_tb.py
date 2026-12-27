@@ -107,6 +107,8 @@ def program(rnd, jumps, size=40):
         elif kind < .45:
             rounds = rnd.choice((1, 2, 3, 7)) if rnd.random() < .99 else rnd.choice((0, 511))
             body = calculate(rnd.randrange(1, 4)) if rounds in range(1, 8) else []
+            if body and rnd.random() < .3:
+                body.append(jump(rnd, "CAL", rnd.choice(parts)))
             place = put(place, [jump(rnd, "CNT", rounds), *body, jump(rnd, "LOOP", place + 1)])
         elif kind < .65:
             place = put(place, [jump(rnd, "CAL", rnd.choice(parts))])
@@ -166,6 +168,12 @@ def special_programs():
     add = encode("ADD", d=1, a=1, b=2)
     yield [encode("MACC", a=1, b=1)] * 2 + [encode("RND", d=3, n=32), end], 0, {1: 1 << 31}     # the sum wraps
     yield [encode("CNT", c=0), add, encode("LOOP", t=1), end], 0, {2: 1}
+    # A loop that ends leaves the count at 0, so the next LOOP without CNT has 512 rounds.
+    yield [encode("CNT", c=2), encode("LOOP", t=1), add, encode("LOOP", t=2), end], 0, {2: 1}
+    # CAL does not change the count, and RET does not change the return address: the second RET goes to 2 again.
+    yield [encode("CNT", c=3), encode("CAL", t=4), encode("LOOP", t=1), end, add, encode("RET")], 0, {2: 1}
+    yield [encode("ADD", d=3, a=3, b=2), encode("CAL", t=6), add, encode("CMP", a=2, b=1), encode("BF", t=7),
+           encode("JMP", t=6), encode("RET"), end], 0, {1: 0, 2: 1, 3: 0}
     # What the program before leaves must not come into the next one: sum, FLAG, count, return address.
     yield [encode("CNT", c=99), encode("MACC", a=1, b=1), encode("CMP", a=2, b=1), encode("CAL", t=4), end], 0, {1: 1 << 31, 2: 5}
     yield {0: end, 8: encode("BF", t=0), 9: encode("RND", d=3, n=0), 10: add, 11: encode("LOOP", t=10), 12: encode("RET"), 5: 31}, 8, {2: 1}
@@ -381,6 +389,20 @@ def make_accesses(seed, steps, limit):
             for _ in range(16):
                 unit.read(port.PROGRAM)
         sweep(unit)
+        # Reset sets the automatic start and the byte number of PROGRAM to 0.
+        for what, value in ((port.CONTROL, 0xE3), (port.AUTO_PC, 0x20), (port.REG, 3), (port.PADDR, 0x40), (port.PROGRAM, 0x99)):
+            unit.write(what, value)
+        unit.reset()
+        unit.read(port.CONTROL)
+        unit.read(port.AUTO_PC)
+        for value in (0x12, 0x34, 0x56, 0x78):
+            unit.write(port.PROGRAM, value)
+        unit.write(port.PADDR, 0)
+        for _ in range(4):
+            unit.read(port.PROGRAM)
+        unit.number(0x13579BDF)             # register 0 = LAST: it must not start a program
+        unit.read(port.STATUS)
+        unit.compare()
         if limit == math_model.TIME_LIMIT:
             unit.load(0x30, [encode("JMP", t=0x30)])
             for first in (port.DATA, port.STATUS):
@@ -541,6 +563,8 @@ DEFECTS = [
     ("the interrupt is always on", "assign irq = done && irq_on;", "assign irq = done;"),
     ("a clear in the last clock loses DONE", "END:  begin rp <= word[9:5]; done <= 1;", "END:  begin rp <= word[9:5]; done <= !(clear && data_in[6]);"),
     ("reset leaves the interrupt on", "{ auto_on, auto_page, irq_on, last } <= 0;", "{ auto_on, auto_page, last } <= 0;"),
+    ("reset leaves the automatic start on", "{ auto_on, auto_page, irq_on, last } <= 0;", "{ auto_page, irq_on, last } <= 0;"),
+    ("reset leaves the byte number of PROGRAM", "    pbyte <= 0;", ""),
     ("reset does not stop the program", "error, flag } <= 0;\n    state <= IDLE;", "error, flag } <= 0;"),
     # program control
     ("the sum of the program before stays", "    sum <= 0;\n    flag <= 0;", "    flag <= 0;"),
@@ -551,6 +575,9 @@ DEFECTS = [
     ("the time limit is one clock early", "busy && &clocks", "&clocks[TIME_BITS-1:1]"),
     ("operation 26 is not an error", "word[4:3] == 3 && word[1]", "word[4:2] == 7 && word[1]"),
     ("LOOP with count 0 ends", "if (count != 1)", "if (count > 1)"),
+    ("LOOP does not count down when it ends", "count <= count - 1'd1;", "if (count != 1'd1) count <= count - 1'd1;"),
+    ("CAL sets the count to 0", "back <= pc_next;", "back <= pc_next; count <= 0;"),
+    ("RET sets the return address to 0", "pc <= back;", "pc <= back; back <= 0;"),
     ("CAL returns to itself", "back <= pc_next;", "back <= pc;"),
     ("a program cannot go over the end of a page", "wire [8:0] pc_next = pc + 1'd1;", "wire [8:0] pc_next = { pc[8], pc[7:0] + 8'd1 };"),
     ("the number of LDC is executed", "if (op == LDC) begin pc <= pc_next; state <= FETCH_LOW; end", "if (op == LDC) state <= FETCH_LOW;"),

@@ -33,8 +33,15 @@ Operations, with D, A, B = registers:
   RET
 tb/math_model.py has the exact rules of the operations.
 
-The assembler also follows each way through a program. It finds a missing END, CAL inside a
-subroutine, RET without CAL and LOOP without CNT.
+The assembler also follows each way through a program. It finds these errors:
+- a way that runs past the last word of the program (END, RET or JMP is missing)
+- a program that has no way to END, or a subroutine that has no way to RET or END
+- CAL inside a subroutine, and RET without CAL
+- LOOP without CNT before it. Each LOOP needs its own CNT, because a LOOP that ends leaves the count
+  at 0. So a loop inside a loop is an error too: there is only one count
+It does not find a program that has a way to END but never takes it: the time limit of the unit stops
+such a program. It also does not find a LOOP that uses the rest of the count of a loop that ended with
+BF, BNF or JMP.
 """
 import argparse
 import ast
@@ -156,7 +163,7 @@ def number_of(text, constants):
         raise Wrong("cannot read the number '%s'" % text) from None
     try:
         return value(tree)
-    except OverflowError:
+    except (OverflowError, ValueError):         # ValueError: infinite minus infinite
         raise Wrong("the number '%s' is too large" % text) from None
 
 
@@ -188,6 +195,7 @@ def assemble(source, library=None, name="source"):
     code, errors, constants = Code(), [], {}
     code.source = source.splitlines()
     todo = []                                   # (address, line number, operation, operands, constants)
+    places = {}                                 # program or label -> (line number, its program)
     pc, program = None, None
     outside = library.names if library else {}
 
@@ -225,6 +233,7 @@ def assemble(source, library=None, name="source"):
             code.names[rest] = pc
             program = rest
             code.programs[rest] = word, pc, 0
+            places[rest] = number, program
             return
         if word == ".org":
             place = code.page + number_of(rest, constants)
@@ -237,8 +246,10 @@ def assemble(source, library=None, name="source"):
         if program is None:
             raise Wrong("write .program or .subroutine first")
         if text.endswith(":"):
-            new_name(text[:-1].strip())
-            code.names[text[:-1].strip()] = pc
+            label = text[:-1].strip()
+            new_name(label)
+            code.names[label] = pc
+            places[label] = number, program
             return
         if word.upper() not in OPERATIONS:
             raise Wrong("unknown operation '%s'" % word)
@@ -299,6 +310,13 @@ def assemble(source, library=None, name="source"):
             code.words[place] = encode(operation, **fields)
         except Wrong as error:
             errors.append((number, str(error)))
+    if not errors:
+        for name, (number, owner) in places.items():
+            _, first, size = code.programs[owner]
+            if not size:
+                errors.append((places[owner][0], "'%s' has no operation" % owner))
+            elif not first <= code.names[name] < first + size:
+                errors.append((number, "there is no operation after the label '%s' in '%s'" % (name, owner)))
     if code.page is None and not errors:
         errors.append((1, "there is no .page"))
     if not errors:
@@ -309,23 +327,20 @@ def assemble(source, library=None, name="source"):
 
 
 def check_flow(code, library=None):
-    """Follows each way through each program. Finds a second level of CAL, RET without CAL, LOOP
-    without CNT, and a program that runs past its last word. -> list of (line, text)"""
+    """Follows each way through each program. The docstring of the file says what it finds.
+    -> list of (line, text)"""
     words = {**(library.words if library else {}), **code.words}
     owner = {}
     for part in filter(None, (library, code)):
         for name, (_, first, size) in part.programs.items():
             owner.update((place, name) for place in range(first, first + size))
     errors = set()
-    for name, (kind, first, size) in code.programs.items():
-        if not size:
-            errors.add((next(n for n, line in enumerate(code.source, 1) if re.search(r"\b%s\b" % name, line)),
-                        "'%s' has no operation" % name))
-            continue
+    for name, (kind, first, _) in code.programs.items():
         # One state: address, return address (None: not in a subroutine, -1: the caller is not known),
-        # last line of this source (for a message about the library), and if there was a CNT.
+        # last line of this source (for a message about the library), and if there was a CNT for the next LOOP.
         inside = kind == ".subroutine"
         todo, seen = [(first, -1 if inside else None, code.line[first], inside)], set()
+        found, ends = set(), False
         while todo:
             state = todo.pop()
             if state in seen:
@@ -334,31 +349,36 @@ def check_flow(code, library=None):
             place, back, line, counted = state
             line = code.line.get(place, line)
             operation, to, following = NAMES[words[place] & 31], words[place] >> 20 & 511, place + 1
+            ends = ends or operation == "END" or operation == "RET" and back == -1
             ways = []                           # (next address, return address)
             if operation == "RET":
                 if back is None:
-                    errors.add((line, "RET in '%s' without CAL" % name))
+                    found.add((line, "RET in '%s' without CAL" % name))
                 elif back >= 0:
                     ways = [(back, None)]
             elif operation == "CAL":
                 if back is not None:
-                    errors.add((line, "CAL in a subroutine: there is only one level"))
+                    found.add((line, "CAL in a subroutine: there is only one level"))
                 elif following not in owner or owner[following] != owner[place]:
-                    errors.add((line, "nothing comes after CAL"))
+                    found.add((line, "nothing comes after CAL"))
                 else:
                     ways = [(to, following)]
             elif operation != "END":
                 if operation in ("JMP", "LOOP", "BF", "BNF"):
                     ways = [(to, back)]
                 if operation == "LOOP" and not counted:
-                    errors.add((line, "LOOP without CNT before it"))
+                    found.add((line, "LOOP without CNT before it. Each LOOP needs its own CNT"))
                 if operation != "JMP":
                     following += operation == "LDC"
                     if following in owner and owner[following] == owner[place]:
                         ways.append((following, back))
                     else:
-                        errors.add((line, "'%s' runs past its last word. END, RET or JMP is missing" % owner[place]))
-            todo += [(way, back, line, counted or operation == "CNT") for way, back in ways]
+                        found.add((line, "'%s' runs past its last word. END, RET or JMP is missing" % owner[place]))
+            ended = operation == "LOOP"         # the way after LOOP: the count is 0
+            todo += [(way, back, line, operation == "CNT" or counted and not (ended and way == following)) for way, back in ways]
+        if not ends and not found:
+            found.add((code.line[first], "'%s' has no way to %s" % (name, "RET or END" if inside else "END")))
+        errors |= found
     return sorted(errors)
 
 
