@@ -10,7 +10,8 @@ left half becomes blocks. The right half stays sharp, and a small copy of the co
 - At zoom 512, 6 % (first place) and 16 % (second place) are wrong.
 - From zoom 4096 on, more than half of the pixels are wrong, and you see blocks.
 
-**State:** the demo passed in simulation and did not run on the real board yet.
+**State:** the demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923).
+A person saw it there: it looks good and works.
 
 ## Start it
 
@@ -124,7 +125,7 @@ Some jobs use the opposite bytes. So a variable that is not set cannot be right 
 | buttons | 90 interrupts at different places of the program, with A of 8, 16 and 32 bits. Hold, go on, other colors, the start after the last picture |
 | defect (6 jobs) | A lost bit in the 16 bit square, 2 lost bits in the 32 bit square, a variable that is not set (2 jobs), a handler with `lda #`, S1 that does not draw. Each one must be found |
 
-**Not tested:** the real board and a real SSD1331 LCD.
+**Not tested:** a real SSD1331 LCD. On the board there was only a look, no test of each pixel.
 
 ## Files
 

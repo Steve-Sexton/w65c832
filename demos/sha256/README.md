@@ -3,7 +3,8 @@
 Type a line on the PC. After each key, the CPU calculates the SHA-256 of the line and draws its 256 bits. Change one
 letter, and about half of the bits change.
 
-**State:** the demo passed in simulation and did not run on the real board yet.
+**State:** the demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923).
+The hash of `abc` was right on the screen. A person saw it there: the picture, S1 and S2 worked.
 
 ## Start it
 
@@ -106,7 +107,7 @@ from `hashlib` of Python. Before the reset, the test fills the 8 KB RAM with ran
 | buttons | 36 x S1 and 65 x S2, most of them at random clocks, also in the first measurement and in an open line. S1 after lines with 3, 6 and 183 letters. No press is lost, and S2 does not push the result off page 2 |
 | defect (9 jobs) | A wrong rotate, a wrong number of blocks, a wrong constant, RAM that is not cleared, 2 wrong sums in the comparison, S1 with a fixed length, 2 wrong interrupt handlers. Each one must be found |
 
-**Not tested:** the real board, and how the picture looks while it changes.
+**Not tested:** how the picture looks while it changes. On the board there was only a short look, no test of each pixel.
 
 ## Files
 

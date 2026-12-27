@@ -48,7 +48,7 @@ Two more tricks:
 - **Stores that overlap.** The top byte of U and the line number of V make the address in the texture. Two 32 bit
   stores put them side by side. So no shift is necessary.
 
-**The fractions have 8 bits.** A place in the texture is never more than 1/128 of a texture pixel away from the
+**The fractions have 8 bits.** A place in the texture is never more than 1/128 of a texture pixel away, across or down, from the
 place with 32 bit coordinates. In 400 frames this changed 0.07 % of the pixels, and 22 of 6144 in the worst frame.
 
 **Three pixels have a wrong color. This is not a fault.** The program must start at 0x4000, and the texture

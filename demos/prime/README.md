@@ -5,7 +5,8 @@
 The CPU shows that a number with 157 digits is prime. It needs 0.234 seconds. Then it tests 2^523 - 1 and
 shows that this number is not prime.
 
-**State:** the demo passed in simulation and did not run on the real board yet.
+**State:** the demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923).
+Both answers and the last remainder were right (compared with Python), in 0.234 s and 0.235 s.
 
 ## Start it
 
@@ -113,8 +114,8 @@ the program does not set.
 | buttons | S2 and bytes from the PC at the right and the wrong time, with IRQ on all the time |
 | defect (8 jobs) | A lost carry, a wrong bit 521 or 523, a short borrow, a missing step, a variable that is not set, a clock that misses bytes, lost digits, an LED that is ahead of its text. Each one must be found |
 
-**Not tested:** the real board, a real terminal, the PLL and NMI. The program does not use interrupts. IRQ stays
-off. The vector of NMI is on the SD card, so do not use pin 28 with this demo.
+**Not tested:** NMI, and a real terminal (on the board, a small Python script read the text). The PLL is not in the
+simulation, but on the board it worked. The program does not use interrupts. IRQ stays off. The vector of NMI is on the SD card, so do not use pin 28 with this demo.
 
 ## Files
 
