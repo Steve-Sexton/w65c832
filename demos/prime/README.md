@@ -1,5 +1,7 @@
 # Prime test of 2^521 - 1
 
+[Up](../README.md)
+
 The CPU shows that a number with 157 digits is prime. It needs 0.234 seconds. Then it tests 2^523 - 1 and
 shows that this number is not prime.
 

@@ -278,8 +278,8 @@ this. `tools/board.py ram` checks every address.
 | File | What it is |
 |---|---|
 | [`README.md`](README.md) | This guide and index |
-| [`build.py`](build.py) | Builds the bitstreams. `hdmitest`, `monitor` and `cardtest` only by name. `clean` deletes all build output |
-| [`tang20k.cst`](tang20k.cst) | Pins of `system`, `iotest` and `cardtest` |
+| [`build.py`](build.py) | Builds the bitstreams. `hdmitest`, `monitor`, `cardtest` and `prime` (`../demos/prime`) only by name. `clean` deletes all build output |
+| [`tang20k.cst`](tang20k.cst) | Pins of `system`, `iotest`, `cardtest` and `prime` |
 | [`tang20k.sdc`](tang20k.sdc) | Clock limits of these designs: 67.5 MHz |
 | [`cputest.cst`](cputest.cst) | Pins of `cputest` and `sst` |
 | [`monitor.cst`](monitor.cst) | Pins of `monitor` |
