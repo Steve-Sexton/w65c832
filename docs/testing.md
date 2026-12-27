@@ -545,7 +545,7 @@ write mode 2, as it must ([fpga-memory.md](fpga-memory.md#rule-write-mode-2-for-
 ### Multiplier blocks and block RAM: `dsptest`
 
 This is step 1 of the math unit. **State:** the multiplier part passed on the board. The RAM part passed too, but
-with an older order of the addresses. The new order did not run on the board yet: see [the result](#result-on-the-board).
+with an older order of the addresses. The new order passed on the board at 27 and 67.5 MHz: see [the result](#result-on-the-board).
 
 The design has no CPU. It answers two questions that the tools cannot answer:
 
@@ -634,7 +634,8 @@ the same for both placements:
   not find the edge. No product was wrong by itself on the chip, only the planted ones.
 - **The multiplier part stays valid.** Its source did not change after `b1d9fb8`.
 - **The RAM part had a gap.** In that version the address stood still before each write (only kind 0). A fault that changes
-  the word of the clock before was not possible to find. The new kinds 1 to 3 did not run on the board yet.
+  the word of the clock before was not possible to find. On the same day the new order with the kinds 1 to 3 ran
+  on the board at 27 and 67.5 MHz, placement 1: 0 wrong bytes in 1.74 x 10^9 accesses of each block. Not run: 40.5 and 54 MHz, placement 2.
 
 **In simulation:** `python tb/run_dsptest_tb.py --netlist`. It runs the design from pin to pin with the program of the
 PC. The model of the multiplier block has a delay: just below and just above 1, 2 and 3 clocks. Faults in the models, the
