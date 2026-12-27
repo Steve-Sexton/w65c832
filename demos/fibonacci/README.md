@@ -70,7 +70,7 @@ about it. This core uses the rule of the 65816 for 8 digits. See R7 in
 
 ## The ADC, step by step
 
-**ADC = "add with carry".** It does this: `A = A + number in memory + carry`. The carry is one bit in the CPU. After the
+**ADC = "add with carry".** Here it is the name of a CPU instruction, not an analog to digital converter. It does this: `A = A + number in memory + carry`. The carry is one bit in the CPU. After the
 addition it is 1 if the result was too large for A.
 
 ### Decimal mode: SED and CLD
