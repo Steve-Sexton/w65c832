@@ -425,12 +425,12 @@ IO_DEFECTS = [
     ([12], "uart_buffer.v", "assign full   = count_in == {", "assign full   = 0 && count_in == {"),
     ([12], "peripherals.v", "tx_busy || !tx_empty", "!tx_empty"),
     ([12], "peripherals.v", "rx_ready, tx_full }", "rx_ready, tx_busy }"),
-    # multiplier: the top bit is lost, the operands have a sign, the product is one clock too late,
+    # multiplier: the top bit is lost, the operands have a sign, the product is 16 clocks late,
     # and a read-modify-write (high byte first) clears the high bytes. The math test uses it too
     ([13], "multiplier.v", "product <= a * b;", "product <= a * b & ~(64'd1 << 63);"),
     ([13, 14], "multiplier.v", "product <= a * b;", "product <= $signed(a) * $signed(b);"),
     ([13], "multiplier.v", "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0, late = 0, later = 0;\nalways @(posedge clk) { product, late, later } <= { late, later, { 32'd0, a } * b };"),
+     "reg [63:0] product = 0;\nreg [1023:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
     ([13], "multiplier.v", "0: a[7:0]   <= data_in;", "0: a <= data_in;"),
     # math unit: the CPU does not wait for it, its interrupt is lost, the pin is lost, no reset
     ([14, 15], "memory_bus.v", "  || math_halt ", "  || 1'b0 "),

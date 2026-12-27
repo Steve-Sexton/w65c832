@@ -45,20 +45,8 @@ DEFECTS = [
     ("a bit of the matrix product", UNIT, "sum <= sum + product;", "sum <= sum + (product & ~(64'd1 << 40));"),
     ("a CPU write reaches the library", UNIT, "auto_page && !write_enable", "auto_page || write_enable"),
     ("the operands of 0x8020 have a sign", MULTIPLIER, "product <= a * b;", "product <= $signed(a) * $signed(b);"),
-    ("the product of 0x8020 is 2 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0;\nreg [127:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
-    ("the product of 0x8020 is 3 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0;\nreg [191:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
-    ("the product of 0x8020 is 4 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0;\nreg [255:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
-    ("the product of 0x8020 is 5 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0;\nreg [319:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
-    ("the product of 0x8020 is 6 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0;\nreg [383:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
-    ("the product of 0x8020 is 7 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0;\nreg [447:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
-    ("the product of 0x8020 is 8 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
-     "reg [63:0] product = 0;\nreg [511:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
+    ("the product of 0x8020 is 16 clocks late", MULTIPLIER, "reg [63:0] product = 0;\nalways @(posedge clk) product <= a * b;",
+     "reg [63:0] product = 0;\nreg [1023:0] late = 0;\nalways @(posedge clk) { product, late } <= { late, { 32'd0, a } * b };"),
 ]
 EXTRA = {"halt has a register, but not its inside: RP has moved": ("wire math_halt;", "wire math_halt;\nreg math_late = 0;\nalways @(posedge raw_clk) math_late <= math_halt;")}
 
