@@ -1,0 +1,154 @@
+# Library of the math unit. It is in the bitstream, in the library page of the program memory.
+# tools/math_asm.py assembles it. tb/math_model.py has the exact rules of the operations.
+#
+# Formats
+#   matrix  2.30, 1.0 = 0x40000000
+#   point   any format, for example 16.16. All numbers of a point and of a move: below 2^30
+#   angle   a full turn is 2^32
+# RND and MUL cut, they do not round. The result is up to 1 unit of the last bit too low.
+# The sum has 64 bits and no check. ADD has no check too.
+
+.page library
+
+# ---- 3 x 3 times point ----
+# In: r0 to r2 point, r3 to r11 matrix, one row after the other. Out: r12 to r14.
+.program m33p
+  MACC r3,r0; MACC r4,r1; MACC r5,r2; RND r12,30
+  MACC r6,r0; MACC r7,r1; MACC r8,r2; RND r13,30
+  MACC r9,r0; MACC r10,r1; MACC r11,r2; RND r14,30
+  END r12
+
+# ---- 3 x 4 times point ----
+# In: r0 to r2 point, r3 to r14 matrix. r6, r10 and r14 are the move, in the format of the point.
+# Out: r15 to r17.
+.program m34p
+  MACC r3,r0; MACC r4,r1; MACC r5,r2; RND r15,30
+  ADD r15,r15,r6
+  MACC r7,r0; MACC r8,r1; MACC r9,r2; RND r16,30
+  ADD r16,r16,r10
+  MACC r11,r0; MACC r12,r1; MACC r13,r2; RND r17,30
+  ADD r17,r17,r14
+  END r15
+
+# ---- 4 x 4 times 4 numbers ----
+# In: r0 to r3 numbers, r4 to r19 matrix. Out: r20 to r23.
+.program m44p
+  MACC r4,r0; MACC r5,r1; MACC r6,r2; MACC r7,r3; RND r20,30
+  MACC r8,r0; MACC r9,r1; MACC r10,r2; MACC r11,r3; RND r21,30
+  MACC r12,r0; MACC r13,r1; MACC r14,r2; MACC r15,r3; RND r22,30
+  MACC r16,r0; MACC r17,r1; MACC r18,r2; MACC r19,r3; RND r23,30
+  END r20
+
+# ---- 3 x 4 times 3 x 4 ----
+# In: r3 to r14 and r15 to r26. Out: r3 to r14 = first x second. Work: r27 to r30.
+# The numbers of one of the two matrices must not be larger than 1.0. Else the sum can be too large.
+# After it, send r29 and r30 of "project" again.
+.program mm34
+  MACC r3,r15; MACC r4,r19; MACC r5,r23; RND r27,30
+  MACC r3,r16; MACC r4,r20; MACC r5,r24; RND r28,30
+  MACC r3,r17; MACC r4,r21; MACC r5,r25; RND r29,30
+  MACC r3,r18; MACC r4,r22; MACC r5,r26; RND r30,30
+  ADD r6,r6,r30; MOV r3,r27; MOV r4,r28; MOV r5,r29
+  MACC r7,r15; MACC r8,r19; MACC r9,r23; RND r27,30
+  MACC r7,r16; MACC r8,r20; MACC r9,r24; RND r28,30
+  MACC r7,r17; MACC r8,r21; MACC r9,r25; RND r29,30
+  MACC r7,r18; MACC r8,r22; MACC r9,r26; RND r30,30
+  ADD r10,r10,r30; MOV r7,r27; MOV r8,r28; MOV r9,r29
+  MACC r11,r15; MACC r12,r19; MACC r13,r23; RND r27,30
+  MACC r11,r16; MACC r12,r20; MACC r13,r24; RND r28,30
+  MACC r11,r17; MACC r12,r21; MACC r13,r25; RND r29,30
+  MACC r11,r18; MACC r12,r22; MACC r13,r26; RND r30,30
+  ADD r14,r14,r30; MOV r11,r27; MOV r12,r28; MOV r13,r29
+  END r3
+
+# ---- Sine and cosine ----
+# cos(t) = sin(1/4 turn - |t|). The polynomial gives sin(x) for x from -1/4 to 1/4 turn:
+# x (C1 + C3 x^2 + C5 x^4 + C7 x^6), with x = 1.0 for 1/4 turn.
+C1 = q30(1.5707910110544543)
+C3 = q30(-0.6458928493374109)
+C5 = q30(0.07943434411137103)
+C7 = q30(-0.004333094955961872)
+QUARTER = 1 << 30
+
+t  = r21                # angle in, cosine out
+x2 = r22
+p  = r23
+quarter = r24
+c1 = r25
+c3 = r26
+c5 = r27
+c7 = r28
+
+# In: r0 angle. Out: r1 sine, r2 cosine. Work: r21 to r28.
+.program sincos
+  LDC quarter,QUARTER; LDC c1,C1; LDC c3,C3; LDC c5,C5; LDC c7,C7
+  MOV t,r0; CAL cosine; MOV r2,t
+  SUB t,r0,quarter; CAL cosine; MOV r1,t
+  END r1
+
+# ---- 3 angles to a matrix ----
+# In: r0, r1, r2: angles around x, y, z. Out: Rz x Ry x Rx in r3 to r5, r7 to r9, r11 to r13.
+# r6, r10, r14 (the move) and r29 to r31 stay. Work: r0, r15 to r28.
+# At the end, r24 to r26 have the constants of "project".
+sx = r15
+cx = r16
+sy = r17
+cy = r18
+sz = r19
+cz = r20
+.program rot
+  LDC quarter,QUARTER; LDC c1,C1; LDC c3,C3; LDC c5,C5; LDC c7,C7
+  MOV t,r0; CAL cosine; MOV cx,t; SUB t,r0,quarter; CAL cosine; MOV sx,t
+  MOV t,r1; CAL cosine; MOV cy,t; SUB t,r1,quarter; CAL cosine; MOV sy,t
+  MOV t,r2; CAL cosine; MOV cz,t; SUB t,r2,quarter; CAL cosine; MOV sz,t
+  MUL r3,cy,cz,30; MUL r7,cy,sz,30; MUL r12,sx,cy,30; MUL r13,cx,cy,30
+  EOR r23,r23,r23; SUB r11,r23,sy               # -sy
+  MUL r21,sx,sy,30; MUL r22,cx,sy,30
+  SUB r23,r23,sz                                # r23 = -sz
+  MACC r21,cz; MACC cx,r23; RND r4,30           # sx sy cz - cx sz
+  MACC r22,cz; MACC sx,sz; RND r5,30            # cx sy cz + sx sz
+  MACC r21,sz; MACC cx,cz; RND r8,30            # sx sy sz + cx cz
+  SUB r0,r21,r21; SUB r0,r0,sx                  # r0 = -sx
+  MACC r22,sz; MACC r0,cz; RND r9,30            # cx sy sz - sx cz
+  LDC r24,q30(48/17); LDC r25,q30(32/17); LDC r26,1 << 31
+  END r3
+
+# ---- Point to a place on the screen ----
+# In: as m34p, and r29 size of the picture, r30 and r31 its center, r24 to r26 from "rot".
+# Out: r15 = x / z * r29 + r30, r16 = y / z * r29 + r31, r17 = z.
+# Rules: 0 < z < 2^30, x and y smaller than 2 z. FLAG = 1: z is more than 0.
+# FLAG = 0: the point is behind the camera, r15 and r16 are not places.
+# Work: r21 to r23, r27.
+zeros = r21
+m     = r22             # z, shifted to 0.5 to 1.0
+r     = r23             # 1 / m, format 2.30
+e     = r27
+.program project
+  MACC r3,r0; MACC r4,r1; MACC r5,r2; RND r15,30
+  ADD r15,r15,r6
+  MACC r7,r0; MACC r8,r1; MACC r9,r2; RND r16,30
+  ADD r16,r16,r10
+  MACC r11,r0; MACC r12,r1; MACC r13,r2; RND r17,30
+  ADD r17,r17,r14
+  EOR e,e,e; CMP e,r17; BNF project_end
+  CLZ zeros,r17; SHLV m,r17,zeros,0
+  MULU r,m,r25,32; SUB r,r24,r                  # first guess: 48/17 - 32/17 m
+  MULU e,m,r,32; SUB e,r26,e; MULU r,r,e,30     # r = r (2 - m r)
+  MULU e,m,r,32; SUB e,r26,e; MULU r,r,e,30
+  SHLV r15,r15,zeros,2; SHLV r16,r16,zeros,2
+  MUL r15,r15,r,30; MUL r16,r16,r,30
+  MUL r15,r15,r29,30; MUL r16,r16,r29,30
+  ADD r15,r15,r30; ADD r16,r16,r31
+project_end:
+  END r15
+
+# In: t = angle, r24 to r28 constants. Out: t = cosine, 2.30. Work: r22, r23.
+# A program of the user page can call it too.
+.subroutine cosine
+  ABS t,t; SUB t,quarter,t
+  MUL x2,t,t,30
+  MUL p,c7,x2,30; ADD p,p,c5
+  MUL p,p,x2,30; ADD p,p,c3
+  MUL p,p,x2,30; ADD p,p,c1
+  MUL t,p,t,30
+  RET

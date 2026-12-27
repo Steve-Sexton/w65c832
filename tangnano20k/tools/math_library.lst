@@ -1,0 +1,404 @@
+math_library.math, made by math_asm.py. Page: library, 234 of 256 words
+
+ line  source
+         address word      operation
+
+    1  # Library of the math unit. It is in the bitstream, in the library page of the program memory.
+    2  # tools/math_asm.py assembles it. tb/math_model.py has the exact rules of the operations.
+    3  #
+    4  # Formats
+    5  #   matrix  2.30, 1.0 = 0x40000000
+    6  #   point   any format, for example 16.16. All numbers of a point and of a move: below 2^30
+    7  #   angle   a full turn is 2^32
+    8  # RND and MUL cut, they do not round. The result is up to 1 unit of the last bit too low.
+    9  # The sum has 64 bits and no check. ADD has no check too.
+   10
+   11  .page library
+   12
+   13  # ---- 3 x 3 times point ----
+   14  # In: r0 to r2 point, r3 to r11 matrix, one row after the other. Out: r12 to r14.
+   15  .program m33p
+   16    MACC r3,r0; MACC r4,r1; MACC r5,r2; RND r12,30
+         100     00000c05  MACC r3,r0
+         101     00009005  MACC r4,r1
+         102     00011405  MACC r5,r2
+         103     01e00187  RND r12,30
+   17    MACC r6,r0; MACC r7,r1; MACC r8,r2; RND r13,30
+         104     00001805  MACC r6,r0
+         105     00009c05  MACC r7,r1
+         106     00012005  MACC r8,r2
+         107     01e001a7  RND r13,30
+   18    MACC r9,r0; MACC r10,r1; MACC r11,r2; RND r14,30
+         108     00002405  MACC r9,r0
+         109     0000a805  MACC r10,r1
+         10a     00012c05  MACC r11,r2
+         10b     01e001c7  RND r14,30
+   19    END r12
+         10c     00000180  END r12
+   20
+   21  # ---- 3 x 4 times point ----
+   22  # In: r0 to r2 point, r3 to r14 matrix. r6, r10 and r14 are the move, in the format of the point.
+   23  # Out: r15 to r17.
+   24  .program m34p
+   25    MACC r3,r0; MACC r4,r1; MACC r5,r2; RND r15,30
+         10d     00000c05  MACC r3,r0
+         10e     00009005  MACC r4,r1
+         10f     00011405  MACC r5,r2
+         110     01e001e7  RND r15,30
+   26    ADD r15,r15,r6
+         111     00033de2  ADD r15,r15,r6
+   27    MACC r7,r0; MACC r8,r1; MACC r9,r2; RND r16,30
+         112     00001c05  MACC r7,r0
+         113     0000a005  MACC r8,r1
+         114     00012405  MACC r9,r2
+         115     01e00207  RND r16,30
+   28    ADD r16,r16,r10
+         116     00054202  ADD r16,r16,r10
+   29    MACC r11,r0; MACC r12,r1; MACC r13,r2; RND r17,30
+         117     00002c05  MACC r11,r0
+         118     0000b005  MACC r12,r1
+         119     00013405  MACC r13,r2
+         11a     01e00227  RND r17,30
+   30    ADD r17,r17,r14
+         11b     00074622  ADD r17,r17,r14
+   31    END r15
+         11c     000001e0  END r15
+   32
+   33  # ---- 4 x 4 times 4 numbers ----
+   34  # In: r0 to r3 numbers, r4 to r19 matrix. Out: r20 to r23.
+   35  .program m44p
+   36    MACC r4,r0; MACC r5,r1; MACC r6,r2; MACC r7,r3; RND r20,30
+         11d     00001005  MACC r4,r0
+         11e     00009405  MACC r5,r1
+         11f     00011805  MACC r6,r2
+         120     00019c05  MACC r7,r3
+         121     01e00287  RND r20,30
+   37    MACC r8,r0; MACC r9,r1; MACC r10,r2; MACC r11,r3; RND r21,30
+         122     00002005  MACC r8,r0
+         123     0000a405  MACC r9,r1
+         124     00012805  MACC r10,r2
+         125     0001ac05  MACC r11,r3
+         126     01e002a7  RND r21,30
+   38    MACC r12,r0; MACC r13,r1; MACC r14,r2; MACC r15,r3; RND r22,30
+         127     00003005  MACC r12,r0
+         128     0000b405  MACC r13,r1
+         129     00013805  MACC r14,r2
+         12a     0001bc05  MACC r15,r3
+         12b     01e002c7  RND r22,30
+   39    MACC r16,r0; MACC r17,r1; MACC r18,r2; MACC r19,r3; RND r23,30
+         12c     00004005  MACC r16,r0
+         12d     0000c405  MACC r17,r1
+         12e     00014805  MACC r18,r2
+         12f     0001cc05  MACC r19,r3
+         130     01e002e7  RND r23,30
+   40    END r20
+         131     00000280  END r20
+   41
+   42  # ---- 3 x 4 times 3 x 4 ----
+   43  # In: r3 to r14 and r15 to r26. Out: r3 to r14 = first x second. Work: r27 to r30.
+   44  # The numbers of one of the two matrices must not be larger than 1.0. Else the sum can be too large.
+   45  # After it, send r29 and r30 of "project" again.
+   46  .program mm34
+   47    MACC r3,r15; MACC r4,r19; MACC r5,r23; RND r27,30
+         132     00078c05  MACC r3,r15
+         133     00099005  MACC r4,r19
+         134     000b9405  MACC r5,r23
+         135     01e00367  RND r27,30
+   48    MACC r3,r16; MACC r4,r20; MACC r5,r24; RND r28,30
+         136     00080c05  MACC r3,r16
+         137     000a1005  MACC r4,r20
+         138     000c1405  MACC r5,r24
+         139     01e00387  RND r28,30
+   49    MACC r3,r17; MACC r4,r21; MACC r5,r25; RND r29,30
+         13a     00088c05  MACC r3,r17
+         13b     000a9005  MACC r4,r21
+         13c     000c9405  MACC r5,r25
+         13d     01e003a7  RND r29,30
+   50    MACC r3,r18; MACC r4,r22; MACC r5,r26; RND r30,30
+         13e     00090c05  MACC r3,r18
+         13f     000b1005  MACC r4,r22
+         140     000d1405  MACC r5,r26
+         141     01e003c7  RND r30,30
+   51    ADD r6,r6,r30; MOV r3,r27; MOV r4,r28; MOV r5,r29
+         142     000f18c2  ADD r6,r6,r30
+         143     000d8066  MOV r3,r27
+         144     000e0086  MOV r4,r28
+         145     000e80a6  MOV r5,r29
+   52    MACC r7,r15; MACC r8,r19; MACC r9,r23; RND r27,30
+         146     00079c05  MACC r7,r15
+         147     0009a005  MACC r8,r19
+         148     000ba405  MACC r9,r23
+         149     01e00367  RND r27,30
+   53    MACC r7,r16; MACC r8,r20; MACC r9,r24; RND r28,30
+         14a     00081c05  MACC r7,r16
+         14b     000a2005  MACC r8,r20
+         14c     000c2405  MACC r9,r24
+         14d     01e00387  RND r28,30
+   54    MACC r7,r17; MACC r8,r21; MACC r9,r25; RND r29,30
+         14e     00089c05  MACC r7,r17
+         14f     000aa005  MACC r8,r21
+         150     000ca405  MACC r9,r25
+         151     01e003a7  RND r29,30
+   55    MACC r7,r18; MACC r8,r22; MACC r9,r26; RND r30,30
+         152     00091c05  MACC r7,r18
+         153     000b2005  MACC r8,r22
+         154     000d2405  MACC r9,r26
+         155     01e003c7  RND r30,30
+   56    ADD r10,r10,r30; MOV r7,r27; MOV r8,r28; MOV r9,r29
+         156     000f2942  ADD r10,r10,r30
+         157     000d80e6  MOV r7,r27
+         158     000e0106  MOV r8,r28
+         159     000e8126  MOV r9,r29
+   57    MACC r11,r15; MACC r12,r19; MACC r13,r23; RND r27,30
+         15a     0007ac05  MACC r11,r15
+         15b     0009b005  MACC r12,r19
+         15c     000bb405  MACC r13,r23
+         15d     01e00367  RND r27,30
+   58    MACC r11,r16; MACC r12,r20; MACC r13,r24; RND r28,30
+         15e     00082c05  MACC r11,r16
+         15f     000a3005  MACC r12,r20
+         160     000c3405  MACC r13,r24
+         161     01e00387  RND r28,30
+   59    MACC r11,r17; MACC r12,r21; MACC r13,r25; RND r29,30
+         162     0008ac05  MACC r11,r17
+         163     000ab005  MACC r12,r21
+         164     000cb405  MACC r13,r25
+         165     01e003a7  RND r29,30
+   60    MACC r11,r18; MACC r12,r22; MACC r13,r26; RND r30,30
+         166     00092c05  MACC r11,r18
+         167     000b3005  MACC r12,r22
+         168     000d3405  MACC r13,r26
+         169     01e003c7  RND r30,30
+   61    ADD r14,r14,r30; MOV r11,r27; MOV r12,r28; MOV r13,r29
+         16a     000f39c2  ADD r14,r14,r30
+         16b     000d8166  MOV r11,r27
+         16c     000e0186  MOV r12,r28
+         16d     000e81a6  MOV r13,r29
+   62    END r3
+         16e     00000060  END r3
+   63
+   64  # ---- Sine and cosine ----
+   65  # cos(t) = sin(1/4 turn - |t|). The polynomial gives sin(x) for x from -1/4 to 1/4 turn:
+   66  # x (C1 + C3 x^2 + C5 x^4 + C7 x^6), with x = 1.0 for 1/4 turn.
+   67  C1 = q30(1.5707910110544543)
+   68  C3 = q30(-0.6458928493374109)
+   69  C5 = q30(0.07943434411137103)
+   70  C7 = q30(-0.004333094955961872)
+   71  QUARTER = 1 << 30
+   72
+   73  t  = r21                # angle in, cosine out
+   74  x2 = r22
+   75  p  = r23
+   76  quarter = r24
+   77  c1 = r25
+   78  c3 = r26
+   79  c5 = r27
+   80  c7 = r28
+   81
+   82  # In: r0 angle. Out: r1 sine, r2 cosine. Work: r21 to r28.
+   83  .program sincos
+   84    LDC quarter,QUARTER; LDC c1,C1; LDC c3,C3; LDC c5,C5; LDC c7,C7
+         16f     0000030f  LDC r24,number
+         170     40000000  number 1073741824
+         171     0000032f  LDC r25,number
+         172     6487d705  number 1686624005
+         173     0000034f  LDC r26,number
+         174     d6a9b10a  number -693522166
+         175     0000036f  LDC r27,number
+         176     051573ca  number 85291978
+         177     0000038f  LDC r28,number
+         178     ffb901af  number -4652625
+   85    MOV t,r0; CAL cosine; MOV r2,t
+         179     000002a6  MOV r21,r0
+         17a     1df0001c  CAL 0x1df
+         17b     000a8046  MOV r2,r21
+   86    SUB t,r0,quarter; CAL cosine; MOV r1,t
+         17c     000c02a3  SUB r21,r0,r24
+         17d     1df0001c  CAL 0x1df
+         17e     000a8026  MOV r1,r21
+   87    END r1
+         17f     00000020  END r1
+   88
+   89  # ---- 3 angles to a matrix ----
+   90  # In: r0, r1, r2: angles around x, y, z. Out: Rz x Ry x Rx in r3 to r5, r7 to r9, r11 to r13.
+   91  # r6, r10, r14 (the move) and r29 to r31 stay. Work: r0, r15 to r28.
+   92  # At the end, r24 to r26 have the constants of "project".
+   93  sx = r15
+   94  cx = r16
+   95  sy = r17
+   96  cy = r18
+   97  sz = r19
+   98  cz = r20
+   99  .program rot
+  100    LDC quarter,QUARTER; LDC c1,C1; LDC c3,C3; LDC c5,C5; LDC c7,C7
+         180     0000030f  LDC r24,number
+         181     40000000  number 1073741824
+         182     0000032f  LDC r25,number
+         183     6487d705  number 1686624005
+         184     0000034f  LDC r26,number
+         185     d6a9b10a  number -693522166
+         186     0000036f  LDC r27,number
+         187     051573ca  number 85291978
+         188     0000038f  LDC r28,number
+         189     ffb901af  number -4652625
+  101    MOV t,r0; CAL cosine; MOV cx,t; SUB t,r0,quarter; CAL cosine; MOV sx,t
+         18a     000002a6  MOV r21,r0
+         18b     1df0001c  CAL 0x1df
+         18c     000a8206  MOV r16,r21
+         18d     000c02a3  SUB r21,r0,r24
+         18e     1df0001c  CAL 0x1df
+         18f     000a81e6  MOV r15,r21
+  102    MOV t,r1; CAL cosine; MOV cy,t; SUB t,r1,quarter; CAL cosine; MOV sy,t
+         190     000082a6  MOV r21,r1
+         191     1df0001c  CAL 0x1df
+         192     000a8246  MOV r18,r21
+         193     000c06a3  SUB r21,r1,r24
+         194     1df0001c  CAL 0x1df
+         195     000a8226  MOV r17,r21
+  103    MOV t,r2; CAL cosine; MOV cz,t; SUB t,r2,quarter; CAL cosine; MOV sz,t
+         196     000102a6  MOV r21,r2
+         197     1df0001c  CAL 0x1df
+         198     000a8286  MOV r20,r21
+         199     000c0aa3  SUB r21,r2,r24
+         19a     1df0001c  CAL 0x1df
+         19b     000a8266  MOV r19,r21
+  104    MUL r3,cy,cz,30; MUL r7,cy,sz,30; MUL r12,sx,cy,30; MUL r13,cx,cy,30
+         19c     01ea4861  MUL r3,r18,r20,30
+         19d     01e9c8e1  MUL r7,r18,r19,30
+         19e     01e93d81  MUL r12,r15,r18,30
+         19f     01e941a1  MUL r13,r16,r18,30
+  105    EOR r23,r23,r23; SUB r11,r23,sy               # -sy
+         1a0     000bdef2  EOR r23,r23,r23
+         1a1     0008dd63  SUB r11,r23,r17
+  106    MUL r21,sx,sy,30; MUL r22,cx,sy,30
+         1a2     01e8bea1  MUL r21,r15,r17,30
+         1a3     01e8c2c1  MUL r22,r16,r17,30
+  107    SUB r23,r23,sz                                # r23 = -sz
+         1a4     0009dee3  SUB r23,r23,r19
+  108    MACC r21,cz; MACC cx,r23; RND r4,30           # sx sy cz - cx sz
+         1a5     000a5405  MACC r21,r20
+         1a6     000bc005  MACC r16,r23
+         1a7     01e00087  RND r4,30
+  109    MACC r22,cz; MACC sx,sz; RND r5,30            # cx sy cz + sx sz
+         1a8     000a5805  MACC r22,r20
+         1a9     0009bc05  MACC r15,r19
+         1aa     01e000a7  RND r5,30
+  110    MACC r21,sz; MACC cx,cz; RND r8,30            # sx sy sz + cx cz
+         1ab     0009d405  MACC r21,r19
+         1ac     000a4005  MACC r16,r20
+         1ad     01e00107  RND r8,30
+  111    SUB r0,r21,r21; SUB r0,r0,sx                  # r0 = -sx
+         1ae     000ad403  SUB r0,r21,r21
+         1af     00078003  SUB r0,r0,r15
+  112    MACC r22,sz; MACC r0,cz; RND r9,30            # cx sy sz - sx cz
+         1b0     0009d805  MACC r22,r19
+         1b1     000a0005  MACC r0,r20
+         1b2     01e00127  RND r9,30
+  113    LDC r24,q30(48/17); LDC r25,q30(32/17); LDC r26,1 << 31
+         1b3     0000030f  LDC r24,number
+         1b4     b4b4b4b5  number -1263225675
+         1b5     0000032f  LDC r25,number
+         1b6     78787878  number 2021161080
+         1b7     0000034f  LDC r26,number
+         1b8     80000000  number -2147483648
+  114    END r3
+         1b9     00000060  END r3
+  115
+  116  # ---- Point to a place on the screen ----
+  117  # In: as m34p, and r29 size of the picture, r30 and r31 its center, r24 to r26 from "rot".
+  118  # Out: r15 = x / z * r29 + r30, r16 = y / z * r29 + r31, r17 = z.
+  119  # Rules: 0 < z < 2^30, x and y smaller than 2 z. FLAG = 1: z is more than 0.
+  120  # FLAG = 0: the point is behind the camera, r15 and r16 are not places.
+  121  # Work: r21 to r23, r27.
+  122  zeros = r21
+  123  m     = r22             # z, shifted to 0.5 to 1.0
+  124  r     = r23             # 1 / m, format 2.30
+  125  e     = r27
+  126  .program project
+  127    MACC r3,r0; MACC r4,r1; MACC r5,r2; RND r15,30
+         1ba     00000c05  MACC r3,r0
+         1bb     00009005  MACC r4,r1
+         1bc     00011405  MACC r5,r2
+         1bd     01e001e7  RND r15,30
+  128    ADD r15,r15,r6
+         1be     00033de2  ADD r15,r15,r6
+  129    MACC r7,r0; MACC r8,r1; MACC r9,r2; RND r16,30
+         1bf     00001c05  MACC r7,r0
+         1c0     0000a005  MACC r8,r1
+         1c1     00012405  MACC r9,r2
+         1c2     01e00207  RND r16,30
+  130    ADD r16,r16,r10
+         1c3     00054202  ADD r16,r16,r10
+  131    MACC r11,r0; MACC r12,r1; MACC r13,r2; RND r17,30
+         1c4     00002c05  MACC r11,r0
+         1c5     0000b005  MACC r12,r1
+         1c6     00013405  MACC r13,r2
+         1c7     01e00227  RND r17,30
+  132    ADD r17,r17,r14
+         1c8     00074622  ADD r17,r17,r14
+  133    EOR e,e,e; CMP e,r17; BNF project_end
+         1c9     000def72  EOR r27,r27,r27
+         1ca     0008ec04  CMP r27,r17
+         1cb     1de00019  BNF 0x1de
+  134    CLZ zeros,r17; SHLV m,r17,zeros,0
+         1cc     000046b6  CLZ r21,r17
+         1cd     000ac6d8  SHLV r22,r17,r21,0
+  135    MULU r,m,r25,32; SUB r,r24,r                  # first guess: 48/17 - 32/17 m
+         1ce     020cdaee  MULU r23,r22,r25,32
+         1cf     000be2e3  SUB r23,r24,r23
+  136    MULU e,m,r,32; SUB e,r26,e; MULU r,r,e,30     # r = r (2 - m r)
+         1d0     020bdb6e  MULU r27,r22,r23,32
+         1d1     000deb63  SUB r27,r26,r27
+         1d2     01eddeee  MULU r23,r23,r27,30
+  137    MULU e,m,r,32; SUB e,r26,e; MULU r,r,e,30
+         1d3     020bdb6e  MULU r27,r22,r23,32
+         1d4     000deb63  SUB r27,r26,r27
+         1d5     01eddeee  MULU r23,r23,r27,30
+  138    SHLV r15,r15,zeros,2; SHLV r16,r16,zeros,2
+         1d6     002abdf8  SHLV r15,r15,r21,2
+         1d7     002ac218  SHLV r16,r16,r21,2
+  139    MUL r15,r15,r,30; MUL r16,r16,r,30
+         1d8     01ebbde1  MUL r15,r15,r23,30
+         1d9     01ebc201  MUL r16,r16,r23,30
+  140    MUL r15,r15,r29,30; MUL r16,r16,r29,30
+         1da     01eebde1  MUL r15,r15,r29,30
+         1db     01eec201  MUL r16,r16,r29,30
+  141    ADD r15,r15,r30; ADD r16,r16,r31
+         1dc     000f3de2  ADD r15,r15,r30
+         1dd     000fc202  ADD r16,r16,r31
+  142  project_end:
+  143    END r15
+         1de     000001e0  END r15
+  144
+  145  # In: t = angle, r24 to r28 constants. Out: t = cosine, 2.30. Work: r22, r23.
+  146  # A program of the user page can call it too.
+  147  .subroutine cosine
+  148    ABS t,t; SUB t,quarter,t
+         1df     000056b3  ABS r21,r21
+         1e0     000ae2a3  SUB r21,r24,r21
+  149    MUL x2,t,t,30
+         1e1     01ead6c1  MUL r22,r21,r21,30
+  150    MUL p,c7,x2,30; ADD p,p,c5
+         1e2     01eb72e1  MUL r23,r28,r22,30
+         1e3     000ddee2  ADD r23,r23,r27
+  151    MUL p,p,x2,30; ADD p,p,c3
+         1e4     01eb5ee1  MUL r23,r23,r22,30
+         1e5     000d5ee2  ADD r23,r23,r26
+  152    MUL p,p,x2,30; ADD p,p,c1
+         1e6     01eb5ee1  MUL r23,r23,r22,30
+         1e7     000cdee2  ADD r23,r23,r25
+  153    MUL t,p,t,30
+         1e8     01eadea1  MUL r21,r23,r21,30
+  154    RET
+         1e9     0000001d  RET
+
+Programs
+         address words  start  name
+         100        13  0x00   m33p
+         10d        16  0x0d   m34p
+         11d        21  0x1d   m44p
+         132        61  0x32   mm34
+         16f        17  0x6f   sincos
+         180        58  0x80   rot
+         1ba        37  0xba   project
+         1df        11  0xdf   cosine (subroutine)

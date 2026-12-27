@@ -31,6 +31,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
 | Test design of the math unit: `rtl/dsptest_*.v`, `tools/dsptest_board.py`, `tb/check_dsptest.py` | `tb/run_dsptest_tb.py` | [`dsptest`](#multiplier-blocks-and-block-ram-dsptest) |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
+| `tools/math_asm.py`, `math_library.math`, `math_user.math`, `tb/math_model.py` | `tools/math_asm.py`, then `tb/test_math.py` | (no design uses them yet) |
 | `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
 | `test/print_decimal.asm`, `divide.inc`, `tools/divide_constant.py` | `tb/bench/run.py --only divide_`, then `--only print_` | Put it in the ROM of `system` and look at the serial port. The `monitor` design has no multiplier |
 | `test/lcd.asm`, `winbond_lcd.asm`, `serlcd.asm`, `serlcd_tang_nano.asm` | `tb/run_lcd_tb.py` | Load it with `monitor.py`. Look at page 2 |
@@ -367,6 +368,35 @@ The bench reads the picture at the input of the HDMI encoder. The HDMI pins are 
 another program, because that simulation is too slow for a complete picture.
 
 **Does not check:** a real screen, the cable, the USB serial port, or a real SD card.
+
+### Programs of the math unit: `tb/test_math.py`
+
+```
+python tools/math_asm.py
+python tb/test_math.py
+```
+
+**Needs:** naken_asm and yosys. **Time:** 10 seconds. `run_all.py` does not start this test yet.
+
+The math unit is not built yet. This test checks its programs and its reference model:
+
+- `tools/math_asm.py` assembles the `.math` files. Run it after each change of a `.math` file, and commit the `.hex`,
+  `.lst` and `.inc` files with the source.
+- `tb/math_model.py` is the reference for the Verilog of the unit. It has the table of the exact rules.
+
+| Part | What it shows |
+|---|---|
+| Operations | Each operation: numbers calculated by hand, edge values against a second definition, all shift distances from 0 to 63, all 33 results of CLZ |
+| Control | Jumps, loops, subroutines, wrong operations, the time limit, and each exact rule of the model |
+| Library | 10,000 cases for each program, against floating point numbers. The clocks. The registers that must stay |
+| Assembler | The words, 41 errors with their line, and back from the listing to the same words |
+| Files | The committed files are new. naken_asm reads the `.inc` files. The block RAM gets the same words in the simulation and in the build |
+| Planted defects | 46 defects in the assembler, the model and the programs. The test must find each one |
+
+The limits: 1 unit of the last bit for a matrix, 0.000001 for sine and cosine, 0.000003 for the matrix of `rot`, 0.05
+pixel for `project`.
+
+**Does not check:** the Verilog of the unit, the bus, or the board. An error in the plan of the unit is also in the model.
 
 ### Top module of the iceFUN build: `tb/check_buttons_top.py`
 

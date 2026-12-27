@@ -28,6 +28,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`test_netlist.py`](test_netlist.py) | The write mode check of `check_netlist.py`, with and without the step of `build.py` |
 | [`test_led.py`](test_led.py) | Color LED logic of the board tools, with a fake link |
 | [`test_monitor.py`](test_monitor.py) | `tools/monitor.py` with a fake link |
+| [`test_math.py`](test_math.py) | Assembler, library and reference model of the math unit, with planted defects |
 
 ## Helpers and models
 
@@ -41,6 +42,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`fast_stubs.v`](fast_stubs.v) | Stand-ins for the HDMI signal parts in Verilator |
 | [`sim_link.py`](sim_link.py) | The simulated monitor design as the serial port of the PC tools |
 | [`lcd_models.py`](lcd_models.py) | Python models of the 2 LCDs and the text area |
+| [`math_model.py`](math_model.py) | Reference model of the math unit in Python. Has the table of its exact rules and the clocks |
 | [`slots.py`](slots.py) | Shared job count of the runners |
 | [`cpu_memory.v`](cpu_memory.v) | 64 KB flat memory in place of `memory_bus.v`, for `tb_disasm_core.v` |
 | [`flat_memory_bus.v`](flat_memory_bus.v) | 64 KB flat memory in place of `memory_bus.v`, for Klaus, IRQ and opcode benches. With `+slow=1` each second byte is slow, as an I/O register |

@@ -28,6 +28,20 @@ The board tools need pyserial. [../../docs/testing.md](../../docs/testing.md#boa
 | [`assemble.py`](assemble.py) | Writes the `.hex` and `.lst` file next to each `.asm` of the project. `--check` finds missing and old ones |
 | [`klaus_images.py`](klaus_images.py) | Assembles the Klaus Dormann suites for `cputest`. `board.py` imports it |
 
+## Programs of the math unit
+
+The math unit is not in a design yet. These files are its programs, and the tool that assembles them.
+
+| File | What it is |
+|---|---|
+| [`math_asm.py`](math_asm.py) | Assembler for `.math` files. Writes `.hex`, `.lst` and `.inc` next to each source. `--check` finds old files. `--init` makes the contents of the block RAM |
+| [`math_library.math`](math_library.math) | Source of the library: matrix, sine, cosine, rotation, place on the screen. Says the registers and the limits of each program |
+| [`math_library.hex`](math_library.hex), [`math_library.lst`](math_library.lst) | The words and the listing of the library, made by `math_asm.py` |
+| [`math_library.inc`](math_library.inc) | The start addresses of the library programs, for naken_asm |
+| [`math_user.math`](math_user.math) | Source of two programs that the CPU loads: 3 x 3 matrix times matrix, and Mandelbrot steps |
+| [`math_user.hex`](math_user.hex), [`math_user.lst`](math_user.lst) | The words and the listing of `math_user.math` |
+| [`math_user.inc`](math_user.inc) | Start addresses and bytes of `math_user.math`, for naken_asm |
+
 ## This folder
 
 | File | What it is |
