@@ -14,6 +14,7 @@ The board tools need pyserial. [../../docs/testing.md](../../docs/testing.md#boa
 | [`selftest_board.py`](selftest_board.py) | Loads `system` and checks what `asm/selftest.asm` prints. `--sd`, `--buttons` |
 | [`iotest_board.py`](iotest_board.py) | Loads and checks `iotest`. Drives the header pins: read the warning in `testing.md` |
 | [`card_board.py`](card_board.py) | Compares what the CPU reads from a real SD card with a copy of the card (`cardtest`) |
+| [`dsptest_board.py`](dsptest_board.py) | Loads `dsptest` at 4 clocks, reads its lines and judges them. `--read` judges saved lines again |
 | [`monitor.py`](monitor.py) | Controls the `monitor` design with one key for each action. Loads and runs a program |
 | [`monitor_board.py`](monitor_board.py) | Tests the monitor on the board. No person is needed |
 

@@ -5,6 +5,7 @@
   python build.py hdmitest monitor      the HDMI designs, only by name
   python build.py cardtest              the test with a real SD card, only by name
   python build.py prime                 a demo in the system design, only by name
+  python build.py dsptest               the test of multiplier blocks and block RAM, only by name
   python build.py cputest:2     another placement (seed 2), build/cputest_2.fs
   python build.py clean         delete everything that builds and tests made
 
@@ -16,6 +17,8 @@
   cardtest the system design with asm/cardtest.asm in ROM: it reads a real SD card
            (tools/card_board.py). Only by name
   prime    the system design with ../demos/prime/prime.asm in ROM. Only by name
+  dsptest  multiplier blocks and one port block RAM at 27, 40.5, 54 and 67.5 MHz. No CPU. 4 files,
+           build/dsptest_<clock>MHz.fs, with the same placement (tools/dsptest_board.py). Only by name
   hdmitest the first screen of the CPU monitor (tools/layout.py) on HDMI, with
            a white frame and 3 test fields, or color bars while S2 is down. No CPU
   monitor  the CPU runs asm/monitor_demo.asm slowly. The HDMI screen shows its registers,
@@ -26,6 +29,7 @@ Needs yosys, nextpnr-himbaechel and gowin_pack (OSS CAD Suite) and naken_asm
 nextpnr, build/<name>.nlog. The large files in between are deleted.
 """
 import concurrent.futures
+import json
 import os
 import re
 import shutil
@@ -63,11 +67,13 @@ BUILDS = {
                 + ["rtl/screen_place.v", "rtl/lcd_text.v", "rtl/lcd_ssd1331.v", "rtl/buttons.v", "rtl/serial.v", "rtl/ws2812.v"]
                 + ["../src/" + f for f in ("peripherals.v", "sd_card.v", "spi.v", "uart.v")]
                 + VIDEO),
+    "dsptest": ("dsptest_top", "dsptest.cst",
+                ["rtl/dsptest_top.v", "rtl/dsptest_multiply.v", "rtl/dsptest_ram.v", "rtl/cpu_clock.v", "rtl/ws2812.v"]),
 }
 # The system design with another program in ROM. build() writes its top module with the name of the ROM file.
 OTHER_ROM = {"cardtest": "asm/cardtest.asm", "prime": "../demos/prime/prime.asm"}
 DEFAULT = ["system", "cputest", "sst", "iotest"]
-NO_CPU = ["hdmitest"]
+NO_CPU = ["hdmitest", "dsptest"]
 SCREEN = ["hdmitest", "monitor"]
 # The write mode of the dual port block RAMs in these designs: 2, read before write. With mode 0,
 # which yosys uses for a port that reads and writes, the RAM of monitor lost a bit on the board
@@ -87,7 +93,9 @@ MORE_DEFINES = {"monitor": " -DDEBUG_PORT", "system": FAST, "cardtest": FAST, "p
 # The clocks in MHz that nextpnr must check. All other designs have only the 27 MHz crystal.
 # Without its .sdc file a clock of a PLL is checked at 27 MHz, or not at all.
 CHECKED = {"system": [CPU_CLOCK / 1e6], "cardtest": [CPU_CLOCK / 1e6], "prime": [CPU_CLOCK / 1e6], "iotest": [CPU_CLOCK / 1e6],
-           "hdmitest": [27, 64.8], "monitor": [27, 64.8]}
+           "hdmitest": [27, 64.8], "monitor": [27, 64.8], "dsptest": [27, 67.5]}
+# The clocks of dsptest and the ODIV_SEL of its PLL: clock * ODIV_SEL must be 500 to 1250 MHz.
+TEST_CLOCKS = {27: 32, 40.5: 16, 54: 16, 67.5: 16}
 
 
 def tool(*command):
@@ -154,13 +162,34 @@ def clock_report(name, log):
     return speeds
 
 
+def pack(base, out=None):
+    tool("gowin_pack", "-d", "GW2A-18C", "-o", (out or base) + ".fs", base + "_pnr.json")
+
+
+def pack_clocks(base):
+    """One bitstream for each clock of dsptest. Only the numbers of the PLL are different: the placement
+    and the wires stay the same, so a different result comes from the clock."""
+    path = os.path.join(HERE, base + "_pnr.json")
+    with open(path) as fp:
+        design = json.load(fp)
+    plls = [c for m in design["modules"].values() for c in m["cells"].values() if c["type"].startswith("rPLL")]
+    if len(plls) != 1 or int(plls[0]["parameters"]["IDIV_SEL"], 2) != 1:
+        raise RuntimeError("dsptest: not one PLL with IDIV_SEL = 1")
+    for clock, odiv in TEST_CLOCKS.items():
+        plls[0]["parameters"].update(FBDIV_SEL="{:032b}".format(int(clock / 13.5) - 1), ODIV_SEL="{:032b}".format(odiv))
+        with open(path, "w") as fp:
+            json.dump(design, fp)
+        pack(base, "%s_%gMHz" % (base, clock))
+
+
 def build(name):
     name, _, seed = name.partition(":")
     top, pins, sources = BUILDS[name]
     base = "build/" + name + (seed and "_" + seed)
     # Nobody must load the file of an earlier build when this one stops.
-    if os.path.exists(os.path.join(HERE, base + ".fs")):
-        os.remove(os.path.join(HERE, base + ".fs"))
+    for old in [base + ".fs"] + ["%s_%gMHz.fs" % (base, clock) for clock in TEST_CLOCKS if name == "dsptest"]:
+        if os.path.exists(os.path.join(HERE, old)):
+            os.remove(os.path.join(HERE, old))
     note = ""
     if name == "system":
         note = ", ROM %d bytes" % assemble("asm/selftest.asm", "build/rom")
@@ -186,6 +215,8 @@ def build(name):
          % (DEFINES + MORE_DEFINES.get(name, ""), " ".join(sources), top, WRITE_MODE if name in SCREEN else "", base))
     if name in SCREEN:
         note += ", " + tool(sys.executable, "tb/check_netlist.py", base + ".json").strip()
+    if name == "dsptest":
+        note += ", " + tool(sys.executable, "tb/check_dsptest.py", base + ".json").strip()
     log = tool("nextpnr-himbaechel", "--json", base + ".json", "--write", base + "_pnr.json",
                "--freq", "27", "--vopt", "family=GW2A-18C", "--vopt", "cst=" + pins,
                "--device", DEVICE, *(["--seed", seed] if seed else []),
@@ -193,13 +224,13 @@ def build(name):
     with open(os.path.join(HERE, base + ".nlog"), "w") as fp:
         fp.write(log)
     speeds = clock_report(name, log)
-    tool("gowin_pack", "-d", "GW2A-18C", "-o", base + ".fs", base + "_pnr.json")
+    (pack_clocks if name == "dsptest" else pack)(base)
     for end in (".json", "_pnr.json", ".ylog"):
         os.remove(os.path.join(HERE, base + end))
     used = dict(re.findall(r"(LUT4|DFF|BSRAM):\s+(\d+)/", log))
     speed = ", ".join("max %.2f MHz (needs %g)" % pair for pair in speeds)
     return "%-8s %s.fs, %s, LUT4 %s, DFF %s, BSRAM %s%s" % (
-        name, base, speed, used.get("LUT4"), used.get("DFF"), used.get("BSRAM", 0), note)
+        name, base + ("_<clock>MHz" if name == "dsptest" else ""), speed, used.get("LUT4"), used.get("DFF"), used.get("BSRAM", 0), note)
 
 
 def clean():

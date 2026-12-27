@@ -24,6 +24,17 @@ Verilog of the Tang Nano 20K designs: top modules and board parts. The CPU and i
 | [`sst_memory_bus.v`](sst_memory_bus.v) | Takes the place of `memory_bus.v`: runs one instruction from any state (`sst`) |
 | [`serial.v`](serial.v) | Serial port 8N1. Also used by `monitor` |
 
+## `dsptest`
+
+Test of the multiplier blocks and of one port block RAM for the math unit. No CPU. See
+[testing.md](../../docs/testing.md#multiplier-blocks-and-block-ram-dsptest).
+
+| File | What it is |
+|---|---|
+| [`dsptest_top.v`](dsptest_top.v) | Top module: the 6 cases, the lines for the PC, LEDs. Uses `cpu_clock.v` and `ws2812.v` |
+| [`dsptest_multiply.v`](dsptest_multiply.v) | Operands, a multiplier made of LUTs with one product in each clock, 12 blocks `MULT36X36`, comparison |
+| [`dsptest_ram.v`](dsptest_ram.v) | 4 block RAMs `SP` with their content, the access order of the math unit, comparison |
+
 ## `monitor` and `hdmitest`
 
 | File | What it is |

@@ -18,11 +18,13 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`run_monitor_tb.py`](run_monitor_tb.py) | The HDMI designs `monitor` and `hdmitest` |
 | [`run_link_tb.py`](run_link_tb.py) | Serial link of the monitor and its PC tools |
 | [`run_lcd_tb.py`](run_lcd_tb.py) | Page 2 of the monitor, LCD models, two pictures without tearing, and the 4 LCD programs |
+| [`run_dsptest_tb.py`](run_dsptest_tb.py) | The test design `dsptest` with delays, wrong models, planted defects and the PC program. `--netlist` also runs the netlist |
 | [`run_control_tb.py`](run_control_tb.py) | Run control and buttons |
 | [`run_disasm_tb.py`](run_disasm_tb.py) | Disassembler and history |
 | [`check_debug_port.py`](check_debug_port.py) | Proof: while it is not used, the debug port does not change the CPU |
 | [`check_buttons_top.py`](check_buttons_top.py), [`tb_buttons_top.v`](tb_buttons_top.v) | The top module of the iceFUN build: registers behind the reset and halt buttons, all other pins go to the core |
 | [`check_netlist.py`](check_netlist.py) | Block RAM checks of an HDMI netlist. `build.py` runs it |
+| [`check_dsptest.py`](check_dsptest.py) | Netlist checks of `dsptest`: only flip-flops around the multiplier blocks, form of the block RAM. `build.py` runs it |
 | [`test_netlist.py`](test_netlist.py) | The write mode check of `check_netlist.py`, with and without the step of `build.py` |
 | [`test_led.py`](test_led.py) | Color LED logic of the board tools, with a fake link |
 | [`test_monitor.py`](test_monitor.py) | `tools/monitor.py` with a fake link |
@@ -42,6 +44,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`slots.py`](slots.py) | Shared job count of the runners |
 | [`cpu_memory.v`](cpu_memory.v) | 64 KB flat memory in place of `memory_bus.v`, for `tb_disasm_core.v` |
 | [`flat_memory_bus.v`](flat_memory_bus.v) | 64 KB flat memory in place of `memory_bus.v`, for Klaus, IRQ and opcode benches. With `+slow=1` each second byte is slow, as an I/O register |
+| [`dsptest_prims_sim.v`](dsptest_prims_sim.v) | Simulation models of `MULT36X36` (with a delay) and `SP`, also with faults. For `dsptest` |
 | [`gowin_prims_sim.v`](gowin_prims_sim.v) | Simulation models of the Gowin PLL, clock divider and serializer |
 | [`hdmi_screen.v`](hdmi_screen.v) | A screen on the HDMI pins: decodes and keeps one frame |
 | [`monitor_log.v`](monitor_log.v) | Logs what the monitor CPU does and what goes to the screen |
@@ -86,6 +89,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`tb_sst.v`](tb_sst.v) | `sst` with vectors as serial bytes |
 | [`tb_iotest.v`](tb_iotest.v) | `iotest`, prints to a file |
 | [`tb_times.v`](tb_times.v) | Clock, reset, baud rate, SPI, sound and LED times of `system`, on the pins |
+| [`tb_dsptest.v`](tb_dsptest.v) | `dsptest` from the 27 MHz pin to the serial pin |
 | [`tb_ws2812.v`](tb_ws2812.v) | Color LED driver against the WS2812B times |
 
 ## Benches of the HDMI designs

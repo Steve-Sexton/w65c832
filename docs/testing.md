@@ -29,6 +29,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | `formal/spec65832.v`, `formal/optable.txt` | `formal/run.py` | |
 | Top module of the iceFUN build: `src/w65c832_buttons.v`, `Makefile` | `tb/check_buttons_top.py` | An iceFUN board (not done yet) |
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
+| Test design of the math unit: `rtl/dsptest_*.v`, `tools/dsptest_board.py`, `tb/check_dsptest.py` | `tb/run_dsptest_tb.py` | [`dsptest`](#multiplier-blocks-and-block-ram-dsptest) |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
 | `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
 | `test/print_decimal.asm`, `divide.inc`, `tools/divide_constant.py` | `tb/bench/run.py --only divide_`, then `--only print_` | Put it in the ROM of `system` and look at the serial port. The `monitor` design has no multiplier |
@@ -540,6 +541,75 @@ On 2026-12-25 all 14 tests passed on a real board (v3923), with the 640 x 480 pi
 `6a2378f`, with the final 1280 x 720 picture, with the faster CPU of `ce60d77`, and on 2026-12-26 with `0ca8d28` and `df61fea`. In simulation all 15 pass.
 On 2026-12-26 all 15 passed on the board with write mode 2. The new test `neighbors` fails there with a `monitor` from before
 write mode 2, as it must ([fpga-memory.md](fpga-memory.md#rule-write-mode-2-for-dual-port-block-ram)).
+
+### Multiplier blocks and block RAM: `dsptest`
+
+This is step 1 of the math unit. **Nobody ran it on the board yet.** The design has no CPU. It answers two
+questions that the tools cannot answer:
+
+1. Does a multiplier block (`MULT36X36`) give the right product after 1, 2 or 3 clocks? nextpnr does not
+   check this path.
+2. Does a one port block RAM (`SP`, 1024 x 16, write mode 2) keep its data in the access order of the math unit?
+
+```
+python build.py dsptest
+python tools/dsptest_board.py --port COM9 --save build/dsptest_results.txt
+```
+
+The build needs about 3 minutes, the test about 3.5 minutes. The design starts alone and sends its results. The PC
+only listens. It uses no pins but the serial port, the LEDs and the color LED.
+
+`build.py` makes 4 files: 27, 40.5, 54 and 67.5 MHz. The placement and the wires are the same in all 4. Only the PLL
+is different. The design counts its own clock against the crystal, and the PC checks it.
+
+**The cases at each clock**
+
+| Case | Multiplier blocks | RAM blocks |
+|---|---|---|
+| 0 | Stand still | Read the content of the bitstream, before the first write |
+| 1 | 12 x 1,048,576 products, 3 clocks. One wrong bit is planted for each bit of each block: 768 | Planted wrong bytes. Both parts must find all of them |
+| 2 | Stand still | 134 million accesses of each block |
+| 3, 4, 5 | 12 x 268,435,456 = 3.2 x 10^9 products in each case, with 3, 2 and 1 clocks | Work at the same time, 1.6 x 10^9 accesses of each block in the 3 cases |
+
+- **Operands:** half of them random, a quarter with the worst change (0 to 0xFFFFFFFF and back), a quarter edge values
+  (0, 1, the smallest and the largest number, one bit). With and without sign.
+- The 12 blocks are all multiplier blocks of the chip. They get the **same** 268,435,456 pairs of operands, one after the other.
+- A multiplier made of LUTs gives the right product, one in each step. nextpnr checks its time: 122 MHz, needs 67.5.
+  In case 1, Python calculates the same products and compares the sum.
+- There are 4 RAM blocks with the same addresses and different data. Each output is compared, but not after a write clock.
+- An access is one clock with an address. About 1 of 17 is a write.
+
+**What must happen**
+
+| Clocks for one product | 27 MHz | 40.5 MHz | 54 MHz | 67.5 MHz |
+|---|---|---|---|---|
+| 3 | 0 wrong | 0 wrong | 0 wrong | 0 wrong |
+| 2 | 0 wrong | 0 wrong | 0 wrong | 0 wrong (29.6 ns) |
+| 1 | 0 wrong | 0 wrong (24.7 ns) | Information (18.5 ns) | Information (14.8 ns) |
+
+And 0 wrong RAM bytes at each clock. The last line is `RESULT: PASS at 27, 40.5, 54, 67.5 MHz`.
+
+| Result | Meaning |
+|---|---|
+| 1 clock is wrong at 54 or 67.5 MHz | Good to know: the edge is there. It also shows that the test can fail on the real chip |
+| 1 clock is wrong at 40.5 MHz | The reserve for 2 clocks at 67.5 MHz is too small. The multiplier at 0x8020 stays made of LUTs in `system` |
+| 2 clocks are wrong at 67.5 MHz | The same. The math unit needs 3 clocks, or 4 |
+| 3 clocks are wrong, also at 27 MHz | It is not the time. Look at the tools or at the use of the block |
+| Only one block is wrong | Look at its place and its wires: `--files build/dsptest_2` has another placement (`build.py dsptest:2`) |
+| The first read of the RAM is wrong | The content does not reach the RAM. The library of the math unit cannot be in the bitstream |
+| A RAM byte changes later | One port is not safe either. Do not build the math unit with this RAM |
+
+LEDs: 0 blinks, 1 = the end. A wrong product turns on LED 2 (3 clocks), 3 (2 clocks) or 4 (1 clock). LED 5 is
+a RAM fault, or the planted differences were not found. Color LED: blue, then green or red. LED 4 does not make it red.
+
+**Limits:** the result is for this placement, this chip and this temperature. The math unit gets other wires with
+each build, so its own board test is still necessary.
+
+**In simulation:** `python tb/run_dsptest_tb.py --netlist`. It runs the design from pin to pin with the program of the
+PC. The model of the multiplier block has a delay: just below and just above 1, 2 and 3 clocks. Faults in the models, the
+design, the serial line and the netlist must be found. A simulation cannot show the real delay of the block, a real RAM fault,
+or an error in the placement, the bitstream or the PLL. `tb/run_all.py` does not start this runner.
+Time: about 7 minutes, and 12 more with `--netlist`.
 
 ### A real SD card
 

@@ -284,10 +284,12 @@ Dual port blocks need write mode 2 in the HDMI designs. `build.py` sets it. See
 | File | What it is |
 |---|---|
 | [`README.md`](README.md) | This guide and index |
-| [`build.py`](build.py) | Builds the bitstreams. `hdmitest`, `monitor`, `cardtest` and `prime` (`../demos/prime`) only by name. `clean` deletes all build output |
+| [`build.py`](build.py) | Builds the bitstreams. `hdmitest`, `monitor`, `cardtest`, `prime` (`../demos/prime`) and `dsptest` only by name. `clean` deletes all build output |
 | [`tang20k.cst`](tang20k.cst) | Pins of `system`, `iotest`, `cardtest` and `prime` |
 | [`tang20k.sdc`](tang20k.sdc) | Clock limits of these designs: 67.5 MHz |
 | [`cputest.cst`](cputest.cst) | Pins of `cputest` and `sst` |
+| [`dsptest.cst`](dsptest.cst) | Pins of `dsptest`: serial port, LEDs and color LED |
+| [`dsptest.sdc`](dsptest.sdc) | Clock limits of `dsptest`: 67.5 MHz for all 4 clocks |
 | [`monitor.cst`](monitor.cst) | Pins of `monitor` |
 | [`monitor.sdc`](monitor.sdc) | Clock limits of `monitor` |
 | [`hdmi_test.cst`](hdmi_test.cst) | Pins of `hdmitest` |
