@@ -31,7 +31,8 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
 | Test design of the math unit: `rtl/dsptest_*.v`, `tools/dsptest_board.py`, `tb/check_dsptest.py` | `tb/run_dsptest_tb.py` | [`dsptest`](#multiplier-blocks-and-block-ram-dsptest) |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
-| `tools/math_asm.py`, `math_library.math`, `math_user.math`, `tb/math_model.py` | `tools/math_asm.py`, then `tb/test_math.py` | (no design uses them yet) |
+| `src/math_unit.v` | `tb/run_math_tb.py` | (no design uses it yet) |
+| `tools/math_asm.py`, `math_library.math`, `math_user.math`, `tb/math_model.py` | `tools/math_asm.py`, then `tb/test_math.py` and `tb/run_math_tb.py` | (no design uses them yet) |
 | `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
 | `test/print_decimal.asm`, `divide.inc`, `tools/divide_constant.py` | `tb/bench/run.py --only divide_`, then `--only print_` | Put it in the ROM of `system` and look at the serial port. The `monitor` design has no multiplier |
 | `test/lcd.asm`, `winbond_lcd.asm`, `serlcd.asm`, `serlcd_tang_nano.asm` | `tb/run_lcd_tb.py` | Load it with `monitor.py`. Look at page 2 |
@@ -378,7 +379,7 @@ python tb/test_math.py
 
 **Needs:** naken_asm and yosys. **Time:** 10 seconds.
 
-The math unit is not built yet. This test checks its programs and its reference model:
+This test checks the programs of the math unit and its reference model. The next section checks the unit:
 
 - `tools/math_asm.py` assembles the `.math` files. Run it after each change of a `.math` file, and commit the `.hex`,
   `.lst` and `.inc` files with the source.
@@ -397,6 +398,33 @@ The limits: 1 unit of the last bit for a matrix, 0.000001 for sine and cosine, 0
 pixel for `project`.
 
 **Does not check:** the Verilog of the unit, the bus, or the board. An error in the plan of the unit is also in the model.
+
+### Math unit: `tb/run_math_tb.py`
+
+```
+python tb/run_math_tb.py
+```
+
+**Needs:** Verilator, Icarus Verilog, yosys and MSVC. **Time:** 80 seconds with 3 jobs at the same time. Without MSVC,
+Icarus Verilog runs all of it. That needs more than 10 minutes.
+
+**Checks:** `src/math_unit.v` alone, against two models: `math_model.py` (what a program does) and `math_port.py` (what
+the CPU sees, clock by clock).
+
+| Part | What it shows |
+|---|---|
+| Random programs | 100,000 programs, half of them with loops, branches and CAL. Registers, FLAG, OVERFLOW, ERROR, RP and clocks are the same as in the model |
+| Special programs | Each shift distance from 0 to 63, each result of CLZ, the limits of OVERFLOW, wrong operations, what a program leaves for the next one, the time limit on its exact clock, the library |
+| Bus port | Each kind of access at each clock around the start and the end of a program. Then random accesses, STOP and reset. Each byte, the clocks of each wait, and each change of the interrupt |
+| Block RAM of the chip | The same bus test with the primitive SP (`math_sp.v`) in place of the plain memory |
+| Other parameters | `MUL_CLOCKS` 2 and 4, and a short time limit, so that it cuts programs at each place |
+| Multiplier path | The operands do not change for `MUL_CLOCKS` clocks before the product is stored |
+| Netlist | One block RAM in the safe form of [fpga-memory.md](fpga-memory.md), with the library in it. One multiplier block without registers |
+| Planted defects | 48 defects in all parts. The test must find each one |
+
+Icarus Verilog runs the special programs and a part of the bus test too. It shows a signal that nobody set.
+
+**Does not check:** the CPU, the time through the multiplier block, or the board.
 
 ### Top module of the iceFUN build: `tb/check_buttons_top.py`
 
@@ -475,6 +503,7 @@ Verilator: `tb/fast_build.py` compiles the same testbench to a program, 5 to 20 
 | `python tb/run_cpu_tests.py --mutants` | 60 broken copies are caught. Runs only the mutants |
 | `python tb/singlestep/run.py --vectors <vectors> --selftest` | 15 broken copies are caught |
 | `python tb/snescpu/run.py --zip <zip> --selftest` | 16 broken copies of the core, 7 broken copies of the ROM and 1 lost result are caught. About 2 min |
+| `python tb/run_math_tb.py` | 48 defects of the math unit are found (part of the normal run) |
 | `python tb/compare/run.py --selftest` | 32 broken copies are caught, 5 of them with early memory ports. 2 CPUs without a defect show no difference. About 2 min |
 
 `board.py klaus` and `board.py irq` also have a test that must fail (a damaged

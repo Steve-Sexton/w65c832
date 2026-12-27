@@ -52,6 +52,7 @@ def commands(vectors, archive):
         "netlist": [["tb/test_netlist.py"]],
         "hex-files": [["tools/assemble.py", "--check"]],
         "math": [["tb/test_math.py"], ["tools/math_asm.py", "--check"]],
+        "math-unit": [["tb/run_math_tb.py"]],
     }
 
 
