@@ -89,7 +89,7 @@ always @(posedge clk_test) begin
 
   speed_count <= speed_count + 1'd1;
   if (tick_sync[2] != tick_sync[1]) begin
-    speed <= speed_count;
+    if (state != REPORT) speed <= speed_count;      // the line has it
     speed_count <= 1;
   end
 

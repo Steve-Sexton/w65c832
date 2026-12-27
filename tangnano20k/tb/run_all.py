@@ -42,6 +42,7 @@ def commands(vectors, archive):
         "bus": [["formal/bus/run.py"]],
         "cpu-mutants": [["tb/run_cpu_tests.py", "--mutants"]],
         "board": [["tb/run_board_tb.py", vectors]],
+        "dsptest": [["tb/run_dsptest_tb.py"]],
         "singlestep": [sst, [*sst, "--selftest"]],
         "snescpu": [snes, [*snes, "--selftest"]],
         "compare": [["tb/compare/run.py"], ["tb/compare/run.py", "--selftest"]],

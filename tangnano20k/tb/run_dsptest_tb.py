@@ -62,6 +62,11 @@ CASES = [
     ("fault one bit of the file", 67.5, "+fault=init_bit", None, [FOUND, STARTS, KEEPS], (0, 0, 0)),
     ("fault a write is lost", 67.5, "+fault=lost_write", None, [KEEPS], (0, 0, 0)),
     ("fault a write changes another address", 67.5, "+fault=other_address", None, [KEEPS], (0, 0, 0)),
+    ("fault a write changes the word before", 67.5, "+fault=word_before", None, [FOUND, KEEPS], (0, 0, 0)),
+    ("fault a write changes the library, one time", 67.5, "+fault=library_before", None, [FOUND, KEEPS], (0, 0, 0)),
+    # With an address that stands still before each write, as in the first version, nobody finds this fault.
+    ("fault a write changes the word before, old order", 67.5, "+fault=word_before",
+     ("ram", "if (write) address_load", "if (1) address_load"), [], (0, 0, 0)),
     ("design a step has 1 clock more", 67.5, "", ("multiply", "? clocks - 1'd1", "? clocks"), [RATE], (0, 0, 0)),
     ("design block 11 is not compared", 67.5, "", ("multiply", "step_last && v_in;", "step_last && v_in && i != 11;"),
      [FOUND], (0, 0, 0)),
@@ -214,7 +219,7 @@ def main():
         for name, error in pool.map(check, [c for c in CHECKS if options.only in c[0]]):
             result(name, error)
     if options.netlist:
-        with tempfile.TemporaryDirectory(prefix="dsptest_") as folder:
+        with slots.slot(), tempfile.TemporaryDirectory(prefix="dsptest_") as folder:
             result("netlist of yosys, 1 ns", compare("netlist", netlist(folder), 67.5, [], (0, 0, 0)))
     print("\n\n".join(errors))
     print("%d of %d passed" % (done - len(errors), done))

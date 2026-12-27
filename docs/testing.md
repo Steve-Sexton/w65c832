@@ -544,8 +544,10 @@ write mode 2, as it must ([fpga-memory.md](fpga-memory.md#rule-write-mode-2-for-
 
 ### Multiplier blocks and block RAM: `dsptest`
 
-This is step 1 of the math unit. **Nobody ran it on the board yet.** The design has no CPU. It answers two
-questions that the tools cannot answer:
+This is step 1 of the math unit. **State:** the multiplier part passed on the board. The RAM part passed too, but
+with an older order of the addresses. The new order did not run on the board yet: see [the result](#result-on-the-board).
+
+The design has no CPU. It answers two questions that the tools cannot answer:
 
 1. Does a multiplier block (`MULT36X36`) give the right product after 1, 2 or 3 clocks? nextpnr does not
    check this path.
@@ -574,10 +576,21 @@ is different. The design counts its own clock against the crystal, and the PC ch
 - **Operands:** half of them random, a quarter with the worst change (0 to 0xFFFFFFFF and back), a quarter edge values
   (0, 1, the smallest and the largest number, one bit). With and without sign.
 - The 12 blocks are all multiplier blocks of the chip. They get the **same** 268,435,456 pairs of operands, one after the other.
-- A multiplier made of LUTs gives the right product, one in each step. nextpnr checks its time: 122 MHz, needs 67.5.
+- A multiplier made of LUTs gives the right product, one in each step. nextpnr checks its time: at least 116 MHz in both placements, needs 67.5.
   In case 1, Python calculates the same products and compares the sum.
 - There are 4 RAM blocks with the same addresses and different data. Each output is compared, but not after a write clock.
 - An access is one clock with an address. About 1 of 17 is a write.
+- **The address one clock before a write** changes with the round. This is important, because the known RAM fault of
+  this chip depends on the address before. There are 4 kinds, each in a quarter of the rounds:
+
+  | Kind | Address in the clocks without a write |
+  |---|---|
+  | 0 | The half that is written next, as in the math unit with CONTROL bit 6 = 0 |
+  | 1 | The same half of the library: address bit 9 changes in the clock of the write, as in the math unit with CONTROL bit 6 = 1 |
+  | 2 | Any of the 1024 halves |
+  | 3 | The half that is written next, with one address bit changed (in 6 of 16 clocks no bit) |
+
+  After the writes, each round runs the read order of the math unit and then reads all 1024 halves.
 
 **What must happen**
 
@@ -605,10 +618,28 @@ a RAM fault, or the planted differences were not found. Color LED: blue, then gr
 **Limits:** the result is for this placement, this chip and this temperature. The math unit gets other wires with
 each build, so its own board test is still necessary.
 
+#### Result on the board
+
+On 2026-12-26 the bitstreams of commit `b1d9fb8` ran on a real board (v3923), with 2 placements. The numbers are
+the same for both placements:
+
+| Part | 27, 40.5, 54 and 67.5 MHz |
+|---|---|
+| Products with 3, 2 and 1 clocks | 0 wrong of 3,221,225,472 in each of the 12 cases |
+| RAM | 0 wrong bytes in 1.74 x 10^9 accesses of each block at each clock |
+| Content of the bitstream | Right |
+| Planted differences | All found: 768 products and 23,168 bytes at each clock |
+
+- **1 clock at 67.5 MHz is enough here: 14.8 ns.** So 2 clocks (29.6 ns) are two times a time that was enough. The test did
+  not find the edge. No product was wrong by itself on the chip, only the planted ones.
+- **The multiplier part stays valid.** Its source did not change after `b1d9fb8`.
+- **The RAM part had a gap.** In that version the address stood still before each write (only kind 0). A fault that changes
+  the word of the clock before was not possible to find. The new kinds 1 to 3 did not run on the board yet.
+
 **In simulation:** `python tb/run_dsptest_tb.py --netlist`. It runs the design from pin to pin with the program of the
 PC. The model of the multiplier block has a delay: just below and just above 1, 2 and 3 clocks. Faults in the models, the
 design, the serial line and the netlist must be found. A simulation cannot show the real delay of the block, a real RAM fault,
-or an error in the placement, the bitstream or the PLL. `tb/run_all.py` does not start this runner.
+or an error in the placement, the bitstream or the PLL. `tb/run_all.py` starts this runner without `--netlist`.
 Time: about 7 minutes, and 12 more with `--netlist`.
 
 ### A real SD card

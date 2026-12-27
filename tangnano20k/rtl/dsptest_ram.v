@@ -6,7 +6,14 @@
 // change in each round. Words 256 to 511 (the library) keep the bits of the bitstream.
 // One round:
 //   LOAD    4 bytes for each word, one byte in 2 to 5 clocks. Byte 1 and byte 3 write a half. After
-//           the write of a half the address goes to the next half
+//           the write of a half the address goes to the next half. The address in the clocks without
+//           a write changes from round to round:
+//             0  the half that is written next (math unit, CONTROL bit 6 = 0)
+//             1  the same half of the library. Address bit 9 changes in the clock of the write, and
+//                back after it (math unit, CONTROL bit 6 = 1)
+//             2  any half
+//             3  the half that is written next, with one address bit changed
+//           So a write that changes the word of the clock before is found too
 //   FETCH0, FETCH1, READ, RUN, WAIT   the states of the math unit, with jumps to any word
 //   VERIFY  all 1024 halves, one in each clock. This finds a write that changed another address
 module dsptest_ram
@@ -60,14 +67,23 @@ wire [8:0]  pc_next = pc + 1'd1;
 wire        strobe = state == LOAD && gap == 0;
 wire        write = strobe && pbyte[0];
 wire [15:0] round_next = round + 1'd1;
-reg   [9:0] address;
+wire  [9:0] target = { 1'b0, paddr, pbyte[1] };
+reg   [9:0] address, address_load;
+always @*
+  if (write) address_load = target;
+  else case (round[1:0])
+    0: address_load = target;
+    1: address_load = target ^ 10'h200;
+    2: address_load = random[24:15];
+    3: address_load = target ^ (10'd1 << random[28:25]);     // 10 to 15: no change
+  endcase
 always @*
   case (state)
     VERIFY:  address = count;
     FETCH0:  address = { pc, 1'b0 };
     READ:    address = { pc_next, 1'b0 };
     FETCH1, RUN, WAIT: address = { pc, 1'b1 };
-    default: address = { 1'b0, paddr, pbyte[1] };
+    default: address = address_load;
   endcase
 wire [15:0] data_in = content(address, round_next);
 
@@ -85,7 +101,7 @@ always @(posedge clk) begin
       if (&count) state <= go ? LOAD : IDLE;
     end
     LOAD: begin
-      gap <= strobe ? { 1'b0, round[1:0] } + 1'd1 : gap - 1'd1;
+      gap <= strobe ? { 1'b0, round[3:2] } + 1'd1 : gap - 1'd1;
       if (strobe) { paddr, pbyte } <= { paddr, pbyte } + 1'd1;
       if (strobe && (&{ paddr, pbyte })) begin
         round <= round_next;
@@ -122,15 +138,17 @@ end
 // ---- what the output must be: address and round of the clock before, then one more register ----
 reg  [9:0] address_1 = 0;
 reg [15:0] round_1 = 0, right_2 = 0;
+reg        written_1 = 0;           // LOAD wrote this half before: it has the content of the next round
 reg        valid_1 = 0, valid_2 = 0, verify_1 = 0, verify_2 = 0, first_2 = 0;
 reg  [3:0] plant_bit = 0;
 reg  [3:0] plant_block = 0;
 always @(posedge clk) begin
   address_1 <= address;
   round_1 <= round;
+  written_1 <= state == LOAD && address < target;
   valid_1 <= state != IDLE && !write;
   verify_1 <= state == VERIFY;
-  right_2 <= content(address_1, round_1);
+  right_2 <= content(address_1, round_1 + written_1);
   valid_2 <= valid_1;
   verify_2 <= verify_1;
   first_2 <= address_1 == 0;

@@ -68,6 +68,7 @@ parameter INIT_RAM_3C = 256'd0, INIT_RAM_3D = 256'd0, INIT_RAM_3E = 256'd0, INIT
 reg [15:0] memory [1023:0];
 integer n, number, writes = 0;
 reg [9:0] last = 0;
+reg       once = 0;
 reg [8*16-1:0] fault = "";
 initial begin
   for (n = 0; n < 16; n = n + 1) begin memory[0 + n] = INIT_RAM_00[n * 16 +: 16]; memory[16 + n] = INIT_RAM_01[n * 16 +: 16]; end
@@ -124,6 +125,12 @@ always @(posedge CLK) if (CE && BLKSEL == BLK_SEL) begin
     end
     // Like the fault of the two port blocks: a write changes a bit at another address.
     if (number == 3 && writes == 3000 && fault == "other_address") memory[last ^ 10'h200][8] <= !memory[last ^ 10'h200][8];
+    // The same fault, in the address order of the math unit: it changes the word of the clock before.
+    if (number == 3 && fault == "word_before" && last != address) memory[last][8] <= !memory[last][8];
+    if (number == 3 && fault == "library_before" && last == (address ^ 10'h200) && writes > 1000 && !once) begin
+      once <= 1;
+      memory[last][8] <= !memory[last][8];
+    end
   end
 end
 endmodule
