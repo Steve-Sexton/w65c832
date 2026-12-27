@@ -107,7 +107,7 @@ CAMERA_DEPTH = DISTANCE * DEPTH
 
 
 def colors():
-    """The CPU version looks with 4 x depth, the unit with 64 x depth: bits 27:24 of its result are 4 x depth too."""
+    """Both methods look with 4 x depth."""
     table = []
     for shades in (ICE, FIRE):
         table += [0] * FIRST_COLOR + list(shades) + [0] * (256 - FIRST_COLOR - len(shades))

@@ -2,7 +2,7 @@
 
 **Short answer:** the math unit is a small calculator beside the CPU, at 0x8030 to 0x803F. The CPU writes
 numbers, starts a program of the unit, and reads the results. It is good for 3D points, matrices, sine and
-cosine. In the cube demo, the math needs 1.9 to 4.2 times fewer clocks than with the CPU alone.
+cosine. In the cube demo, math and drawing need 3.4 times fewer clocks than with the CPU alone.
 
 - **Only the design `monitor` has it** (define `MATH_UNIT`). `system`, `iotest`, `cputest`, `sst` and iceFUN do not.
 - It has 32 registers of 32 bits, a sum of 64 bits, and a memory for its own programs.
@@ -24,18 +24,21 @@ Clocks of the CPU, 27 MHz. Less is better.
 
 | Job | CPU alone | With the unit | Faster |
 |---|---|---|---|
-| Math of the cube demo, 8 points | 25,043 | 5,968 | 4.2 times |
-| Math of the ring demo, 512 points | 551,759 | 291,736 | 1.9 times |
-| Complete ring demo | 30.2 pictures each second | 42.6 pictures each second | 1.4 times |
+| Math and drawing of the cube demo, 1,016 points | 765,400 | 222,400 | 3.4 times |
+| Math and drawing of the ring demo, 1,024 points | 770,200 | 224,200 | 3.4 times |
+| Complete cube demo, on the board | 29.1 pictures each second | 60.7 pictures each second | 2.1 times |
+| Complete ring demo, on the board | 28.9 pictures each second | 60.7 pictures each second | 2.1 times |
 
 **Why is it not more?**
 
-- **The bus is the slow part.** The CPU moves each number to the unit and back, one byte at a time. One point needs 170 clocks
-  in the unit, but about 570 clocks in the ring demo.
+- **The bus is slow.** The CPU moves each number to the unit and back, one byte at a time. The demo before moved 6 numbers for
+  each point, and one point needed about 570 clocks. Now it moves 2 numbers, and the CPU draws while the unit calculates: 219 clocks.
+- The CPU must also send the picture to the LCD. This takes the same time for both.
+- The screen does not show more than 60.7 pictures each second.
 - The CPU version of the demo is already fast. It uses tables and additions, no multiplication.
-- The unit does not draw. A picture with little math does not get faster.
+- The unit does not draw. A picture with little math does not get much faster.
 
-**Rule:** use the unit when it does much work for each number that you send. One single multiplication is a bad job for it.
+**Rule:** use the unit when it does much work for each number that you send. Pack small numbers into one of 32 bits. One single multiplication is a bad job for it.
 
 ## First program
 
@@ -190,7 +193,8 @@ next_point:
 ```
 
 **Faster:** read the result, send the next point, then store the result. The unit works while the CPU stores. The routine
-`transform_unit` in [`demos/cube/cube.asm`](../demos/cube/cube.asm) does this with `rot` and `project`.
+`draw_unit` in [`demos/cube/cube.asm`](../demos/cube/cube.asm) does this with `rot` and its own program,
+[`turn.math`](../demos/cube/turn.math).
 
 ## WAI and interrupt
 
@@ -380,7 +384,7 @@ A start needs 2 clocks more. The first lines of `math_asm.py` show how to write 
 
 On 2026-12-26 the build with the interrupt (`536d57e23b5c...`) passed on the real board (v3923): 5 of 5 tests of
 `tools/math_board.py`, with 271,003 interrupts of the unit and 40 of 40 presses of key 1, and 15 of 15 tests of
-`tools/monitor_board.py`. Not tested: the button S1 itself together with the unit.
+`tools/monitor_board.py`. The user pressed the button S1 by hand in the cube demo, with the unit: it works.
 
 ## Size
 

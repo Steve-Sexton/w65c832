@@ -14,7 +14,8 @@ Both methods make the same picture from the same points. No screen has parts of 
 the picture, the visible change of the speed, S1 and S2 by hand, and the text LCD.
 The numbers above were measured there too. Each one is from 15 seconds, from the angles 0, 0, 0.
 After that, only the numbers in the texts changed (29 and 61, before 28 and 60), the bar for the CPU by one character, and the time
-until the change of the method with the CPU, from 114 to 116 pictures.
+until the change of the method with the CPU, from 114 to 116 pictures. This last version ran on the board too: the same speed, and the
+text LCD shows 29 and 61.
 
 ## Start it
 
@@ -111,7 +112,7 @@ needed 1,340. A better idea can still make it faster.
 | | CPU version | Math unit |
 |---|---|---|
 | Numbers in the same pixel | 97.8 % | 99.9 % |
-| The others are in the next pixel. The exact place is so near to the border | 0.091 pixel or less | 0.02 pixel or less |
+| The others are in the next pixel. The exact place is so near to the border | 0.14 pixel or less, in 8,096 sets of angles | 0.02 pixel or less |
 
 ## What is special about the 65832 here
 
