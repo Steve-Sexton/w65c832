@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1008" viewBox="0 0 1100 1008" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img">
 <title>Tang Nano 20K memory: used and free</title>
-<desc>Block RAM blocks used of 46: system 5, iotest 5, cputest 32, sst 0. Distributed RAM units used of 648: sst 84, other designs 0. CPU addresses in system and iotest: RAM at 0x000000, ROM at 0x004000, registers at 0x008000, SD card from 0x00C000. SDRAM and SPI flash are not used.</desc>
+<desc>Block RAM blocks used of 46: system 6, iotest 6, cputest 32, sst 0. Distributed RAM units used of 648: sst 84, other designs 0. CPU addresses in system and iotest: RAM at 0x000000, ROM at 0x004000, registers at 0x008000, SD card from 0x00C000. SDRAM and SPI flash are not used.</desc>
 <rect x="1" y="1" width="1098" height="1006" fill="#ffffff" stroke="#475569" stroke-width="2"/>
 <text x="30" y="38" font-size="22" fill="#0f172a" font-weight="bold">Tang Nano 20K: memory used and free</text>
 <rect x="30" y="54" width="18" height="14" fill="#15803d" stroke="#14532d" stroke-width="1.5"/>

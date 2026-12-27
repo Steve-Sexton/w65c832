@@ -89,7 +89,7 @@ The CPU has 24 address bits, so it can address 16 MB (16,384 KB).
 | 0x000000 to 0x003FFF | RAM | 4 KB of block RAM, repeated 4 times |
 | 0x004000 to 0x007FFF | ROM | 4 KB of block RAM, repeated 4 times |
 | 0x008000 to 0x00BFFF | Peripheral registers | No memory block. The registers repeat every 64 bytes |
-| 0x00C000 to 0xFFFFFF | SD card only, read only | 16,336 KB on the card, through a buffer of 512 bytes (`system`: 4 x 512 bytes) |
+| 0x00C000 to 0xFFFFFF | SD card only, read only | 16,336 KB on the card, through a buffer of 4 x 512 bytes |
 
 - No card: a read from the SD range waits and does not end.
 - In `iotest`, the card model computes each byte. It does not store them.
