@@ -4,15 +4,21 @@
   python -B check.py             everything
   python -B check.py <text>      only jobs with this text in their line
 
-  frames     the first frames of the program, one after the other. Also the clocks
+  frames     the first frames of the program, one after the other. Also the clocks for a frame
   angles     special angles, zoom steps and places, also at the ends of their ranges
   buttons    S1 and S2 on the pins: other colors, other direction
+  screens    each screen while the program runs at full speed: no screen may have pixels of two
+             frames. It also counts how many screens each frame stays
   speed      many frames without a stop, then a comparison. Clocks and text of the serial port
   defect     a planted defect in a copy of the program must be found
 
 The real PC tool (tools/monitor.py) loads the program into the complete monitor design in Verilator.
 Each comparison takes the picture for the HDMI encoder, all 6144 pixels, against the class Model
-below: Python numbers of 32 bits, 16.16. Exit code 0 only if all is right.
+below: Python numbers of 32 bits, with the same fractions as in the program. Exit code 0 only if all
+is right.
+
+After a stop at the end of a frame, the screen goes on. At its next vertical blank the color LCD shows
+the new frame, and port.frame() waits for a screen that starts after that.
 
 The RAM of the simulation starts with 0, the RAM of a used board does not. So each job fills the 8 KB
 with other bytes before the reset. The program must set each variable itself.
@@ -20,8 +26,10 @@ with other bytes before the reset. The program must set each variable itself.
 Needs OSS CAD Suite, g++ (or SST_GXX) and naken_asm (or NAKEN_ASM), as tb/run_lcd_tb.py does. Works in
 tangnano20k/tb/build/rotozoomer and deletes it after a pass.
 """
+import itertools
 import os
 import random
+import re
 import shutil
 import sys
 
@@ -41,41 +49,51 @@ from slots import Pool  # noqa: E402
 
 MASK = 0xFFFFFFFF
 FRAMES, ANGLE = 0x20, 0x24              # addresses of variables in rotozoomer.asm, up to TURN
-PIXEL_CODE, PIXEL_STORE = 0x0400, 28    # the code of the line, and the STA to the SPI port in it
+PIXEL_CODE, PIXEL_STORE, SIZE = 0x0400, 23, 26     # the code of the line, the STA to the SPI port in it
 CLOCK = 27000000
+SCREEN = 1440 * 741 * 5 // 12           # clocks for one screen: 1440 x 741 dots at 64.8 MHz
+STAY = 2                                # each frame stays so many screens
+MARGIN = 0.005                          # so much of this time must be free
+BYTE = 19                               # clocks for one byte on the SPI port
 OLD_RAM = random.Random(65832).randbytes(0x2000)  # the same bytes in each run
 SINES, ZOOMS, TEXTURE = make_tables.sines(), make_tables.zooms(), make_tables.texture()
 
 
 class Model:
-    """What the program must do. All numbers have 32 bits."""
+    """What the program must do. All numbers have 32 bits. U and V have 2^24 for one pixel of the
+    texture. The place of a pixel is start of the line + step, in one number: the high 16 bits of U and
+    the high 16 bits of V."""
     FILTERS = 0x00, 0x03, 0xE0, 0x1C
 
     def __init__(self):
         self.angle = self.colors = self.turn = 0
         self.zooming = 0x800000
-        self.mid_u = self.mid_v = 0x80000000
+        self.mid_u, self.mid_v = 0x80000000, 0x20000000
 
     def picture(self):
         """6144 colors, RGB 5 6 5."""
         zoom = ZOOMS[self.zooming >> 16 & 511]
         turn = self.angle >> 16 & 1023
         cos, sin = SINES[turn + 256] * zoom, SINES[turn] * zoom
-        # Across: a texture pixel is 2^24, down it is 2^26.
-        pixel_u, pixel_v, line_u, line_v = 4 * cos, 16 * sin, -4 * sin, 16 * cos
+        pixel_u, pixel_v, line_u, line_v = 4 * cos, 4 * sin, -4 * sin, 4 * cos
+
+        def both(u, v):
+            return u & 0xFFFF0000 | (v & MASK) >> 16
+
+        steps = [both(x * pixel_u, x * pixel_v) for x in range(96)]
         out = []
         for y in range(64):
-            for x in range(96):
-                u = self.mid_u + (x - 48) * pixel_u + (y - 32) * line_u & MASK
-                v = self.mid_v + (x - 48) * pixel_v + (y - 32) * line_v & MASK
-                out.append(wide(TEXTURE[(v >> 26) * 256 + (u >> 24)] | self.FILTERS[self.colors & 3]))
+            start = both(self.mid_u - 48 * pixel_u + (y - 32) * line_u, self.mid_v - 48 * pixel_v + (y - 32) * line_v)
+            for step in steps:
+                place = start + step & MASK
+                out.append(wide(TEXTURE[(place >> 8 & 63) * 256 + (place >> 24)] | self.FILTERS[self.colors & 3]))
         return out
 
     def next(self):
         self.angle = self.angle + (-0x52000 if self.turn & 1 else 0x52000) & MASK
         self.zooming = self.zooming + 0x19999 & MASK
         self.mid_u = self.mid_u + 0xA00000 & MASK
-        self.mid_v = self.mid_v + 0xC00000 & MASK
+        self.mid_v = self.mid_v + 0x300000 & MASK
 
     def variables(self):
         return [self.angle, self.zooming, self.mid_u, self.mid_v, self.colors, self.turn]
@@ -89,6 +107,7 @@ class Demo:
     """The program in the simulated design. It stops each time it has a complete frame."""
 
     def __init__(self, folder, change=None):
+        self.folder, self.change = folder, change
         text = run_cpu_tests.read(os.path.join(HERE, "rotozoomer.asm"))
         for old, new in change or ():
             assert text.count(old) == 1, old
@@ -110,9 +129,9 @@ class Demo:
             raise RuntimeError("the screen does not show page 2")
         self.model = Model()
         self.frames = 0
+        self.last, self.work = 0, []
         self.stop_at_frames(True)
         self.go()                       # the first write clears the counter
-        self.start = self.link.state().clocks
 
     def stop_at_frames(self, on):
         self.link.breakpoint(0, monitor.WRITE if on else monitor.OFF, FRAMES)
@@ -146,13 +165,24 @@ class Demo:
         return len(set(picture))
 
     def next(self, name):
-        """The next frame, and its comparison."""
+        """The next frame, and its comparison. The program stood still at the end of the frame before, so
+        that frame is on the screen, and the program does not wait. So the clocks from stop to stop are
+        its work: they have only one pass of the loop that waits."""
         if self.frames:
             self.model.next()
         self.frames += 1
         state = self.go()
         self.compare(name)
+        if self.frames > 1:
+            self.work.append(state.clocks - self.last)
+            if self.work[-1] > STAY * SCREEN * (1 - MARGIN):
+                raise Wrong("%s: %d clocks, too slow for %d screens" % (name, self.work[-1], STAY))
+        self.last = state.clocks
         return state
+
+    def times(self):
+        return "%d to %d clocks for a frame, %.1f %% of %d screens free" % (
+            min(self.work), max(self.work), 100 - 100 * max(self.work) / (STAY * SCREEN), STAY)
 
     def set(self, angle, zooming, mid_u, mid_v):
         """Other values. The program moves them one step before it draws."""
@@ -161,15 +191,14 @@ class Demo:
 
 
 def frames(demo, count):
-    clocks = [demo.start]
     for n in range(count):
-        clocks.append(demo.next("frame %d" % (n + 1)).clocks)
-    times = [b - a for a, b in zip(clocks[1:], clocks[2:])]
-    note = "%d frames" % count
-    if times:
-        note += ", %d to %d clocks from one to the next: %.2f frames each second at 27 MHz" % (
-            min(times), max(times), CLOCK * len(times) / sum(times))
-    return note
+        demo.next("frame %d" % (n + 1))
+    demo.link.poll()
+    mean = sum(demo.work) / len(demo.work)
+    text = re.search(r"need ([\d,]+) clocks", demo.text.decode("latin-1"))
+    if not text or abs(int(text[1].replace(",", "")) - mean) > 1000:
+        raise Wrong("the serial text says %s, but a frame needs %.0f" % (text and text[0], mean))
+    return "%d frames, %s, mean %.0f" % (count, demo.times(), mean)
 
 
 # Angle (1024 = one turn), zoom step (512 = in and out), place in the texture
@@ -183,10 +212,10 @@ def angles(demo, first):
     for turn, zoom, mid_u, mid_v in ANGLES[first::2]:
         # One step before, so that the frame has these numbers. The fractions are not 0.
         demo.set((turn << 16 | 0xFFFF) - 0x52000 & MASK, (zoom << 16 | 0x8000) - 0x19999 & MASK,
-                 mid_u - 0xA00000 & MASK, mid_v - 0xC00000 & MASK)
+                 mid_u - 0xA00000 & MASK, mid_v - 0x300000 & MASK)
         demo.next("angle %d, zoom step %d" % (turn, zoom))
-    return "angles %s, zoom %s" % (", ".join("%.0f" % (a[0] * 360 / 1024) for a in ANGLES[first::2]),
-                                   ", ".join("%.2f" % (ZOOMS[a[1]] / 256) for a in ANGLES[first::2]))
+    return "angles %s, zoom %s. %s" % (", ".join("%.0f" % (a[0] * 360 / 1024) for a in ANGLES[first::2]),
+                                   ", ".join("%.2f" % (ZOOMS[a[1]] / 256) for a in ANGLES[first::2]), demo.times())
 
 
 def buttons(demo):
@@ -205,6 +234,7 @@ def buttons(demo):
         state = demo.link.state()
         if state.status != monitor.BREAK:
             raise Wrong("press %d: no complete frame" % (n + 1))
+        demo.last = state.clocks
         # This frame has the old colors, but the counters have the new numbers.
         old = demo.model.colors
         picture = demo.model.picture()
@@ -216,6 +246,58 @@ def buttons(demo):
             raise Wrong("press %d: wrong variables" % (n + 1))
         demo.next("the frame after press %d" % (n + 1))
     return "4 x S1, 3 x S2, 13 frames"
+
+
+def shown(demo, count, later):
+    """Run at full speed and look at each second screen: {number of the screen: frame of the model}.
+    later: 1 = begin one screen later. Each screen must be exactly one frame."""
+    demo.next("frame 1")
+    demo.stop_at_frames(False)
+    demo.link.run()
+    # Not at the end of a screen: fast_main.cpp can count it up to 527 clocks late.
+    demo.port.sleep((later * SCREEN + 5000.5) / demo.port.CLOCKS)
+    frames, found, phase = [(1, demo.model.picture())], {}, set()
+    for _ in range(count):
+        screen = demo.port.frame()
+        clocks = demo.port.clocks()
+        phase.add(clocks % SCREEN)
+        while len(frames) < 4:          # the frame of the last screen, and the next 3
+            demo.model.next()
+            frames.append((frames[-1][0] + 1, demo.model.picture()))
+        wrong = [len(run_lcd_tb.window_errors(screen, picture)) for _, picture in frames]
+        if 0 not in wrong:
+            raise Wrong("screen %d is not one complete frame: %s" % (clocks // SCREEN, ", ".join(
+                "%d dots are not of frame %d" % (dots, number) for dots, (number, _) in zip(wrong, frames))))
+        del frames[:wrong.index(0)]
+        found[clocks // SCREEN] = frames[0][0]
+    if len(phase) > 1:
+        raise RuntimeError("a screen does not have %d clocks" % SCREEN)
+    return found
+
+
+def screens(demo, count):
+    """port.frame() can read only each second screen. So the same run comes two times: the second time
+    it reads the screens between. The simulation gives the same run each time."""
+    found = shown(demo, count, 0)
+    again = Demo(demo.folder, demo.change)
+    try:
+        found.update(shown(again, count, 1))
+    finally:
+        again.port.end()
+    numbers = sorted(found)
+    if numbers != list(range(numbers[0], numbers[0] + 2 * count)):
+        raise RuntimeError("a screen is missing: %s" % numbers)
+    # The first frame and the last one are not complete in this list.
+    stay = [(frame, len(list(group))) for frame, group in itertools.groupby(found[n] for n in numbers)][1:-1]
+    order = [frame for frame, _ in stay]
+    if order != list(range(order[0], order[0] + len(order))):
+        raise Wrong("frames are missing or in the wrong order: %s" % order)
+    total = sum(n for _, n in stay)
+    note = "%d screens, each is one frame. %d frames stay %s screens: %.2f pictures each second" % (
+        len(numbers), len(stay), " or ".join(map(str, sorted({n for _, n in stay}))), CLOCK * len(stay) / (total * SCREEN))
+    if any(n != STAY for _, n in stay):
+        raise Wrong(note)
+    return note
 
 
 def speed(demo, count):
@@ -234,31 +316,39 @@ def speed(demo, count):
     demo.link.poll()
     text = demo.text.decode("latin-1")
     # The counter on the serial port shows the complete frames before the present one.
-    if not text.endswith("\rframe %08d" % (frames - 1)) or "2 additions of 32 bits" not in text:
+    if not text.endswith("\rframe %08d" % (frames - 1)) or "1 addition of 32 bits" not in text:
         raise Wrong("the serial port sent %r" % text[-60:])
     clocks = (last - first) / (frames - 1)
     lines = run_lcd_tb.lcd_lines(demo.port.frame())
-    if lines[0] != "W65C832 ROTOZOOMER" or lines[3] != "S1 color    S2 turn":
-        raise Wrong("the text LCD shows %s" % lines)
+    rate = "%.1f pictures" % (CLOCK / clocks)
+    if lines[0] != "W65C832 ROTOZOOMER" or lines[2] != rate + "/second" or lines[3] != "S1 color    S2 turn":
+        raise Wrong("the text LCD shows %s, but there are %s" % (lines, rate))
+    if rate + " each second" not in text:
+        raise Wrong("the serial text does not say " + rate)
     # The time from one start of the SPI port to the next one.
     demo.link.breakpoint(1, monitor.CODE, PIXEL_CODE + PIXEL_STORE)
-    demo.link.breakpoint(2, monitor.CODE, PIXEL_CODE + PIXEL_STORE + 31)
+    demo.link.breakpoint(2, monitor.CODE, PIXEL_CODE + PIXEL_STORE + SIZE)
     pair = demo.go().clocks, demo.go().clocks
-    return "%d frames, %.0f clocks for each: %.2f frames each second. %d clocks from pixel to pixel" % (
+    if pair[1] - pair[0] <= BYTE:
+        raise Wrong("only %d clocks from pixel to pixel" % (pair[1] - pair[0]))
+    return "%d frames, %.0f clocks for each, with the wait: %.2f each second. %d clocks from pixel to pixel" % (
         frames, clocks, CLOCK / clocks, pair[1] - pair[0])
 
 
+# (what is wrong, the job that must find it, its arguments, the change)
+FIRST, FULL_SPEED = (frames, (3,)), (screens, (8,))
 DEFECTS = [
-    ("the SPI clock is too slow: starts are lost", [("  stz SPI_DIV_0  ", "  lda.b #2\n  sta SPI_DIV_0  ")]),
-    ("one step has no fraction, only its high 16 bits", [("  sta PIXEL_V            ; 16 SIN", "  and.l #0xffff0000\n  sta PIXEL_V")]),
-    ("the store of V comes after the store of U", [
-        ("STEP_V  equ 0x0403", "STEP_V  equ 0x040c"), ("STEP_U  equ 0x040f", "STEP_U  equ 0x0403"),
-        ("pixel:\n", "pixel:\n  txa\n  clc\n  adc.l #0\n  sta P-3\n"),
-        ("  txa\n  clc\n  adc.l #0               ; U of this pixel\n  sta P-3\n", "")]),
-    ("one pixel of each line has no start", [
+    ("the SPI clock is too slow: starts are lost", FIRST, [("  stz SPI_DIV_0  ", "  lda.b #2\n  sta SPI_DIV_0  ")]),
+    ("one step has no fraction", FIRST, [("  sta PIXEL_V            ; SIN", "  and.l #0xff000000\n  sta PIXEL_V")]),
+    ("the two stores of the address are in the wrong order", FIRST, [("  sta P\n  sta P-3\n", "  sta P-3\n  sta P\n")]),
+    ("V starts again after line 31, not after line 63", FIRST, [("  and.l #0xffff3fff ", "  and.l #0xffff1fff ")]),
+    ("one pixel of each line has no start", FIRST, [
         ("  sta CODE+SIZE*96\n", "  sta CODE+SIZE*96\n  lda.b #0xea            ; nop\n" +
          "".join("  sta CODE+SIZE*96-%d\n" % n for n in (1, 2, 3)))]),
-    ("a variable is not set after a reset", [("  stz ANGLE\n", "")]),
+    ("a variable is not set after a reset", FIRST, [("  stz ANGLE\n", "")]),
+    ("the program does not wait for the screen", FULL_SPEED, [("  bne not_shown\n", "")]),
+    ("the mode with one picture, 0x32", FULL_SPEED, [("0xa0, 0xf2, ", "0xa0, 0x32, ")]),
+    ("the work needs more than 2 screens", FULL_SPEED, [("\nframe:\n", "\nframe:\n  ldx.l #20000\nslow:\n  dex\n  bne slow\n")]),
 ]
 
 
@@ -279,8 +369,9 @@ def main():
             ("angles   0, 90, 270 degrees and others", angles, (0,), None),
             ("angles   more", angles, (1,), None),
             ("buttons  S1 and S2", buttons, (), None),
+            ("screens  at full speed", screens, (24,), None),
             ("speed    without a stop", speed, (100,), None)]
-    jobs += [("defect   " + name, frames, (3,), change) for name, change in DEFECTS]
+    jobs += [("defect   " + name, *job, change) for name, job, change in DEFECTS]
     jobs = [job for job in jobs if wanted in job[0]]
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)

@@ -12,6 +12,7 @@ HDMI screen. The two LCDs are a part of that screen: you need no other parts. `p
 | [`mandelbrot`](mandelbrot/README.md) | A zoom into the Mandelbrot set, two times side by side. With 16 bits the picture becomes blocks, with 32 bits it stays sharp up to zoom 16384 | 32 bit numbers have enough steps for a deep zoom. No multiplier is used |
 | [`prime`](prime/README.md) | Text on the PC: 2^521 - 1, a number with 157 digits, is prime. The color LED is green for prime | 32 bit registers and the hardware multiplier at 67.5 MHz: 0.234 s in simulation. With 16 bit registers it takes 1.48 times as long |
 | [`race`](race/README.md) | Three lanes do the same job with 8, 16 and 32 bit code. The 32 bit lane is first | 32 bit code is 2.58 times as fast as 8 bit code here, and why it is not 4 times |
+| [`rotozoomer`](rotozoomer/README.md) | The text W65C832 turns, zooms and moves, 30 pictures each second, with no tearing | One 32 bit register holds both coordinates of a pixel, so one 32 bit addition moves across and down |
 | [`sha256`](sha256/README.md) | You type a line. After each key the CPU draws its 256 bits. One changed letter changes the whole picture | Each word of SHA-256 fits in the 32 bit A. The 32 bit additions are 3.01 times as fast as with 8 bits |
 | [`three-cpus`](three-cpus/README.md) | A 6502, a 65816 and a 65832 task take turns. S1 gives the CPU to the next one | One kernel for all three modes, with XFE |
 
