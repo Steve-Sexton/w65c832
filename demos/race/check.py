@@ -37,7 +37,7 @@ import monitor  # noqa: E402
 import run_cpu_tests  # noqa: E402
 import run_monitor_tb  # noqa: E402
 from lcd_models import wide  # noqa: E402
-from run_lcd_tb import lcd_lines, window_errors  # noqa: E402
+from run_lcd_tb import OLD_PICTURE, lcd_lines, window_errors  # noqa: E402
 from sim_link import FastLink, verilate  # noqa: E402
 
 PROGRAM = os.path.join(HERE, "race.asm")
@@ -351,7 +351,7 @@ def main():
     run_monitor_tb.WORK = WORK
     run_cpu_tests.SRC = os.path.join(WORK, "cpu")
     run_cpu_tests.prepare_sources()
-    verilate(run_monitor_tb.monitor_folder(0, run_monitor_tb.DEMO, None))
+    verilate(run_monitor_tb.monitor_folder(0, run_monitor_tb.DEMO, OLD_PICTURE))
     failures = 0
 
     def report(good, name, note):

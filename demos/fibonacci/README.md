@@ -3,7 +3,9 @@
 The CPU adds decimal numbers with 576 digits, and the digits go direct to the screen. The numbers grow from 1
 digit to 8 full lines. One ADC adds 8 decimal digits.
 
-**State:** the demo passed in simulation and did not run on the real board yet.
+**State:** the demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923), and a
+person saw it there. At first the remains of the demo before stayed at the top and the bottom of the color LCD.
+Now the program clears the complete LCD at its start.
 
 ## Start it
 
@@ -117,11 +119,11 @@ not set. The texts and the colors are in the test a second time, so it finds a w
 | lines | F(1) to F(346) |
 | clocks | The clocks of the table, for both loops of each size |
 | start | 36 starts with one NMI: at each of the first 24 instructions, and at 12 random clocks after them |
-| defect (8 jobs) | Lost carry, a missing step, a binary loop, wrong colors, SPI too slow, a variable that is not set, a wrong number on the text LCD, an IRQ handler that changes A. Each one must be found |
+| defect (9 jobs) | Lost carry, a missing step, a binary loop, wrong colors, SPI too slow, a variable that is not set, an old picture that stays on the color LCD, a wrong number on the text LCD, an IRQ handler that changes A. Each one must be found |
 
 The test makes the waits for the visitor shorter. Some jobs write two numbers to the RAM, to jump to a later part.
 
-**Not tested:** the real board, and how the picture looks while it changes. The screen shows the text 4 times each
+**Not tested:** how the picture looks while it changes. On the board there was only a look, no test of each pixel. The screen shows the text 4 times each
 second, so it can show a page that is not complete for 0.25 s.
 
 ## Files
@@ -130,4 +132,5 @@ second, so it can show a page that is not complete for 0.25 s.
 |---|---|
 | `README.md` | This page |
 | `fibonacci.asm` | The program. Its first lines have the memory map. The loops are at `add_32`, `add_16` and `add_8` |
+| `fibonacci.hex`, `fibonacci.lst` | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | `check.py` | The test |

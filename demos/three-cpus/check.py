@@ -445,7 +445,7 @@ class Design:
     """The whole monitor design in Verilator with the program, loaded by the real PC tool."""
 
     def __init__(self, number, constants):
-        self.work = run_monitor_tb.monitor_folder(number, run_monitor_tb.DEMO, None)
+        self.work = run_monitor_tb.monitor_folder(number, run_monitor_tb.DEMO, run_lcd_tb.OLD_PICTURE)
         self.program = Program(self.work, constants)
         self.port, self.text = FastLink(verilate(self.work)), bytearray()
         self.link = monitor.Link(self.port, text=self.text.extend, sleep=self.port.sleep)

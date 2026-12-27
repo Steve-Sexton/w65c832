@@ -464,6 +464,7 @@ DEFECTS = [
     ("two digits have the wrong color", short, [("0x200f0, 0x200e0, 0x200e3", "0x200e0, 0x200f0, 0x200e3")]),
     ("the SPI clock is too slow: pixels are lost", short, [("  stz SPI_DIV_0  ", "  lda.b #1\n  sta SPI_DIV_0  ")]),
     ("a variable is not set after a reset", short, [("  stz HOLD\n", "")]),
+    ("the old picture stays on the color LCD", short, [("  bne clear_lcd\n", "")]),
     ("the text LCD shows a wrong number of clocks", short, [('"32 bit:  6514 clocks"', '"32 bit:  6414 clocks"')]),
     ("the IRQ handler changes A", interrupts, [("  inc HOLD\n  rti", "  lda HOLD\n  inc\n  sta HOLD\n  rti")]),
 ]
@@ -485,7 +486,7 @@ def main():
     run_cpu_tests.SRC = os.path.join(WORK, "cpu")
     run_cpu_tests.prepare_sources()
     # One design for all jobs. Each job gets a copy, because the picture is a file.
-    design = run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, None)
+    design = run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, run_lcd_tb.OLD_PICTURE)
     verilate(design)
 
     def run(number, function, change):

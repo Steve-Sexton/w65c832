@@ -342,6 +342,22 @@ send_setup:
   inx
   cpx.l #lcd_setup_end-lcd_setup
   bne send_setup
+
+  ;; The LCD still has the picture of the program before, also after a reset. draw does not
+  ;; write the first and the last 5 lines, so all 6144 pixels become black here.
+  lda.b #3               ; D/C = 1: pixels. The window is the complete LCD after the reset
+  sta PORT1
+  ldx.l #6144
+clear_lcd:
+  stz SPI_TX_0
+  lda.b #2
+  sta SPI_CTL_0
+wait_clear:
+  lda SPI_CTL_0
+  and.b #1
+  bne wait_clear
+  dex
+  bne clear_lcd
   rep #0x20
 
 ;; ---- The number grows ----

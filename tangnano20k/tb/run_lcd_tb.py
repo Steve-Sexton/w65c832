@@ -553,6 +553,11 @@ def pins(number, change=None):
         WINDOW_W, WINDOW_H, "" if failed else " right", v.painter)
 
 
+# For the tests of the demos, as the change of monitor_folder: the color LCD starts with another
+# picture, as on a board after the program before. A reset does not clear it. A demo must do that.
+OLD_PICTURE = "rtl/lcd_ssd1331.v", "memory[n] = 0;", "memory[n] = n * 37 + 85;"
+OLD_COLORS = [(n % 2048 * 37 + 85 & 255) * 257 for n in range(6144)]
+
 CELL_W, CELL_H, SCALE = run_monitor_tb.CELL_W, run_monitor_tb.CELL_H, layout.LCD_SCALE
 WINDOW_W, WINDOW_H = 48 * CELL_W, 16 * CELL_H       # the place of the LCD on page 2
 

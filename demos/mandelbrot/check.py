@@ -228,7 +228,7 @@ class Demo:
         monitor.load(self.link, monitor.assemble(source, [HERE]))   # with a reset at its end
         self.link.page(1)
         for _ in range(20):             # until page 2 is there
-            if not run_lcd_tb.window_errors(self.port.frame(), [run_lcd_tb.BLACK] * 6144):
+            if not run_lcd_tb.window_errors(self.port.frame(), run_lcd_tb.OLD_COLORS):
                 break
         else:
             raise RuntimeError("the screen does not show page 2")
@@ -480,7 +480,7 @@ def main():
     run_cpu_tests.SRC = os.path.join(WORK, "cpu")
     run_cpu_tests.prepare_sources()
     # One design for all jobs. Each job gets a copy, because the picture is a file.
-    design = run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, None)
+    design = run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, run_lcd_tb.OLD_PICTURE)
     verilate(design)
 
     def run(number, name, function, arguments, change):

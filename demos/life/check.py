@@ -598,7 +598,7 @@ def main():
     run_monitor_tb.WORK = WORK
     run_cpu_tests.SRC = os.path.join(WORK, "cpu")
     run_cpu_tests.prepare_sources()
-    verilate(run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, None))
+    verilate(run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, run_lcd_tb.OLD_PICTURE))
     # (text of the line, function, its arguments after the number, a defect)
     jobs = [("alone    the next pattern", alone, (), False)]
     jobs += [("limit    3000 generations", limit, (), False)]

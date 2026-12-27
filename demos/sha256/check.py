@@ -569,7 +569,7 @@ def main():
     run_cpu_tests.SRC = os.path.join(WORK, "cpu")
     run_cpu_tests.prepare_sources()
     # One design for all jobs. Each job gets a copy, because the picture is a file.
-    design = run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, None)
+    design = run_monitor_tb.monitor_folder("design", run_monitor_tb.DEMO, run_lcd_tb.OLD_PICTURE)
     verilate(design)
 
     def run(number, function, arguments, change):

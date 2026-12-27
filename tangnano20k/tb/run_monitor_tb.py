@@ -103,9 +103,11 @@ FONT_WORDS = []
 def glyph(code):
     """The dots of a character: 24 lines of 16 dots. The line drawing codes go on to the edges."""
     if not FONT_WORDS:
+        words = []
         for name in FONT:
             with open(os.path.join(HERE, name)) as fp:
-                FONT_WORDS.extend(int(line, 16) for line in fp)
+                words.extend(int(line, 16) for line in fp)
+        FONT_WORDS[:] = words           # in one step: another job can read the font at this time
     lines = []
     for word in FONT_WORDS[code * 32:code * 32 + 24]:
         dots = [word >> 15 - x & 1 for x in range(12)]
