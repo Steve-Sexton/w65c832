@@ -11,7 +11,7 @@ The board tools need pyserial. [../../docs/testing.md](../../docs/testing.md#boa
 |---|---|
 | [`board.py`](board.py) | Loads a bitstream. Runs the Klaus suites, the RAM test and the IRQ test on `cputest` |
 | [`singlestep_board.py`](singlestep_board.py) | Runs single instruction vectors on the `sst` design |
-| [`selftest_board.py`](selftest_board.py) | Loads `system` and checks what `asm/selftest.asm` prints. `--sd`, `--buttons` |
+| [`selftest_board.py`](selftest_board.py) | Loads `system` and checks what `asm/selftest.asm` prints. Then 60 seconds of numbers for the math unit and the multiplier, against `tb/math_model.py` (`--math`). `--sd`, `--buttons` |
 | [`iotest_board.py`](iotest_board.py) | Loads and checks `iotest`. Drives the header pins: read the warning in `testing.md` |
 | [`card_board.py`](card_board.py) | Compares what the CPU reads from a real SD card with a copy of the card (`cardtest`) |
 | [`dsptest_board.py`](dsptest_board.py) | Loads `dsptest` at 4 clocks, reads its lines and judges them. `--read` judges saved lines again |
@@ -31,7 +31,7 @@ The board tools need pyserial. [../../docs/testing.md](../../docs/testing.md#boa
 
 ## Programs of the math unit
 
-The [math unit](../../docs/math-unit.md) is in the design `monitor`. These files are its programs, and the tool that assembles them.
+The [math unit](../../docs/math-unit.md) is in the designs `monitor`, `system`, `cardtest` and `iotest`. These files are its programs, and the tool that assembles them.
 
 | File | What it is |
 |---|---|

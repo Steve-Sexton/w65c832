@@ -23,7 +23,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | Board top level and clock: `rtl/tang20k_top.v`, `tang20k_system.v`, `cpu_clock.v`, `iotest_top.v`, `ws2812.v`, `tang20k.sdc` | `tb/run_board_tb.py` | `selftest_board.py`, `iotest_board.py` |
 | CPU test designs: `rtl/cputest_*.v`, `rtl/sst_memory_bus.v`, `rtl/serial.v` | `tb/run_board_tb.py` | `board.py`, `singlestep_board.py` |
 | `asm/iotest.asm`, `irqtest.asm`, `irqcase.asm`, `ramtest.asm` | `tb/run_board_tb.py` | The board test that uses the file |
-| `asm/selftest.asm` | (no simulation) | `selftest_board.py`. Look at the color LED: blue, then green |
+| `asm/selftest.asm` | `tb/run_system_tb.py` | `selftest_board.py`. Look at the color LED: blue, then green |
 | Pin file `tang20k.cst` | (no simulation) | `selftest_board.py`, `iotest_board.py` |
 | Pin file `cputest.cst` | (no simulation) | `board.py`, `singlestep_board.py` |
 | `formal/spec65832.v`, `formal/optable.txt` | `formal/run.py` | |
@@ -31,7 +31,7 @@ This page is about the tests of the FPGA core in `src/`. The test code is in
 | HDMI monitor: `rtl/monitor_*.v`, `lcd_*.v`, `buttons.v`, `screen_place.v`, `rtl/video/`, `tools/layout.py` | The [5 runners of the monitor](#hdmi-monitor) | `monitor_board.py`. Look at the screen |
 | Test design of the math unit: `rtl/dsptest_*.v`, `tools/dsptest_board.py`, `tb/check_dsptest.py` | `tb/run_dsptest_tb.py` | [`dsptest`](#multiplier-blocks-and-block-ram-dsptest) |
 | `tools/monitor.py`, `monitor_board.py` | `tb/run_link_tb.py` | The tool that you changed |
-| `src/math_unit.v` | `tb/run_math_tb.py` | The demo `cube` in the design `monitor`. See [math-unit.md](math-unit.md) |
+| `src/math_unit.v` | `tb/run_math_tb.py`, `tb/run_system_tb.py` | `selftest_board.py`. The demo `cube` in the design `monitor`. See [math-unit.md](math-unit.md) |
 | `tools/math_asm.py`, `math_library.math`, `math_user.math`, `tb/math_model.py` | `tools/math_asm.py`, then `tb/test_math.py` and `tb/run_math_tb.py` | The demo `cube` in the design `monitor` |
 | `test/lcd_multiplier.asm` | `tb/bench/run.py --only mandelbrot_` | A color LCD on SPI port 0 of `system` |
 | `test/print_decimal.asm`, `divide.inc`, `tools/divide_constant.py` | `tb/bench/run.py --only divide_`, then `--only print_` | Put it in the ROM of `system` and look at the serial port. The `monitor` design has no multiplier |
@@ -327,7 +327,7 @@ SingleStepTests. It does not need the board.
 | `tb_ws2812` | The color LED driver at 27 and at 67.5 MHz: WS2812B times, bit order, color held in a frame. Also with 6 defects |
 | `tb_times` | The full `system` design from the 27 MHz pin, with a model of the PLL. It measures on the pins: the CPU clock, the end of the reset, the baud rate, the SPI and SD card clocks, 3 notes and the color LED. The SD card and the pins have a delay. Also with 9 defects |
 | `build.py` | It stops when nextpnr did not check the clock of the design, for example without the `.sdc` file |
-| `tb_iotest` | The full design with test devices, at 67.5 MHz and with a delay in each pin. The send buffer has 64 bytes here, not 2048: it is full sooner. Also with 25 defects |
+| `tb_iotest` | The full design with test devices, at 67.5 MHz and with a delay in each pin. The send buffer has 64 bytes here, not 2048: it is full sooner. Also with 32 defects |
 
 **Does not check:** synthesis, timing or the real board.
 
@@ -412,6 +412,28 @@ The interrupt, WAI, and the IRQ of the PC (as S1) at the same time: no press is 
 
 **Does not check:** the button S1 itself, NMI while the CPU waits for the unit, and the bus port with a formal proof.
 
+### Math unit in `system`: `tb/run_system_tb.py`
+
+```
+python tb/run_system_tb.py                 simulation, about 2 minutes
+python tools/selftest_board.py --math 60   the same test on the board
+```
+
+**Needs:** Verilator, MSVC and naken_asm.
+
+**Checks:** the real CPU, `src/memory_bus.v`, the unit and the multiplier at 0x8020 together. The program is `asm/selftest.asm`.
+
+- The PC sends 3 angles and 64 points. The CPU calculates the places many times, and a chain of products at 0x8020.
+- The first results must be those of `math_model.py`. All other rounds must be the same as the first.
+- In one round the CPU waits for the unit. In the next round it sleeps with WAI until the interrupt.
+- The user page of the program memory comes back right. The library has the right checksum.
+- S1 resets the CPU in a job. Then the test passes again.
+- It must find 8 planted defects.
+
+`iotest` has the handler: the interrupt of the unit alone, together with the pin, and while the CPU waits. A reset stops the unit.
+
+**Does not check:** the time through the multiplier blocks. Only the board shows it. **This test did not run on the board yet.**
+
 ### Math unit: `tb/run_math_tb.py`
 
 ```
@@ -433,7 +455,8 @@ the CPU sees, clock by clock).
 | Other parameters | `MUL_CLOCKS` 2 and 4, and a short time limit, so that it cuts programs at each place |
 | Multiplier path | The operands do not change for `MUL_CLOCKS` clocks before the product is stored |
 | Netlist | One block RAM in the safe form of [fpga-memory.md](fpga-memory.md), with the library in it. One multiplier block without registers |
-| Planted defects | 53 defects in all parts. The test must find each one |
+| Register for halt | The bus test with `HALT_REGISTER` = 1, as in `system`. Each access needs the same clocks |
+| Planted defects | 55 defects in all parts. The test must find each one |
 
 Icarus Verilog runs the special programs and a part of the bus test too. It shows a signal that nobody set.
 

@@ -7,10 +7,10 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 - The four designs of `python build.py` are `system`, `cputest`, `sst` and `iotest`. The [HDMI
   designs](#hdmi-designs) have their own section.
 - Three of the four use less than half of the LUT4 places.
-- `system` uses 42% of LUT4 and 8% of flip-flops. The multiplier and the send buffer need about 2,290 LUT4 of it.
+- `system` uses 42% of LUT4 and 11% of flip-flops, with the [math unit](math-unit.md).
 - `sst` is the largest of the four: 51% of LUT4.
 - `cputest` uses the most block RAM of the four: 32 of 46 blocks.
-- `system` and `iotest` use one PLL each. `cputest` and `sst` use none. Only `iotest` uses multipliers: 2 small ones (9 x 9 bit).
+- `system` and `iotest` use one PLL each. `cputest` and `sst` use none. `system` and `iotest` use 2 multiplier blocks of 36 x 36 bits: the math unit and 0x8020.
 - `monitor` is the largest design of all: about 73% of LUT4, 45 of 46 blocks and one PLL. The [math unit](math-unit.md) needs about 2,000 LUT4 of it.
 - `system` and `iotest` run at 67.5 MHz, the CPU of all other designs at 27 MHz. All pass (tool estimate).
 
@@ -37,6 +37,18 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 > | monitor | 12,865 | 67.01 MHz | 27 MHz |
 >
 > The lowest reserve is 14% (`system`).
+>
+> With the [math unit](math-unit.md), and 0x8020 in a multiplier block (2026-12-27, **not on the board yet**):
+>
+> | Design | LUT4 | FF | ALU | LUT RAM cells | Block RAM | MULT36X36 | Maximum clock | Needs |
+> |---|---|---|---|---|---|---|---|---|
+> | system | 8,707 | 1,708 | 1,594 | 32 | 7 | 2 | 75.95, 77.57, 79.71 MHz (3 placements) | 67.5 MHz |
+> | iotest | 9,375 | 2,091 | 2,016 | 32 | 7 | 2 | 78.80 MHz (1 placement) | 67.5 MHz |
+>
+> - The lowest reserve is now 12.5% (`system`). `iotest` also has 2 small multipliers (9 x 9 bit) in its SD card model.
+> - The unit costs little here, because the multiplier at 0x8020 needs about 1,900 LUTs less.
+> - One MULT36X36 takes the place of 4 multipliers of 18 x 18 bits. So 40 of the 48 are free in `system`.
+> - The tables, the picture and "What fits in the free part" below still show `system` and `iotest` without the unit.
 
 ## The chip
 

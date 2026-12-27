@@ -197,14 +197,14 @@ part was made.
 |---|---|---|
 | `RGB_LED` | Color LED | 0x8014 to 0x8016 |
 | `UART_BUFFER=2048` | Send buffer of the serial port, 2048 bytes. The number is a power of 2 | Bits 0 and 2 of 0x800D |
-| `MULTIPLIER` | Multiplier, 32 x 32 bits | 0x8020 to 0x802F |
+| `MULTIPLIER` | Multiplier, 32 x 32 bits. With `MULTIPLIER_BLOCK` too, it is a multiplier block of the Gowin FPGA in place of LUTs | 0x8020 to 0x802F |
 | `MATH_UNIT` | [Math unit](math-unit.md) with its own programs. The CPU waits if it uses the unit while a program runs | 0x8030 to 0x803F |
 
-`system`, `iotest` and `cardtest` have the first three. `monitor` has the color LED and the math unit.
+`system`, `iotest` and `cardtest` have all of them. `prime` has the first three, with the multiplier made of LUTs. `monitor` has the color LED and the math unit.
 
 With the define `RGB_LED`, the color LED registers (0x8014 to 0x8016) leave the core as `rgb[23:0]`.
 With the define `MATH_UNIT`, the interrupt request of the math unit leaves the core as `math_irq`. The CPU does not use this
-signal itself: `monitor_system.v` joins it with button S1 and sends both to `irq`.
+signal itself. `monitor_system.v` joins it with button S1, `tang20k_system.v` joins it with the pin `irq_n`. Both send the result to `irq`.
 
 ## Modules
 
@@ -220,8 +220,8 @@ signal itself: `monitor_system.v` joins it with button S1 and sends both to `irq
 | `peripherals` | `src/peripherals.v` | Registers, tone generator, ports, button, color LED registers (`RGB_LED`) |
 | `uart` | `src/uart.v` | Serial port |
 | `uart_buffer` | `src/uart_buffer.v` | Bytes that wait for the serial port (`UART_BUFFER`) |
-| `multiplier` | `src/multiplier.v` | 32 x 32 bit multiplier (`MULTIPLIER`). Made of LUTs: nextpnr does not check the time of the multiplier blocks |
-| `math_unit` | `src/math_unit.v` | Fixed point calculator with 32 registers and its own programs (`MATH_UNIT`). Only in `monitor` |
+| `multiplier` | `src/multiplier.v` | 32 x 32 bit multiplier (`MULTIPLIER`). Made of LUTs, or of one multiplier block (`MULTIPLIER_BLOCK`). nextpnr does not check the time of the block: a proof shows that it always has 2 clocks |
+| `math_unit` | `src/math_unit.v` | Fixed point calculator with 32 registers and its own programs (`MATH_UNIT`). In `monitor`, `system`, `cardtest` and `iotest` |
 | `spi` | `src/spi.v` | SPI controller, used 2 times |
 | `sd_card` | `src/sd_card.v` | SD card reader with a 512 byte page |
 | `sd_cache` | `src/sd_cache.v` | SD card reader with 2, 4, 8 ... pages. In place of `sd_card` with the define `SD_SECTORS` |

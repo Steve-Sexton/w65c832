@@ -45,7 +45,7 @@ If the tool does not find the serial port, add `--port COM9` (your port).
 
 | Design | What it is |
 |---|---|
-| `system` | The full design with the self test in ROM |
+| `system` | The full design with the self test in ROM, and with the [math unit](../docs/math-unit.md) |
 | `cputest` | The CPU with 64 KB of RAM, for whole test programs |
 | `sst` | The CPU for single instruction test vectors |
 | `iotest` | The full design with test devices inside the FPGA |
@@ -106,6 +106,8 @@ in `../tangnano20k.cst`, because the color LED has pin 79.
 (27 x 5 / 2). The other designs run at 27 MHz.
 
 - The CPU stays in reset until the PLL is ready.
+- nextpnr does not check the time through the multiplier blocks. So run `selftest_board.py` for each new placement of `system`:
+  its math test compares 60 seconds of numbers.
 - `build.py` has the clock in `CPU_CLOCK`. It gives it to the design as `RAW_CLK_HZ`.
 - `tang20k.sdc` has the same clock for nextpnr. Change both. `tb/run_board_tb.py` compares them,
   and `build.py` stops when nextpnr checked another clock, or when a limit is lost.

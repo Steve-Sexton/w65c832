@@ -1,6 +1,6 @@
 # Tang Nano 20K: memory
 
-**Short answer:** the `system` design uses 6 of 46 block RAMs. 40 are free. The HDMI
+**Short answer:** the `system` design uses 7 of 46 block RAMs. 39 are free. The HDMI
 design `monitor` uses the most: 45. Only 1 is free.
 The SDRAM and the SPI flash are not used.
 
@@ -8,8 +8,8 @@ Units: KB = 1024 bytes. MB = 1024 KB. Kbit = 1024 bits. Mbit = 1024 Kbit.
 
 | Design | Block RAM used | Block RAM free | Distributed RAM used | Distributed RAM free |
 |---|---|---|---|---|
-| `system` | 6 of 46 (13.0%) | 40 (87.0%) | 0 of 648 (0.0%) | 648 (100.0%) |
-| `iotest` | 6 of 46 (13.0%) | 40 (87.0%) | 0 of 648 (0.0%) | 648 (100.0%) |
+| `system` | 7 of 46 (15.2%) | 39 (84.8%) | 32 of 648 (4.9%) | 616 (95.1%) |
+| `iotest` | 7 of 46 (15.2%) | 39 (84.8%) | 32 of 648 (4.9%) | 616 (95.1%) |
 | `cputest` | 32 of 46 (69.6%) | 14 (30.4%) | 0 of 648 (0.0%) | 648 (100.0%) |
 | `sst` | 0 of 46 (0.0%) | 46 (100.0%) | 84 of 648 (13.0%) | 564 (87.0%) |
 | `monitor` | 45 of 46 (97.8%) | 1 (2.2%) | 56 of 648 (8.6%) | 592 (91.4%) |
@@ -26,7 +26,7 @@ See also: [FPGA fabric](fpga-fabric.md) and [pins](fpga-pins.md).
 | Memory | Where | Size | Used by this project | Free |
 |---|---|---|---|---|
 | Block RAM (BSRAM) | In the FPGA | 46 blocks of 18 Kbit = 828 Kbit | Yes: all but `sst` | See the table above |
-| Distributed RAM (SSRAM) | In the FPGA, made from LUTs | 41,472 bits (40.5 Kbit) | Yes: `sst` and `monitor` | 36,096 bits in `sst`, 37,888 in `monitor`, all in the others |
+| Distributed RAM (SSRAM) | In the FPGA, made from LUTs | 41,472 bits (40.5 Kbit) | Yes: `sst`, `monitor`, `system` and `iotest` | 36,096 bits in `sst`, 37,888 in `monitor`, 39,424 in `system` and `iotest`, all in the others |
 | SDRAM | In the GW2AR chip package | 64 Mbit (8 MB), 32 bits wide | No | All |
 | SPI flash | On the board | 64 Mbit (8 MB) | No. The project does not read or write it | Not checked: its content is not known |
 | microSD slot | On the board | Set by the card | `system` and `monitor`: yes. Others: no | Set by the card |
@@ -54,7 +54,8 @@ are a 9th bit for each byte. A block that is only partly filled is still used.
 | | ROM, 4 KB | 2 | 36 Kbit | 32 Kbit |
 | | SD card buffer, 4 pages of 512 bytes | 1 | 18 Kbit | 16 Kbit |
 | | Send buffer of the serial port, 2 KB | 1 | 18 Kbit | 16 Kbit |
-| | **Total** | **6** | **108 Kbit** | **96 Kbit** |
+| | Programs of the [math unit](math-unit.md), 512 words of 32 bits | 1 | 18 Kbit | 16 Kbit |
+| | **Total** | **7** | **126 Kbit** | **112 Kbit** |
 | `cputest` | RAM, 64 KB (32 parts of 2 KB) | 32 | 576 Kbit | 512 Kbit |
 | `sst` | Nothing | 0 | 0 | 0 |
 | `monitor` | RAM, 8 KB | 4 | 72 Kbit | 64 Kbit |
@@ -68,6 +69,8 @@ are a 9th bit for each byte. A block that is only partly filled is still used.
 | | Programs of the [math unit](math-unit.md), 512 words of 32 bits | 1 | 18 Kbit | 16 Kbit |
 | | **Total** | **45** | **810 Kbit** | **707 Kbit** |
 | `hdmitest` | Text and colors of 1 page, and half of the font: the page has no other characters | 8 | 144 Kbit | 102 Kbit |
+
+In `system` and `iotest`, the 32 registers of the math unit are 32 distributed RAM units.
 
 Small memories in `sst`:
 
@@ -118,7 +121,7 @@ Details: [tangnano20k/README.md](../tangnano20k/README.md#block-ram-do-not-use-1
 
 ## Rule: write mode 2 for dual port block RAM
 
-**Short answer:** in the HDMI designs, each dual port block RAM must have write mode 2 (read before
+**Short answer:** in the HDMI designs and in the designs with the math unit, each dual port block RAM must have write mode 2 (read before
 write). `build.py` sets it. `tb/check_netlist.py` stops the build if a port that writes has another mode.
 
 **Use an OSS CAD Suite from after 2026-10-20** (tested: 2026-11-20). An older `gowin_pack` can ignore the
@@ -170,7 +173,9 @@ the 4 RAM blocks is different.
 | | 6 LCD, 2 text of the program, 1 SD card | One port writes, one reads | 2, was 1 |
 | | 1 math unit | Single port, 16 bits wide. The CPU writes only complete words | 2, from the start |
 | `hdmitest` | 8 for text, colors and font | Single port, nobody writes | 2, not changed |
-| `system`, `iotest`, `cardtest` | 1 send buffer, 1 SD card | One port writes, one reads | 1, not changed |
+| `system`, `iotest`, `cardtest` | 1 send buffer, 1 SD card | One port writes, one reads | 2, was 1. Not on the board yet |
+| | 1 math unit | Single port, 16 bits wide. The CPU writes only complete words | 2, from the start |
+| `prime` | 1 send buffer, 1 SD card | One port writes, one reads | 1, not changed |
 | | RAM, 4 KB | Single port, 4 bits wide | 0, not changed |
 | `cputest` | RAM, 64 KB | Single port, 8 bits wide | 0, not changed |
 | `sst` | None | | |
@@ -189,13 +194,13 @@ still build and meet the timing: 67.5 MHz for `system` and `iotest`, 27 MHz for 
 
 | Design | Free blocks | More block RAM that fits |
 |---|---|---|
-| `system`, `iotest` | 40 | 80 KB |
+| `system`, `iotest` | 39 | 78 KB |
 | `cputest` | 14 | 28 KB (92 KB in total, so 128 KB does not fit) |
 | `sst` | 46 | 92 KB |
 | `monitor` | 1 | 2 KB |
 
 - In `system`, RAM and ROM can each grow from 4 KB to 16 KB and stay in their
-  address windows. This needs 12 more blocks (18 used, 28 free). It also needs
+  address windows. This needs 12 more blocks (19 used, 27 free). It also needs
   changes in `ram.v`, `rom.v`, `memory_bus.v` and `build.py` (ROM size limit).
 - The SDRAM (8 MB) is much larger. It needs a controller. This project does not
   have one.
@@ -231,4 +236,4 @@ One `RAM16SDP4` is one distributed RAM unit (16 x 4 = 64 bits).
   block RAM, distributed RAM, SDRAM, SPI flash, card slot.
 - [Sipeed schematics](https://dl.sipeed.com/shareURL/TANG/Nano_20K/2_Schematic):
   SPI flash.
-- Used counts: nextpnr reports of the builds of 2026-12-24 and 2026-12-25.
+- Used counts: nextpnr reports of the builds of 2026-12-24 and 2026-12-25, for `system` and `iotest` of 2026-12-27.

@@ -28,8 +28,8 @@ Verilog source of the W65C832 core and of the parts around it. The top module fo
 | [`spi.v`](spi.v) | SPI controller with a clock divisor |
 | [`uart.v`](uart.v) | Serial port, send and receive |
 | [`uart_buffer.v`](uart_buffer.v) | Bytes that wait for the serial port. Only with the define `UART_BUFFER` |
-| [`multiplier.v`](multiplier.v) | 32 x 32 to 64 bit multiplier, no sign. Only with the define `MULTIPLIER` |
-| [`math_unit.v`](math_unit.v) | Fixed point calculator with 32 registers and its own programs. Its header has the register table and the rules of the bus port. Only the design `monitor` has it, see [math-unit.md](../docs/math-unit.md). Tests: `tb/run_math_tb.py` |
+| [`multiplier.v`](multiplier.v) | 32 x 32 to 64 bit multiplier, no sign. Only with the define `MULTIPLIER`. Made of LUTs, or of a Gowin multiplier block with `MULTIPLIER_BLOCK` |
+| [`math_unit.v`](math_unit.v) | Fixed point calculator with 32 registers and its own programs. Its header has the register table and the rules of the bus port. `monitor`, `system`, `cardtest` and `iotest` have it, see [math-unit.md](../docs/math-unit.md). Tests: `tb/run_math_tb.py` |
 | [`sd_card.v`](sd_card.v) | SD card reader with a buffer of 1 sector. Read only, no SDHC or SDXC |
 | [`sd_cache.v`](sd_cache.v) | SD card reader with more than 1 sector. Takes the place of `sd_card.v` with the define `SD_SECTORS` |
 

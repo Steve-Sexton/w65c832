@@ -4,7 +4,8 @@
 numbers, starts a program of the unit, and reads the results. It is good for 3D points, matrices, sine and
 cosine. In the cube demo, math and drawing need 3.4 times fewer clocks than with the CPU alone.
 
-- **Only the design `monitor` has it** (define `MATH_UNIT`). `system`, `iotest`, `cputest`, `sst` and iceFUN do not.
+- **`monitor`, `system`, `cardtest` and `iotest` have it** (define `MATH_UNIT`). `prime`, `cputest`, `sst` and iceFUN do not.
+- In `monitor` it runs at 27 MHz, in the other three at 67.5 MHz. The clocks are the same. **At 67.5 MHz it is not on the board yet.**
 - It has 32 registers of 32 bits, a sum of 64 bits, and a memory for its own programs.
 - It works with whole numbers and fixed point numbers. It has no floating point and no divide instruction.
 - The CPU can do other work while the unit calculates.
@@ -259,6 +260,13 @@ not_the_button:
 - If the handler does not set DONE to 0, the CPU enters it again and again.
 - A program that never sets "interrupt on" needs no change.
 
+### In `system`
+
+- The unit and the pin `irq_n` (low = request) share the IRQ. S1 is the reset. Bit 0 of 0x8000 is S2.
+- The handler looks at bit 6 of 0x8034, as above. The pin is a level. If it is still low when the handler ends, the CPU enters
+  the handler again. So no request is lost.
+- **A handler needs an SD card in `system`:** the vectors are in bank 3, on the card. Without a card, use `SEI` and `WAI`.
+
 ## Library
 
 The library is in the bitstream. The CPU cannot change it. The names are in
@@ -378,6 +386,7 @@ A start needs 2 clocks more. The first lines of `math_asm.py` show how to write 
 | Test | What it shows |
 |---|---|
 | [`tb/test_math.py`](testing.md#programs-of-the-math-unit-tbtest_mathpy) | Assembler, library and model. 10,000 cases for each library program against floating point numbers |
+| [`tb/run_system_tb.py`](testing.md#math-unit-in-system-tbrun_system_tbpy) | `system` in simulation: the real CPU, `rot` and `project` against the model, the wait, WAI, a reset with S1 in a job |
 | [`tb/run_math_tb.py`](testing.md#math-unit-tbrun_math_tbpy) | The Verilog of the unit alone. 100,000 random programs are the same as in the model. The bus port at each clock |
 | On the board, 2026-12-26 | 1,536 of 1,536 numbers of `rot` and `project` are the same as in the model. 15 of 15 tests of the monitor passed |
 | The programs on this page | They ran in the simulation of the complete `monitor` design, with the right results. The handler counted the unit and 3 presses of key 1 |
@@ -400,9 +409,22 @@ In `monitor`, the build that ran on the board. Another placement can be a little
 The unit uses one block RAM for its programs, and one multiplier block (`MULT36X36`). nextpnr does not check the time of the path through
 the multiplier. So the unit gives it 3 clocks. The [test of these blocks on the board](testing.md#multiplier-blocks-and-block-ram-dsptest) found no wrong product with 3 clocks.
 
+In `system` and `iotest`, from the builds of 2026-12-27. Both need 67.5 MHz.
+
+| | `system` | `iotest` |
+|---|---|---|
+| LUT4 | 8,707 (42%) | 9,375 (45%) |
+| Block RAM | 7 | 7 |
+| CPU clock | 75.95 MHz | 78.80 MHz |
+
+These designs also have the [multiplier](../README.md#peripheral-registers) at 0x8020. It uses a second multiplier block.
+
+**One difference to `monitor`:** `src/memory_bus.v` sets the parameter `HALT_REGISTER` of the unit to 1. Then the decoding of the
+address for the wait has a register. Without it, one of two placements reached only 72.80 MHz. A program needs the same clocks with it.
+
 ## What is not done
 
-- `system` does not have the unit. It has the [multiplier](../README.md#peripheral-registers) at 0x8020.
+- In `system`, `cardtest` and `iotest` the unit is not on the board yet.
 - There is no formal proof of the bus port. Tests check it, but a proof looks at all cases.
 - There is no divide instruction. `project` calculates 1 / z with multiplications.
 - The unit cannot read the RAM. The CPU must move each number.
@@ -415,6 +437,7 @@ the multiplier. So the unit gives it 3 clocks. The [test of these blocks on the 
 | [`src/math_unit.v`](../src/math_unit.v) | The unit. Its first lines have the registers and the rules of the bus |
 | [`src/peripherals.v`](../src/peripherals.v) | Connects it at 0x8030 |
 | [`tangnano20k/rtl/monitor_system.v`](../tangnano20k/rtl/monitor_system.v) | Joins its interrupt with S1 |
+| [`tangnano20k/rtl/tang20k_system.v`](../tangnano20k/rtl/tang20k_system.v) | Joins its interrupt with the pin `irq_n` in `system` |
 | [`demos/cube`](../demos/cube/README.md) | The demo. S1 changes between the CPU and the unit |
 
 The logic of the CPU did not change. `src/w65c832.v` only has one more output, `math_irq`, with the define `MATH_UNIT`.

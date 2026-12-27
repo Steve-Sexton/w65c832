@@ -795,6 +795,7 @@ Multiplier, 32 x 32 bits = 64 bits, no sign (define `MULTIPLIER`):
   the high half of 32 x 32 bits: if A is negative, subtract B from it. If B is negative, subtract A from it.
 * The part does not exist without the define. Then add `src/multiplier.v` to the sources too.
   `tangnano20k/build.py` does this for `system`, `iotest` and `cardtest`, not for `monitor`.
+* With the define `MULTIPLIER_BLOCK` too, it uses a multiplier block of the Gowin FPGA. Programs see no difference.
 * Example: `test/lcd_multiplier.asm`, the Mandelbrot of `test/lcd.asm`.
 
 ```

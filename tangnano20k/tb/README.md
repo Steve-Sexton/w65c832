@@ -18,15 +18,16 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`run_monitor_tb.py`](run_monitor_tb.py) | The HDMI designs `monitor` and `hdmitest` |
 | [`run_link_tb.py`](run_link_tb.py) | Serial link of the monitor and its PC tools |
 | [`run_math_board_tb.py`](run_math_board_tb.py) | `tools/math_board.py` on the simulated monitor: real CPU, bus, math unit, interrupt. Also with 4 planted defects |
+| [`run_system_tb.py`](run_system_tb.py) | The math test of `tools/selftest_board.py` on the simulated `system`: real CPU, bus, math unit, multiplier. Also with planted defects |
 | [`run_lcd_tb.py`](run_lcd_tb.py) | Page 2 of the monitor, LCD models, two pictures without tearing, and the 4 LCD programs |
 | [`run_dsptest_tb.py`](run_dsptest_tb.py) | The test design `dsptest` with delays, wrong models, planted defects and the PC program. `--netlist` also runs the netlist |
 | [`run_control_tb.py`](run_control_tb.py) | Run control and buttons |
 | [`run_disasm_tb.py`](run_disasm_tb.py) | Disassembler and history |
 | [`check_debug_port.py`](check_debug_port.py) | Proof: while it is not used, the debug port does not change the CPU |
 | [`check_buttons_top.py`](check_buttons_top.py), [`tb_buttons_top.v`](tb_buttons_top.v) | The top module of the iceFUN build: registers behind the reset and halt buttons, all other pins go to the core |
-| [`check_netlist.py`](check_netlist.py) | Block RAM checks of an HDMI netlist. `build.py` runs it |
+| [`check_netlist.py`](check_netlist.py) | Checks of block RAM, multiplier blocks and clocks in the netlist of a design with HDMI or the math unit. `build.py` runs it |
 | [`check_dsptest.py`](check_dsptest.py) | Netlist checks of `dsptest`: only flip-flops around the multiplier blocks, form of the block RAM. `build.py` runs it |
-| [`test_netlist.py`](test_netlist.py) | The write mode check of `check_netlist.py`, with and without the step of `build.py` |
+| [`test_netlist.py`](test_netlist.py) | The block RAM and multiplier checks of `check_netlist.py`, also with planted defects |
 | [`test_led.py`](test_led.py) | Color LED logic of the board tools, with a fake link |
 | [`test_monitor.py`](test_monitor.py) | `tools/monitor.py` with a fake link |
 | [`test_math.py`](test_math.py) | Assembler, library and reference model of the math unit, with planted defects |
@@ -83,7 +84,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`tb_spi.v`](tb_spi.v) | `spi.v` at each divisor |
 | [`tb_uart.v`](tb_uart.v) | `uart.v` with timed bits |
 | [`tb_uart_buffer.v`](tb_uart_buffer.v) | Send buffer (define `UART_BUFFER`) |
-| [`tb_multiplier.v`](tb_multiplier.v) | Multiplier (define `MULTIPLIER`) |
+| [`tb_multiplier.v`](tb_multiplier.v) | Multiplier (define `MULTIPLIER`), both versions. With `MULTIPLIER_BLOCK` also: 2 clocks for the path before each read |
 | [`tb_math_unit.v`](tb_math_unit.v) | `math_unit.v`: runs programs and timed accesses from the file of `run_math_tb.py` |
 
 ## Benches of the board designs
@@ -96,6 +97,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`tb_link.v`](tb_link.v) | A test design with its link on stdin and stdout, so the PC tools run on it |
 | [`tb_sst.v`](tb_sst.v) | `sst` with vectors as serial bytes |
 | [`tb_iotest.v`](tb_iotest.v) | `iotest`, prints to a file |
+| [`tb_system.v`](tb_system.v) | `system` with its serial port on stdin and stdout, for `run_system_tb.py` |
 | [`tb_times.v`](tb_times.v) | Clock, reset, baud rate, SPI, sound and LED times of `system`, on the pins |
 | [`tb_dsptest.v`](tb_dsptest.v) | `dsptest` from the 27 MHz pin to the serial pin |
 | [`tb_ws2812.v`](tb_ws2812.v) | Color LED driver against the WS2812B times |
