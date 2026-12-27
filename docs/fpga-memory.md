@@ -173,7 +173,7 @@ the 4 RAM blocks is different.
 | | 6 LCD, 2 text of the program, 1 SD card | One port writes, one reads | 2, was 1 |
 | | 1 math unit | Single port, 16 bits wide. The CPU writes only complete words | 2, from the start |
 | `hdmitest` | 8 for text, colors and font | Single port, nobody writes | 2, not changed |
-| `system`, `iotest`, `cardtest` | 1 send buffer, 1 SD card | One port writes, one reads | 2, was 1. Not on the board yet |
+| `system`, `iotest`, `cardtest` | 1 send buffer, 1 SD card | One port writes, one reads | 2, was 1. `system` and `iotest` passed on the board, `cardtest` was not on it |
 | | 1 math unit | Single port, 16 bits wide. The CPU writes only complete words | 2, from the start |
 | `prime` | 1 send buffer, 1 SD card | One port writes, one reads | 1, not changed |
 | | RAM, 4 KB | Single port, 4 bits wide | 0, not changed |

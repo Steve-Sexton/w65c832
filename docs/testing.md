@@ -432,7 +432,16 @@ python tools/selftest_board.py --math 60   the same test on the board
 
 `iotest` has the handler: the interrupt of the unit alone, together with the pin, and while the CPU waits. A reset stops the unit.
 
-**Does not check:** the time through the multiplier blocks. Only the board shows it. **This test did not run on the board yet.**
+**Does not check:** the time through the multiplier blocks. Only the board shows it.
+
+**On the board, 2026-12-27.** Both passed:
+
+| Design | File (sha256) | Result |
+|---|---|---|
+| `system` | `eda66b670116fb8401526ee00b8012e9fac44d1bd6fcc2626e8234f7ccf69017` | `selftest_board.py --math 60`: 34,500 rounds with 2,208,000 points and 44,160,000 products, 0 wrong. All other checks passed |
+| `iotest` | `9516e514e6de65a7e7a1b9a6dfb63f4b7dd4568d452787f2d61f02341d5c00f8` | `iotest_board.py`: 15 of 15 checks |
+
+This is only for these two files. Another placement needs the test again. `cardtest` was not on the board.
 
 ### Math unit: `tb/run_math_tb.py`
 

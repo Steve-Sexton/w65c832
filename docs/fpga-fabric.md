@@ -38,7 +38,7 @@ Chip: Gowin **GW2AR-LV18QN88C8/I7** on the Tang Nano 20K.
 >
 > The lowest reserve is 14% (`system`).
 >
-> With the [math unit](math-unit.md), and 0x8020 in a multiplier block (2026-12-27, **not on the board yet**):
+> With the [math unit](math-unit.md), and 0x8020 in a multiplier block (2026-12-27, placement 1 of both [passed on the board](testing.md#math-unit-in-system-tbrun_system_tbpy)):
 >
 > | Design | LUT4 | FF | ALU | LUT RAM cells | Block RAM | MULT36X36 | Maximum clock | Needs |
 > |---|---|---|---|---|---|---|---|---|

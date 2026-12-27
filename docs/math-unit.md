@@ -5,7 +5,7 @@ numbers, starts a program of the unit, and reads the results. It is good for 3D 
 cosine. In the cube demo, math and drawing need 3.4 times fewer clocks than with the CPU alone.
 
 - **`monitor`, `system`, `cardtest` and `iotest` have it** (define `MATH_UNIT`). `prime`, `cputest`, `sst` and iceFUN do not.
-- In `monitor` it runs at 27 MHz, in the other three at 67.5 MHz. The clocks are the same. **At 67.5 MHz it is not on the board yet.**
+- In `monitor` it runs at 27 MHz, in the other three at 67.5 MHz. The clocks are the same. `system` and `iotest` [passed on the board](testing.md#math-unit-in-system-tbrun_system_tbpy). `cardtest` was not on it.
 - It has 32 registers of 32 bits, a sum of 64 bits, and a memory for its own programs.
 - It works with whole numbers and fixed point numbers. It has no floating point and no divide instruction.
 - The CPU can do other work while the unit calculates.
@@ -424,7 +424,7 @@ address for the wait has a register. Without it, one of two placements reached o
 
 ## What is not done
 
-- In `system`, `cardtest` and `iotest` the unit is not on the board yet.
+- `cardtest` with the unit was not on the board.
 - There is no formal proof of the bus port. Tests check it, but a proof looks at all cases.
 - There is no divide instruction. `project` calculates 1 / z with multiplications.
 - The unit cannot read the RAM. The CPU must move each number.
