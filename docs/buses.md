@@ -64,7 +64,7 @@ The CPU reads and writes one byte at a time. The parts behind the registers have
 | Color LED | 3 registers | 8 bits each | 24 bits to `ws2812`. It sends them on 1 line |
 | Button | 1 register | 1 bit in use | 1 line in |
 | Multiplier, only in `system` | 4 bits | 8 bits | None. 32 x 32 bits give 64 bits |
-| [Math unit](math-unit.md), only in `monitor` | 4 bits | 8 bits | 1 line: interrupt request `math_irq`. Inside, it multiplies 32 x 32 bits, and its program memory gives 16 bits in each clock |
+| [Math unit](math-unit.md), in `monitor`, `system`, `cardtest` and `iotest` | 4 bits | 8 bits | 1 line: interrupt request `math_irq`. Inside, it multiplies 32 x 32 bits, and its program memory gives 16 bits in each clock |
 | Load count of the SD card | 1 register | 8 bits, read only | None |
 
 ## Design `system`: from the bus to the board

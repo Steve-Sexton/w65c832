@@ -39,7 +39,7 @@ More documents:
 * [Testing](docs/testing.md)
 * [Tang Nano 20K](tangnano20k/README.md)
 * [HDMI monitor](docs/hdmi-monitor.md): see the CPU work on a screen
-* [Math unit](docs/math-unit.md): a calculator beside the CPU for 3D points, matrices, sine and cosine, only in `monitor`.
+* [Math unit](docs/math-unit.md): a calculator beside the CPU for 3D points, matrices, sine and cosine, in `monitor`, `system`, `cardtest` and `iotest`.
   The [cube demo](demos/cube/README.md) shows 2.1 times as many pictures with it
 * Tang Nano 20K, what is used and what is free: [FPGA fabric](docs/fpga-fabric.md),
   [memory](docs/fpga-memory.md), [pins](docs/fpga-pins.md)
@@ -822,7 +822,7 @@ prints numbers on the serial port.
 Measured on 2026-12-26 with `tangnano20k/tb/bench/run.py`. The two lines with "old CPU" are from before RAM and
 ROM got the address one clock early. They were not measured again and need fewer clocks now.
 
-Math unit (define `MATH_UNIT`, only in the design `monitor`):
+Math unit (define `MATH_UNIT`, in the designs `monitor`, `system`, `cardtest` and `iotest`):
 
 | Address | Register | Access |
 |---|---|---|

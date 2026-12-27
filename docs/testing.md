@@ -443,6 +443,9 @@ python tools/selftest_board.py --math 60   the same test on the board
 
 This is only for these two files. Another placement needs the test again. `cardtest` was not on the board.
 
+**Not finished on 2026-12-27.** With the unit in `system` and `iotest`, these test groups did not run to their end: `board` with its 32 planted
+defects, `cpu`, `cpu-mutants`, the planted defects of `bus`, `math-board` and the bench. `cardtest` was not built. The independent review is open too.
+
 ### Math unit: `tb/run_math_tb.py`
 
 ```
