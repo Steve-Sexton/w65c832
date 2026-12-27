@@ -83,6 +83,8 @@ makes no step.
 
 ![Data bus: CPU, memory_bus, the modules behind it, outside pins and the memory map](images/system-bus.svg)
 
+How wide each bus is, and which pin and board part each peripheral uses: [buses](buses.md).
+
 ### Signals
 
 The names are the ports of `memory_bus`. The CPU wire names start with `mem_`.

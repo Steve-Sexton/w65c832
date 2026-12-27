@@ -33,6 +33,7 @@ Research and key conclusions:
 More documents:
 
 * [Architecture](docs/architecture.md): CPU, data bus, memory map, modules
+* [Buses and board connections](docs/buses.md): how wide each bus is, and which pin and part each peripheral uses
 * [CPU rules](docs/w65c832-rules.md): what each instruction does in the 65832 modes, and where each rule comes from
 * [CPU speed](docs/cpu-speed.md): about 5 times faster than at the start, what each change did, what can come next
 * [Testing](docs/testing.md)

@@ -1,0 +1,204 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="920" viewBox="0 0 1000 920" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a" role="img">
+<title>Width of the data bus and the address bus, design system</title>
+<desc>The CPU has a 24 bit address bus and two 8 bit data buses, one for each direction. RAM and ROM use 12 address bits, the peripherals 6, the SD card reader 24. A 32 bit value needs 4 accesses.</desc>
+<rect x="1" y="1" width="998" height="918" rx="8" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+<text x="30" y="38" font-size="22" font-weight="700">How wide are the buses?</text>
+<text x="30" y="60">Design system. A thicker line has more bits. All of this is inside of the FPGA.</text>
+<rect x="30" y="76" width="226" height="78" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+<text x="143" y="102" text-anchor="middle" font-size="22" font-weight="700">8 bit</text>
+<text x="143" y="122" text-anchor="middle" font-weight="700">Data bus</text>
+<text x="143" y="142" text-anchor="middle" font-size="13">1 byte in each access</text>
+<rect x="268" y="76" width="226" height="78" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+<text x="381" y="102" text-anchor="middle" font-size="22" font-weight="700">24 bit</text>
+<text x="381" y="122" text-anchor="middle" font-weight="700">Address bus</text>
+<text x="381" y="142" text-anchor="middle" font-size="13">16 MB of addresses</text>
+<rect x="506" y="76" width="226" height="78" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="619" y="102" text-anchor="middle" font-size="22" font-weight="700">32 bit</text>
+<text x="619" y="122" text-anchor="middle" font-weight="700">Inside the CPU</text>
+<text x="619" y="142" text-anchor="middle" font-size="13">A, X, Y and the ALU</text>
+<rect x="744" y="76" width="226" height="78" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+<text x="857" y="102" text-anchor="middle" font-size="22" font-weight="700">4 accesses</text>
+<text x="857" y="122" text-anchor="middle" font-weight="700">For one 32 bit value</text>
+<text x="857" y="142" text-anchor="middle" font-size="13">1 for each byte</text>
+<rect x="30" y="176" width="176" height="440" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="42" y="204" font-weight="700">CPU</text>
+<text x="42" y="223" font-size="13">src/w65c832.v</text>
+<text x="42" y="242" font-size="13"></text>
+<text x="42" y="261" font-size="13">Registers A, X, Y:</text>
+<text x="42" y="280" font-size="13">32 bits each</text>
+<text x="42" y="299" font-size="13"></text>
+<text x="42" y="318" font-size="13">ALU: 32 bits</text>
+<text x="42" y="337" font-size="13"></text>
+<text x="42" y="356" font-size="13">PC: 16 bits, and</text>
+<text x="42" y="375" font-size="13">PBR (bank): 8 bits</text>
+<text x="42" y="394" font-size="13"></text>
+<text x="42" y="413" font-size="13">Status flags: 8 bits,</text>
+<text x="42" y="432" font-size="13">and E8 and E16</text>
+<rect x="424" y="176" width="150" height="440" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="2"/>
+<text x="436" y="204" font-weight="700">memory_bus</text>
+<text x="436" y="223" font-size="13">src/memory_bus.v</text>
+<text x="436" y="242" font-size="13"></text>
+<text x="436" y="261" font-size="13">Takes the address.</text>
+<text x="436" y="280" font-size="13">Selects the part</text>
+<text x="436" y="299" font-size="13">that answers.</text>
+<text x="436" y="318" font-size="13"></text>
+<text x="436" y="337" font-size="13">Address bits</text>
+<text x="436" y="356" font-size="13">23:14 select it</text>
+<path d="M206 200L406.4 200" fill="none" stroke="#1e3a8a" stroke-width="13.5"/>
+<path d="M422 200L405.9 211.25L405.9 188.75z" fill="#1e3a8a"/>
+<path d="M206 240L411.2 240" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M422 240L410.7 247.25L410.7 232.75z" fill="#c2410c"/>
+<path d="M424 276L218.8 276" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M208 276L219.3 268.75L219.3 283.25z" fill="#c2410c"/>
+<path d="M206 320L406.4 320" fill="none" stroke="#1e3a8a" stroke-width="13.5"/>
+<path d="M422 320L405.9 331.25L405.9 308.75z" fill="#1e3a8a"/>
+<path d="M206 360L411.2 360" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M422 360L410.7 367.25L410.7 352.75z" fill="#c2410c"/>
+<path d="M206 400L413.3 400" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M422 400L412.8 405.5L412.8 394.5z" fill="#475569"/>
+<path d="M206 436L413.3 436" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M422 436L412.8 441.5L412.8 430.5z" fill="#475569"/>
+<path d="M206 472L413.3 472" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M422 472L412.8 477.5L412.8 466.5z" fill="#475569"/>
+<path d="M424 508L216.7 508" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M208 508L217.2 502.5L217.2 513.5z" fill="#475569"/>
+<path d="M424 544L216.7 544" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M208 544L217.2 538.5L217.2 549.5z" fill="#475569"/>
+<text x="315" y="578" text-anchor="middle" font-size="13">early = one clock before,</text>
+<text x="315" y="596" text-anchor="middle" font-size="13">for RAM and ROM only</text>
+<rect x="764" y="176" width="206" height="106" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="776" y="216" font-weight="700">RAM</text>
+<text x="776" y="234" font-size="13">4096 x 8 bit = 4 KB</text>
+<text x="776" y="252" font-size="13">0x000000 to 0x003FFF</text>
+<path d="M574 199L750 199" fill="none" stroke="#1e3a8a" stroke-width="7.5"/>
+<path d="M762 199L749.5 207.25L749.5 190.75z" fill="#1e3a8a"/>
+<path d="M574 229L751.2 229" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M762 229L750.7 236.25L750.7 221.75z" fill="#c2410c"/>
+<path d="M764 259L586.8 259" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M576 259L587.3 251.75L587.3 266.25z" fill="#c2410c"/>
+<rect x="764" y="294" width="206" height="78" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="776" y="320" font-weight="700">ROM</text>
+<text x="776" y="338" font-size="13">4096 x 8 bit = 4 KB</text>
+<text x="776" y="356" font-size="13">0x004000 to 0x007FFF</text>
+<path d="M574 318L750 318" fill="none" stroke="#1e3a8a" stroke-width="7.5"/>
+<path d="M762 318L749.5 326.25L749.5 309.75z" fill="#1e3a8a"/>
+<path d="M764 348L586.8 348" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M576 348L587.3 340.75L587.3 355.25z" fill="#c2410c"/>
+<rect x="764" y="384" width="206" height="106" rx="8" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2"/>
+<text x="776" y="424" font-weight="700">Peripherals</text>
+<text x="776" y="442" font-size="13">64 addresses, 8 bits each</text>
+<text x="776" y="460" font-size="13">0x008000 to 0x00BFFF</text>
+<path d="M574 407L751.8 407" fill="none" stroke="#1e3a8a" stroke-width="4.5"/>
+<path d="M762 407L751.3 413.75L751.3 400.25z" fill="#1e3a8a"/>
+<path d="M574 437L751.2 437" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M762 437L750.7 444.25L750.7 429.75z" fill="#c2410c"/>
+<path d="M764 467L586.8 467" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M576 467L587.3 459.75L587.3 474.25z" fill="#c2410c"/>
+<rect x="764" y="502" width="206" height="114" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="776" y="537" font-weight="700">SD card reader</text>
+<text x="776" y="555" font-size="13">Read only</text>
+<text x="776" y="573" font-size="13">0x00C000 to 0xFFFFFF</text>
+<text x="776" y="591" font-size="13">4 x 512 bytes in the FPGA</text>
+<path d="M574 544L746.4 544" fill="none" stroke="#1e3a8a" stroke-width="13.5"/>
+<path d="M762 544L745.9 555.25L745.9 532.75z" fill="#1e3a8a"/>
+<path d="M764 574L586.8 574" fill="none" stroke="#c2410c" stroke-width="5.5"/>
+<path d="M576 574L587.3 566.75L587.3 581.25z" fill="#c2410c"/>
+<rect x="30" y="644" width="940" height="124" rx="8" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2"/>
+<text x="44" y="666" font-weight="700">Inside the peripherals block. The CPU reads and writes 8 bits at a time</text>
+<rect x="44" y="678" width="176" height="78" rx="6" fill="#ffffff" stroke="#7e22ce" stroke-width="1.5"/>
+<text x="54" y="700" font-weight="700">Serial port</text>
+<text x="54" y="720" font-size="13">Send 8 bits</text>
+<text x="54" y="740" font-size="13">Receive 8 bits</text>
+<rect x="228" y="678" width="176" height="78" rx="6" fill="#ffffff" stroke="#7e22ce" stroke-width="1.5"/>
+<text x="238" y="700" font-weight="700">SPI port 0 and 1</text>
+<text x="238" y="720" font-size="13">Send 8 bits</text>
+<text x="238" y="740" font-size="13">Receive 8 bits</text>
+<rect x="412" y="678" width="176" height="78" rx="6" fill="#ffffff" stroke="#7e22ce" stroke-width="1.5"/>
+<text x="422" y="700" font-weight="700">Multiplier</text>
+<text x="422" y="720" font-size="13">Address 4 bit, data 8 bit</text>
+<text x="422" y="740" font-size="13">32 x 32 gives 64 bits</text>
+<rect x="596" y="678" width="176" height="78" rx="6" fill="#ffffff" stroke="#7e22ce" stroke-width="1.5"/>
+<text x="606" y="700" font-weight="700">Color LED</text>
+<text x="606" y="720" font-size="13">3 registers of 8 bits</text>
+<text x="606" y="740" font-size="13">Output 24 bits</text>
+<rect x="780" y="678" width="176" height="78" rx="6" fill="#ffffff" stroke="#7e22ce" stroke-width="1.5"/>
+<text x="790" y="700" font-weight="700">Ports, tone, button</text>
+<text x="790" y="720" font-size="13">Ports 5 out, tone 2 out</text>
+<text x="790" y="740" font-size="13">Button 1 in</text>
+<text x="30" y="798" font-weight="700">One 32 bit value goes over the 8 bit data bus in 4 accesses. Reads and stores start with the low byte:</text>
+<rect x="30" y="810" width="200" height="50" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="130" y="831" text-anchor="middle" font-weight="700">Access 1: bits 7:0</text>
+<text x="130" y="849" text-anchor="middle" font-size="13">address</text>
+<path d="M230 835L257.3 835" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M266 835L256.8 840.5L256.8 829.5z" fill="#475569"/>
+<rect x="268" y="810" width="200" height="50" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="368" y="831" text-anchor="middle" font-weight="700">Access 2: bits 15:8</text>
+<text x="368" y="849" text-anchor="middle" font-size="13">address + 1</text>
+<path d="M468 835L495.3 835" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M504 835L494.8 840.5L494.8 829.5z" fill="#475569"/>
+<rect x="506" y="810" width="200" height="50" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="606" y="831" text-anchor="middle" font-weight="700">Access 3: bits 23:16</text>
+<text x="606" y="849" text-anchor="middle" font-size="13">address + 2</text>
+<path d="M706 835L733.3 835" fill="none" stroke="#475569" stroke-width="2"/>
+<path d="M742 835L732.8 840.5L732.8 829.5z" fill="#475569"/>
+<rect x="744" y="810" width="200" height="50" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="844" y="831" text-anchor="middle" font-weight="700">Access 4: bits 31:24</text>
+<text x="844" y="849" text-anchor="middle" font-size="13">address + 3</text>
+<text x="30" y="899" font-size="13" font-weight="700">Line:</text>
+<path d="M72 894h44" stroke="#475569" stroke-width="2"/>
+<text x="123" y="899" font-size="13">1 bit</text>
+<path d="M164.765625 894h44" stroke="#475569" stroke-width="4.5"/>
+<text x="215.8" y="899" font-size="13">6 bit</text>
+<path d="M257.53125 894h44" stroke="#475569" stroke-width="5.5"/>
+<text x="308.5" y="899" font-size="13">8 bit</text>
+<path d="M350.296875 894h44" stroke="#475569" stroke-width="7.5"/>
+<text x="401.3" y="899" font-size="13">12 bit</text>
+<path d="M450.0703125 894h44" stroke="#475569" stroke-width="13.5"/>
+<text x="501.1" y="899" font-size="13">24 bit</text>
+<rect x="557.8" y="887" width="16" height="14" fill="#1e3a8a"/>
+<text x="579.8" y="899" font-size="13">address</text>
+<rect x="640.1" y="887" width="16" height="14" fill="#c2410c"/>
+<text x="662.1" y="899" font-size="13">data</text>
+<rect x="703.4" y="887" width="16" height="14" fill="#475569"/>
+<text x="725.4" y="899" font-size="13">control or clock</text>
+<rect x="259.9" y="190" width="92.6" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="306.2" y="204.5" text-anchor="middle" font-size="13">address 24 bit</text>
+<rect x="259.4" y="230" width="98.4" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="308.6" y="244.5" text-anchor="middle" font-size="13">write data 8 bit</text>
+<rect x="273.5" y="266" width="95.8" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="321.4" y="280.5" text-anchor="middle" font-size="13">read data 8 bit</text>
+<rect x="244.4" y="310" width="123.5" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="306.2" y="324.5" text-anchor="middle" font-size="13">early address 24 bit</text>
+<rect x="243.9" y="350" width="129.4" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="308.6" y="364.5" text-anchor="middle" font-size="13">early write data 8 bit</text>
+<rect x="258.5" y="390" width="102.4" height="20" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="309.6" y="404.5" text-anchor="middle" font-size="13">early_write 1 bit</text>
+<rect x="256.9" y="426" width="105.6" height="20" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="309.6" y="440.5" text-anchor="middle" font-size="13">bus_enable 1 bit</text>
+<rect x="253.0" y="462" width="113.4" height="20" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="309.6" y="476.5" text-anchor="middle" font-size="13">write_enable 1 bit</text>
+<rect x="276.0" y="498" width="88.8" height="20" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="320.4" y="512.5" text-anchor="middle" font-size="13">bus_halt 1 bit</text>
+<rect x="276.4" y="534" width="87.8" height="20" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+<text x="320.4" y="548.5" text-anchor="middle" font-size="13">bus_fast 1 bit</text>
+<rect x="615.7" y="189" width="92.6" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="662" y="203.5" text-anchor="middle" font-size="13">address 12 bit</text>
+<rect x="613.4" y="219" width="98.4" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="662.6" y="233.5" text-anchor="middle" font-size="13">write data 8 bit</text>
+<rect x="627.5" y="249" width="95.8" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="675.4" y="263.5" text-anchor="middle" font-size="13">read data 8 bit</text>
+<rect x="615.7" y="308" width="92.6" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="662" y="322.5" text-anchor="middle" font-size="13">address 12 bit</text>
+<rect x="627.5" y="338" width="95.8" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="675.4" y="352.5" text-anchor="middle" font-size="13">read data 8 bit</text>
+<rect x="620.1" y="397" width="85.6" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="662.9" y="411.5" text-anchor="middle" font-size="13">address 6 bit</text>
+<rect x="613.4" y="427" width="98.4" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="662.6" y="441.5" text-anchor="middle" font-size="13">write data 8 bit</text>
+<rect x="627.5" y="457" width="95.8" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="675.4" y="471.5" text-anchor="middle" font-size="13">read data 8 bit</text>
+<rect x="613.9" y="534" width="92.6" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="660.2" y="548.5" text-anchor="middle" font-size="13">address 24 bit</text>
+<rect x="627.5" y="564" width="95.8" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="675.4" y="578.5" text-anchor="middle" font-size="13">read data 8 bit</text>
+</svg>

@@ -9,6 +9,7 @@ Subfolders: [images](images/README.md) (graphics) and [research](research/README
 |---|---|
 | [`README.md`](README.md) | This index |
 | [`architecture.md`](architecture.md) | CPU, data bus, memory map and modules, from the code in `src/`. Goes with 2 graphics |
+| [`buses.md`](buses.md) | Width of each data bus and address bus. For `system` and `monitor`: the way from the bus to the FPGA pin and the part on the board, the W65C832 Monitor next to the CPU, and the fields of the 230 bit debug port. Goes with 4 graphics |
 | [`cpu-speed.md`](cpu-speed.md) | How much faster the CPU is, with numbers for each change, and the next steps |
 | [`w65c832-rules.md`](w65c832-rules.md) | What each instruction does, mainly in the 65832 modes. Rules R1 to R25, with the source of each. Choices of this project |
 | [`testing.md`](testing.md) | All tests and proofs, setup, results, known limits, which test to run after a change |
