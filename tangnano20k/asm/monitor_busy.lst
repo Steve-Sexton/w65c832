@@ -1,0 +1,54 @@
+;; A busy CPU for a look at the HDMI picture: a short loop with RAM and registers, no I/O. At
+;; full speed most of the logic of the CPU works. The picture must stay clean: no dots that
+;; move, and never black. See "A busy CPU" in ../../docs/hdmi-monitor.md. An IRQ (S1) or an
+;; NMI (S2) goes back to the loop at once.
+
+.65832
+
+.org 0x4000
+start:
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+  sep #0x30              ; 8 bit A, X and Y
+0x4002: e2 30            sep #0x30                                cycles: ?
+
+  cli
+0x4004: 58               cli                                      cycles: ?
+
+loop:
+  inc 0x10
+0x4005: e6 10            inc 0x10                                 cycles: ?
+
+  lda 0x10
+0x4007: a5 10            lda 0x10                                 cycles: ?
+
+  eor.b #0xff
+0x4009: 49 ff            eor #0x00ff                              cycles: ?
+
+  sta 0x11
+0x400b: 85 11            sta 0x11                                 cycles: ?
+
+  tax
+0x400d: aa               tax                                      cycles: ?
+
+  bra loop
+0x400e: 80 f5            bra 0x4005 (offset=-11)                  cycles: ?
+
+
+handler:
+  rti
+0x4010: 40               rti                                      cycles: ?
+
+
+.org 0xffe0              ; 65816 mode: COP, BRK, ABORT, NMI, IRQ
+  .dw 0, 0, handler, handler, 0, handler, 0, handler
+.org 0xfff0              ; 6502 emulation: the first two instructions
+  .dw 0, 0, handler, 0, 0, handler, 0, handler
+data sections:
+ffe0: 00 00 00 00 10 40 10 40 00 00 10 40 00 00 10 40  .....@.@...@...@
+fff0: 00 00 00 00 10 40 00 00 00 00 10 40 00 00 10 40  .....@.....@...@
+

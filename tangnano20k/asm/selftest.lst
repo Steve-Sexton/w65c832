@@ -1,0 +1,1575 @@
+;; Self test for the W65C832 on the Tang Nano 20K (system build).
+;;
+;; Goes from 6502 mode to 65832 mode with 32 bit A, X and Y, then runs five
+;; tests that need 32 bit registers, memory and math. The results go to the USB
+;; serial port (115200 8N1). Then it counts on the LEDs, prints a line about
+;; once a second with the state of button S2, and echoes received bytes.
+;; The color LED is blue while the tests run. After them it is green when all
+;; passed, and blinks red when one failed.
+;; Ctrl-S reads the SD card. Ctrl-B receives up to 3072 bytes without an echo and
+;; prints their number and a checksum.
+;;
+;; The program is longer than 1 KB, so it also needs the whole 4 KB ROM.
+
+.65832
+
+;; Peripherals (upstream memory map, bank 2).
+BUTTON        equ 0x8000
+PORT0         equ 0x8008
+PORT1         equ 0x800a
+LOAD_COUNT    equ 0x8013
+LED_RED       equ 0x8014
+LED_GREEN     equ 0x8015
+LED_BLUE      equ 0x8016
+LED_DIM       equ 0x10  ; the color LED is very bright
+UART_TX       equ 0x800b
+UART_RX       equ 0x800c
+UART_CTL      equ 0x800d
+UART_TX_FULL  equ 1     ; no room for a byte
+UART_RX_READY equ 2
+UART_SENDING  equ 5     ; 0 when all bytes have left the pin, with and without a send buffer
+SD_KEY        equ 0x13  ; received byte that reads the SD card (Ctrl-S)
+BYTES_KEY     equ 0x02  ; received byte that starts the receive test (Ctrl-B)
+
+;; Direct page variables (RAM bank 0), 4 bytes each.
+CRC   equ 0x10
+FA    equ 0x14
+FB    equ 0x18
+MA    equ 0x1c
+MB    equ 0x20
+MP    equ 0x24
+TICKS equ 0x28
+FAILS equ 0x2c
+HEXT  equ 0x30
+RT_T    equ 0x34
+RT_MASK equ 0x38
+RT_BAD  equ 0x3c
+BYTES   equ 0x40
+
+;; One pass of delay_x is 45 clocks at 67.5 MHz: 44 steps, and 1 wait clock for UART_CTL.
+TICK_DELAY equ 321000     ; about 0.21 s per LED step
+GAP_DELAY  equ 2520       ; about 1.7 ms after each line
+
+.org 0x4000
+start:
+  ;; Reset leaves the CPU in 6502 emulation mode (E16=1, E8=1, M=1, X=1).
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce                    ; E8 <- 0: 65C816 mode
+0x4001: fb               xce                                      cycles: ?
+
+  sec
+0x4002: 38               sec                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: E8 <- C (1), E16 <- V (0): 65C832, E8 = 1
+  rep #0x30              ; M=0, X=0: A, X and Y are 32 bits
+0x4006: c2 30            rep #0x30                                cycles: ?
+
+
+  lda.l #0
+0x4008: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sta FAILS
+0x400d: 85 2c            sta 0x2c                                 cycles: ?
+
+  sep #0x20
+0x400f: e2 20            sep #0x20                                cycles: ?
+
+  sta PORT0              ; LEDs off
+0x4011: 8d 08 80         sta 0x8008                               cycles: ?
+
+  sta PORT1
+0x4014: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  lda.b #LED_DIM
+0x4017: a9 10            lda #0x0010                              cycles: ?
+
+  sta LED_BLUE           ; the tests run
+0x4019: 8d 16 80         sta 0x8016                               cycles: ?
+
+  lda.b #0
+0x401c: a9 00            lda #0x0000                              cycles: ?
+
+  rep #0x20
+0x401e: c2 20            rep #0x20                                cycles: ?
+
+
+  ldx.l #s_banner - strings
+0x4020: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  jsr puts
+0x4025: 20 43 44         jsr 0x4443                               cycles: ?
+
+  jsr newline
+0x4028: 20 23 44         jsr 0x4423                               cycles: ?
+
+  ldx.l #s_mode - strings
+0x402b: a2 2a 00 00 00   ldx #0x002a                              cycles: ?
+
+  jsr puts
+0x4030: 20 43 44         jsr 0x4443                               cycles: ?
+
+  jsr newline
+0x4033: 20 23 44         jsr 0x4423                               cycles: ?
+
+
+  ;; ---- Test 1: Fibonacci, fib(47) = 0xB11924E1 ----
+  lda.l #0
+0x4036: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sta FA
+0x403b: 85 14            sta 0x14                                 cycles: ?
+
+  lda.l #1
+0x403d: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta FB
+0x4042: 85 18            sta 0x18                                 cycles: ?
+
+  ldx.l #46
+0x4044: a2 2e 00 00 00   ldx #0x002e                              cycles: ?
+
+fib_loop:
+  lda FA
+0x4049: a5 14            lda 0x14                                 cycles: ?
+
+  clc
+0x404b: 18               clc                                      cycles: ?
+
+  adc FB                 ; A = fib(n-1) + fib(n)
+0x404c: 65 18            adc 0x18                                 cycles: ?
+
+  ldy FB
+0x404e: a4 18            ldy 0x18                                 cycles: ?
+
+  sty FA
+0x4050: 84 14            sty 0x14                                 cycles: ?
+
+  sta FB
+0x4052: 85 18            sta 0x18                                 cycles: ?
+
+  dex
+0x4054: ca               dex                                      cycles: ?
+
+  bne fib_loop
+0x4055: d0 f2            bne 0x4049 (offset=-14)                  cycles: ?
+
+  ldx.l #s_fib - strings
+0x4057: a2 4d 00 00 00   ldx #0x004d                              cycles: ?
+
+  jsr puts
+0x405c: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda FB
+0x405f: a5 18            lda 0x18                                 cycles: ?
+
+  jsr puthex32
+0x4061: 20 54 44         jsr 0x4454                               cycles: ?
+
+  ldx.l #s_exp - strings
+0x4064: a2 b7 00 00 00   ldx #0x00b7                              cycles: ?
+
+  jsr puts
+0x4069: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda.l #0xb11924e1
+0x406c: a9 e1 24 19 b1   lda #0x24e1                              cycles: ?
+
+  jsr puthex32
+0x4071: 20 54 44         jsr 0x4454                               cycles: ?
+
+  lda FB
+0x4074: a5 18            lda 0x18                                 cycles: ?
+
+  cmp.l #0xb11924e1
+0x4076: c9 e1 24 19 b1   cmp #0x24e1                              cycles: ?
+
+  jsr passfail
+0x407b: 20 d4 42         jsr 0x42d4                               cycles: ?
+
+
+  ;; ---- Test 2: CRC-32 of "123456789" = 0xCBF43926 ----
+  lda.l #0xffffffff
+0x407e: a9 ff ff ff ff   lda #0xffff                              cycles: ?
+
+  sta CRC
+0x4083: 85 10            sta 0x10                                 cycles: ?
+
+  ldx.l #0
+0x4085: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+crc_byte:
+  lda crc_data, x        ; 32-bit load, keep the low byte
+0x408a: bd 92 44         lda 0x4492,x                             cycles: ?
+
+  and.l #0xff
+0x408d: 29 ff 00 00 00   and #0x00ff                              cycles: ?
+
+  eor CRC
+0x4092: 45 10            eor 0x10                                 cycles: ?
+
+  ldy.l #8
+0x4094: a0 08 00 00 00   ldy #0x0008                              cycles: ?
+
+crc_bit:
+  lsr                    ; 32-bit shift, bit 0 -> C
+0x4099: 4a               lsr                                      cycles: ?
+
+  bcc crc_no_xor
+0x409a: 90 05            bcc 0x40a1 (offset=5)                    cycles: ?
+
+  eor.l #0xedb88320
+0x409c: 49 20 83 b8 ed   eor #0x8320                              cycles: ?
+
+crc_no_xor:
+  dey
+0x40a1: 88               dey                                      cycles: ?
+
+  bne crc_bit
+0x40a2: d0 f5            bne 0x4099 (offset=-11)                  cycles: ?
+
+  sta CRC
+0x40a4: 85 10            sta 0x10                                 cycles: ?
+
+  inx
+0x40a6: e8               inx                                      cycles: ?
+
+  cpx.l #9
+0x40a7: e0 09 00 00 00   cpx #0x0009                              cycles: ?
+
+  bne crc_byte
+0x40ac: d0 dc            bne 0x408a (offset=-36)                  cycles: ?
+
+  lda CRC
+0x40ae: a5 10            lda 0x10                                 cycles: ?
+
+  eor.l #0xffffffff
+0x40b0: 49 ff ff ff ff   eor #0xffff                              cycles: ?
+
+  sta CRC
+0x40b5: 85 10            sta 0x10                                 cycles: ?
+
+  ldx.l #s_crc - strings
+0x40b7: a2 5c 00 00 00   ldx #0x005c                              cycles: ?
+
+  jsr puts
+0x40bc: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda CRC
+0x40bf: a5 10            lda 0x10                                 cycles: ?
+
+  jsr puthex32
+0x40c1: 20 54 44         jsr 0x4454                               cycles: ?
+
+  ldx.l #s_exp - strings
+0x40c4: a2 b7 00 00 00   ldx #0x00b7                              cycles: ?
+
+  jsr puts
+0x40c9: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda.l #0xcbf43926
+0x40cc: a9 26 39 f4 cb   lda #0x3926                              cycles: ?
+
+  jsr puthex32
+0x40d1: 20 54 44         jsr 0x4454                               cycles: ?
+
+  lda CRC
+0x40d4: a5 10            lda 0x10                                 cycles: ?
+
+  cmp.l #0xcbf43926
+0x40d6: c9 26 39 f4 cb   cmp #0x3926                              cycles: ?
+
+  jsr passfail
+0x40db: 20 d4 42         jsr 0x42d4                               cycles: ?
+
+
+  ;; ---- Test 3: 123456 * 7890 = 0x3A0F1880 (shift and add) ----
+  lda.l #123456
+0x40de: a9 40 e2 01 00   lda #0xe240                              cycles: ?
+
+  sta MA
+0x40e3: 85 1c            sta 0x1c                                 cycles: ?
+
+  lda.l #7890
+0x40e5: a9 d2 1e 00 00   lda #0x1ed2                              cycles: ?
+
+  sta MB
+0x40ea: 85 20            sta 0x20                                 cycles: ?
+
+  lda.l #0
+0x40ec: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sta MP
+0x40f1: 85 24            sta 0x24                                 cycles: ?
+
+mul_loop:
+  lsr MB                 ; 32-bit memory RMW, bit 0 -> C
+0x40f3: 46 20            lsr 0x20                                 cycles: ?
+
+  bcc mul_skip
+0x40f5: 90 07            bcc 0x40fe (offset=7)                    cycles: ?
+
+  lda MP
+0x40f7: a5 24            lda 0x24                                 cycles: ?
+
+  clc
+0x40f9: 18               clc                                      cycles: ?
+
+  adc MA
+0x40fa: 65 1c            adc 0x1c                                 cycles: ?
+
+  sta MP
+0x40fc: 85 24            sta 0x24                                 cycles: ?
+
+mul_skip:
+  asl MA                 ; 32-bit memory RMW
+0x40fe: 06 1c            asl 0x1c                                 cycles: ?
+
+  lda MB
+0x4100: a5 20            lda 0x20                                 cycles: ?
+
+  bne mul_loop
+0x4102: d0 ef            bne 0x40f3 (offset=-17)                  cycles: ?
+
+  ldx.l #s_mul - strings
+0x4104: a2 6b 00 00 00   ldx #0x006b                              cycles: ?
+
+  jsr puts
+0x4109: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda MP
+0x410c: a5 24            lda 0x24                                 cycles: ?
+
+  jsr puthex32
+0x410e: 20 54 44         jsr 0x4454                               cycles: ?
+
+  ldx.l #s_exp - strings
+0x4111: a2 b7 00 00 00   ldx #0x00b7                              cycles: ?
+
+  jsr puts
+0x4116: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda.l #0x3a0f1880
+0x4119: a9 80 18 0f 3a   lda #0x1880                              cycles: ?
+
+  jsr puthex32
+0x411e: 20 54 44         jsr 0x4454                               cycles: ?
+
+  lda MP
+0x4121: a5 24            lda 0x24                                 cycles: ?
+
+  cmp.l #0x3a0f1880
+0x4123: c9 80 18 0f 3a   cmp #0x1880                              cycles: ?
+
+  jsr passfail
+0x4128: 20 d4 42         jsr 0x42d4                               cycles: ?
+
+
+  ;; ---- Test 4: RAM 0x0400 to 0x0fff, each long word holds a value made
+  ;; from its address, then the inverse ----
+  ldy.l #0
+0x412b: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+ram_pass:
+  ldx.l #0x0400
+0x4130: a2 00 04 00 00   ldx #0x0400                              cycles: ?
+
+ram_write:
+  jsr ram_value
+0x4135: 20 1e 43         jsr 0x431e                               cycles: ?
+
+  sta 0, x
+0x4138: 95 00            sta 0x00,x                               cycles: ?
+
+  inx
+0x413a: e8               inx                                      cycles: ?
+
+  inx
+0x413b: e8               inx                                      cycles: ?
+
+  inx
+0x413c: e8               inx                                      cycles: ?
+
+  inx
+0x413d: e8               inx                                      cycles: ?
+
+  cpx.l #0x1000
+0x413e: e0 00 10 00 00   cpx #0x1000                              cycles: ?
+
+  bne ram_write
+0x4143: d0 f0            bne 0x4135 (offset=-16)                  cycles: ?
+
+  ldx.l #0x0400
+0x4145: a2 00 04 00 00   ldx #0x0400                              cycles: ?
+
+ram_check:
+  jsr ram_value
+0x414a: 20 1e 43         jsr 0x431e                               cycles: ?
+
+  cmp 0, x
+0x414d: d5 00            cmp 0x00,x                               cycles: ?
+
+  bne ram_done
+0x414f: d0 13            bne 0x4164 (offset=19)                   cycles: ?
+
+  inx
+0x4151: e8               inx                                      cycles: ?
+
+  inx
+0x4152: e8               inx                                      cycles: ?
+
+  inx
+0x4153: e8               inx                                      cycles: ?
+
+  inx
+0x4154: e8               inx                                      cycles: ?
+
+  cpx.l #0x1000
+0x4155: e0 00 10 00 00   cpx #0x1000                              cycles: ?
+
+  bne ram_check
+0x415a: d0 ee            bne 0x414a (offset=-18)                  cycles: ?
+
+  iny
+0x415c: c8               iny                                      cycles: ?
+
+  cpy.l #2
+0x415d: c0 02 00 00 00   cpy #0x0002                              cycles: ?
+
+  bne ram_pass
+0x4162: d0 cc            bne 0x4130 (offset=-52)                  cycles: ?
+
+ram_done:
+  phx
+0x4164: da               phx                                      cycles: ?
+
+  ldx.l #s_ram - strings
+0x4165: a2 7a 00 00 00   ldx #0x007a                              cycles: ?
+
+  jsr puts
+0x416a: 20 43 44         jsr 0x4443                               cycles: ?
+
+  pla                    ; address where the test stopped
+0x416d: 68               pla                                      cycles: ?
+
+  jsr puthex32
+0x416e: 20 54 44         jsr 0x4454                               cycles: ?
+
+  ldx.l #s_exp - strings
+0x4171: a2 b7 00 00 00   ldx #0x00b7                              cycles: ?
+
+  jsr puts
+0x4176: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda.l #0x1000
+0x4179: a9 00 10 00 00   lda #0x1000                              cycles: ?
+
+  jsr puthex32
+0x417e: 20 54 44         jsr 0x4454                               cycles: ?
+
+  cpy.l #2
+0x4181: c0 02 00 00 00   cpy #0x0002                              cycles: ?
+
+  jsr passfail
+0x4186: 20 d4 42         jsr 0x42d4                               cycles: ?
+
+
+  ;; ---- Test 5: RAM blocks. A write must not change the byte at the address
+  ;; of the read before it (see ramtest.asm). For every address T from 0x0400
+  ;; to 0x0fff and every address bit: a pointer to T is at T ^ mask ----
+  lda.l #0
+0x4189: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sta RT_BAD
+0x418e: 85 3c            sta 0x3c                                 cycles: ?
+
+  lda.l #1
+0x4190: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta RT_MASK
+0x4195: 85 38            sta 0x38                                 cycles: ?
+
+rt_mask:
+  lda.l #0x0404
+0x4197: a9 04 04 00 00   lda #0x0404                              cycles: ?
+
+  sta RT_T
+0x419c: 85 34            sta 0x34                                 cycles: ?
+
+rt_loop:
+  lda RT_T
+0x419e: a5 34            lda 0x34                                 cycles: ?
+
+  eor RT_MASK
+0x41a0: 45 38            eor 0x38                                 cycles: ?
+
+  tax
+0x41a2: aa               tax                                      cycles: ?
+
+  cpx.l #0x0402
+0x41a3: e0 02 04 00 00   cpx #0x0402                              cycles: ?
+
+  bmi rt_next
+0x41a8: 30 35            bmi 0x41df (offset=53)                   cycles: ?
+
+  cpx.l #0x0fff
+0x41aa: e0 ff 0f 00 00   cpx #0x0fff                              cycles: ?
+
+  bpl rt_next
+0x41af: 10 2e            bpl 0x41df (offset=46)                   cycles: ?
+
+  dex                    ; the high byte of the pointer is at T ^ mask
+0x41b1: ca               dex                                      cycles: ?
+
+  sep #0x20
+0x41b2: e2 20            sep #0x20                                cycles: ?
+
+  lda RT_T
+0x41b4: a5 34            lda 0x34                                 cycles: ?
+
+  sta 0, x
+0x41b6: 95 00            sta 0x00,x                               cycles: ?
+
+  lda RT_T + 1
+0x41b8: a5 35            lda 0x35                                 cycles: ?
+
+  sta 1, x
+0x41ba: 95 01            sta 0x01,x                               cycles: ?
+
+  eor.b #0xff
+0x41bc: 49 ff            eor #0x00ff                              cycles: ?
+
+  sta 0x0300             ; leaves the inverse of that byte on the data bus
+0x41be: 8d 00 03         sta 0x0300                               cycles: ?
+
+  rep #0x20
+0x41c1: c2 20            rep #0x20                                cycles: ?
+
+  txa
+0x41c3: 8a               txa                                      cycles: ?
+
+  tcd
+0x41c4: 5b               tcd                                      cycles: ?
+
+  sep #0x20
+0x41c5: e2 20            sep #0x20                                cycles: ?
+
+  .db 0x92, 0x00         ; sta (0): reads the pointer, then writes to T
+  rep #0x20
+0x41c9: c2 20            rep #0x20                                cycles: ?
+
+  lda.l #0
+0x41cb: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  tcd
+0x41d0: 5b               tcd                                      cycles: ?
+
+  sep #0x20
+0x41d1: e2 20            sep #0x20                                cycles: ?
+
+  lda 1, x
+0x41d3: b5 01            lda 0x01,x                               cycles: ?
+
+  cmp RT_T + 1
+0x41d5: c5 35            cmp 0x35                                 cycles: ?
+
+  beq rt_good
+0x41d7: f0 04            beq 0x41dd (offset=4)                    cycles: ?
+
+  rep #0x20
+0x41d9: c2 20            rep #0x20                                cycles: ?
+
+  inc RT_BAD
+0x41db: e6 3c            inc 0x3c                                 cycles: ?
+
+rt_good:
+  rep #0x20
+0x41dd: c2 20            rep #0x20                                cycles: ?
+
+rt_next:
+  inc RT_T
+0x41df: e6 34            inc 0x34                                 cycles: ?
+
+  lda RT_T
+0x41e1: a5 34            lda 0x34                                 cycles: ?
+
+  cmp.l #0x1000
+0x41e3: c9 00 10 00 00   cmp #0x1000                              cycles: ?
+
+  bne rt_loop
+0x41e8: d0 b4            bne 0x419e (offset=-76)                  cycles: ?
+
+  asl RT_MASK
+0x41ea: 06 38            asl 0x38                                 cycles: ?
+
+  lda RT_MASK
+0x41ec: a5 38            lda 0x38                                 cycles: ?
+
+  cmp.l #0x1000
+0x41ee: c9 00 10 00 00   cmp #0x1000                              cycles: ?
+
+  bne rt_mask
+0x41f3: d0 a2            bne 0x4197 (offset=-94)                  cycles: ?
+
+  ldx.l #s_blk - strings
+0x41f5: a2 89 00 00 00   ldx #0x0089                              cycles: ?
+
+  jsr puts
+0x41fa: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda RT_BAD
+0x41fd: a5 3c            lda 0x3c                                 cycles: ?
+
+  jsr puthex32
+0x41ff: 20 54 44         jsr 0x4454                               cycles: ?
+
+  ldx.l #s_exp - strings
+0x4202: a2 b7 00 00 00   ldx #0x00b7                              cycles: ?
+
+  jsr puts
+0x4207: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda.l #0
+0x420a: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  jsr puthex32
+0x420f: 20 54 44         jsr 0x4454                               cycles: ?
+
+  lda RT_BAD
+0x4212: a5 3c            lda 0x3c                                 cycles: ?
+
+  cmp.l #0
+0x4214: c9 00 00 00 00   cmp #0x0000                              cycles: ?
+
+  jsr passfail
+0x4219: 20 d4 42         jsr 0x42d4                               cycles: ?
+
+
+  ;; ---- Summary ----
+  sep #0x20
+0x421c: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #0
+0x421e: a9 00            lda #0x0000                              cycles: ?
+
+  sta LED_BLUE
+0x4220: 8d 16 80         sta 0x8016                               cycles: ?
+
+  rep #0x20
+0x4223: c2 20            rep #0x20                                cycles: ?
+
+  lda FAILS
+0x4225: a5 2c            lda 0x2c                                 cycles: ?
+
+  bne summary_fail
+0x4227: d0 14            bne 0x423d (offset=20)                   cycles: ?
+
+  sep #0x20
+0x4229: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #LED_DIM
+0x422b: a9 10            lda #0x0010                              cycles: ?
+
+  sta LED_GREEN
+0x422d: 8d 15 80         sta 0x8015                               cycles: ?
+
+  rep #0x20
+0x4230: c2 20            rep #0x20                                cycles: ?
+
+  ldx.l #s_allpass - strings
+0x4232: a2 c9 00 00 00   ldx #0x00c9                              cycles: ?
+
+  jsr puts
+0x4237: 20 43 44         jsr 0x4443                               cycles: ?
+
+  jmp summary_done
+0x423a: 4c 4a 42         jmp 0x424a                               cycles: ?
+
+summary_fail:
+  ldx.l #s_failed - strings
+0x423d: a2 e4 00 00 00   ldx #0x00e4                              cycles: ?
+
+  jsr puts
+0x4242: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda FAILS
+0x4245: a5 2c            lda 0x2c                                 cycles: ?
+
+  jsr puthex32
+0x4247: 20 54 44         jsr 0x4454                               cycles: ?
+
+summary_done:
+  jsr newline
+0x424a: 20 23 44         jsr 0x4423                               cycles: ?
+
+
+  ;; ---- Main loop: LED counter, heartbeat, UART echo ----
+  lda.l #0
+0x424d: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sta TICKS
+0x4252: 85 28            sta 0x28                                 cycles: ?
+
+main_loop:
+  lda TICKS
+0x4254: a5 28            lda 0x28                                 cycles: ?
+
+  inc
+0x4256: 1a               inc                                      cycles: ?
+
+  sta TICKS
+0x4257: 85 28            sta 0x28                                 cycles: ?
+
+  lda FAILS
+0x4259: a5 2c            lda 0x2c                                 cycles: ?
+
+  bne led_fail
+0x425b: d0 05            bne 0x4262 (offset=5)                    cycles: ?
+
+  lda TICKS
+0x425d: a5 28            lda 0x28                                 cycles: ?
+
+  jmp led_set
+0x425f: 4c 78 42         jmp 0x4278                               cycles: ?
+
+led_fail:
+  lda TICKS
+0x4262: a5 28            lda 0x28                                 cycles: ?
+
+  and.l #1
+0x4264: 29 01 00 00 00   and #0x0001                              cycles: ?
+
+  beq led_fail_0
+0x4269: f0 08            beq 0x4273 (offset=8)                    cycles: ?
+
+  lda.l #0x2a
+0x426b: a9 2a 00 00 00   lda #0x002a                              cycles: ?
+
+  jmp led_set
+0x4270: 4c 78 42         jmp 0x4278                               cycles: ?
+
+led_fail_0:
+  lda.l #0x15
+0x4273: a9 15 00 00 00   lda #0x0015                              cycles: ?
+
+led_set:
+  sep #0x20
+0x4278: e2 20            sep #0x20                                cycles: ?
+
+  sta PORT0              ; bit 0: LED 0
+0x427a: 8d 08 80         sta 0x8008                               cycles: ?
+
+  lsr
+0x427d: 4a               lsr                                      cycles: ?
+
+  sta PORT1              ; bits 3:0: LEDs 1 to 4
+0x427e: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  rep #0x20
+0x4281: c2 20            rep #0x20                                cycles: ?
+
+
+  lda FAILS
+0x4283: a5 2c            lda 0x2c                                 cycles: ?
+
+  beq no_red
+0x4285: f0 12            beq 0x4299 (offset=18)                   cycles: ?
+
+  lda TICKS              ; color LED: red and off in turn
+0x4287: a5 28            lda 0x28                                 cycles: ?
+
+  and.l #1
+0x4289: 29 01 00 00 00   and #0x0001                              cycles: ?
+
+  sep #0x20
+0x428e: e2 20            sep #0x20                                cycles: ?
+
+  beq red_off
+0x4290: f0 02            beq 0x4294 (offset=2)                    cycles: ?
+
+  lda.b #LED_DIM
+0x4292: a9 10            lda #0x0010                              cycles: ?
+
+red_off:
+  sta LED_RED
+0x4294: 8d 14 80         sta 0x8014                               cycles: ?
+
+  rep #0x20
+0x4297: c2 20            rep #0x20                                cycles: ?
+
+no_red:
+
+  lda TICKS
+0x4299: a5 28            lda 0x28                                 cycles: ?
+
+  and.l #3
+0x429b: 29 03 00 00 00   and #0x0003                              cycles: ?
+
+  cmp.l #1
+0x42a0: c9 01 00 00 00   cmp #0x0001                              cycles: ?
+
+  bne no_heartbeat
+0x42a5: d0 27            bne 0x42ce (offset=39)                   cycles: ?
+
+  ldx.l #s_tick - strings
+0x42a7: a2 fc 00 00 00   ldx #0x00fc                              cycles: ?
+
+  jsr puts
+0x42ac: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda TICKS
+0x42af: a5 28            lda 0x28                                 cycles: ?
+
+  jsr puthex32
+0x42b1: 20 54 44         jsr 0x4454                               cycles: ?
+
+  ldx.l #s_s2 - strings
+0x42b4: a2 02 01 00 00   ldx #0x0102                              cycles: ?
+
+  jsr puts
+0x42b9: 20 43 44         jsr 0x4443                               cycles: ?
+
+  sep #0x20
+0x42bc: e2 20            sep #0x20                                cycles: ?
+
+  lda BUTTON             ; bit 0 = 1 while S2 is pressed
+0x42be: ad 00 80         lda 0x8000                               cycles: ?
+
+  and.b #1
+0x42c1: 29 01            and #0x0001                              cycles: ?
+
+  clc
+0x42c3: 18               clc                                      cycles: ?
+
+  adc.b #'0'
+0x42c4: 69 30            adc #0x0130                              cycles: ?
+
+  jsr putc
+0x42c6: 20 85 44         jsr 0x4485                               cycles: ?
+
+  rep #0x20
+0x42c9: c2 20            rep #0x20                                cycles: ?
+
+  jsr newline
+0x42cb: 20 23 44         jsr 0x4423                               cycles: ?
+
+no_heartbeat:
+  jsr delay_poll
+0x42ce: 20 f0 42         jsr 0x42f0                               cycles: ?
+
+  jmp main_loop
+0x42d1: 4c 54 42         jmp 0x4254                               cycles: ?
+
+
+;; Z set (from cmp) -> print " PASS", else count a failure and print " FAIL".
+passfail:
+  beq passfail_pass
+0x42d4: f0 0e            beq 0x42e4 (offset=14)                   cycles: ?
+
+  inc FAILS              ; 32-bit memory increment
+0x42d6: e6 2c            inc 0x2c                                 cycles: ?
+
+  ldx.l #s_fail - strings
+0x42d8: a2 c3 00 00 00   ldx #0x00c3                              cycles: ?
+
+  jsr puts
+0x42dd: 20 43 44         jsr 0x4443                               cycles: ?
+
+  jsr newline
+0x42e0: 20 23 44         jsr 0x4423                               cycles: ?
+
+  rts
+0x42e3: 60               rts                                      cycles: ?
+
+passfail_pass:
+  ldx.l #s_pass - strings
+0x42e4: a2 bd 00 00 00   ldx #0x00bd                              cycles: ?
+
+  jsr puts
+0x42e9: 20 43 44         jsr 0x4443                               cycles: ?
+
+  jsr newline
+0x42ec: 20 23 44         jsr 0x4423                               cycles: ?
+
+  rts
+0x42ef: 60               rts                                      cycles: ?
+
+
+;; Wait ~0.2 s, echoing any received UART byte.
+delay_poll:
+  ldx.l #TICK_DELAY
+0x42f0: a2 e8 e5 04 00   ldx #0xe5e8                              cycles: ?
+
+;; Wait X iterations, echoing any received UART byte. Returns with M=0.
+;; The byte SD_KEY (Ctrl-S) is not echoed: it reads the SD card.
+delay_x:
+  sep #0x20
+0x42f5: e2 20            sep #0x20                                cycles: ?
+
+  lda UART_CTL
+0x42f7: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_RX_READY
+0x42fa: 29 02            and #0x0002                              cycles: ?
+
+  beq delay_x_none
+0x42fc: f0 1a            beq 0x4318 (offset=26)                   cycles: ?
+
+  lda UART_RX
+0x42fe: ad 0c 80         lda 0x800c                               cycles: ?
+
+  cmp.b #SD_KEY
+0x4301: c9 13            cmp #0x0013                              cycles: ?
+
+  bne delay_x_not_sd
+0x4303: d0 06            bne 0x430b (offset=6)                    cycles: ?
+
+  jsr sd_probe
+0x4305: 20 3d 43         jsr 0x433d                               cycles: ?
+
+  jmp delay_x_none
+0x4308: 4c 18 43         jmp 0x4318                               cycles: ?
+
+delay_x_not_sd:
+  cmp.b #BYTES_KEY
+0x430b: c9 02            cmp #0x0002                              cycles: ?
+
+  bne delay_x_echo
+0x430d: d0 06            bne 0x4315 (offset=6)                    cycles: ?
+
+  jsr receive
+0x430f: 20 87 43         jsr 0x4387                               cycles: ?
+
+  jmp delay_x_none
+0x4312: 4c 18 43         jmp 0x4318                               cycles: ?
+
+delay_x_echo:
+  jsr putc
+0x4315: 20 85 44         jsr 0x4485                               cycles: ?
+
+delay_x_none:
+  rep #0x20
+0x4318: c2 20            rep #0x20                                cycles: ?
+
+  dex
+0x431a: ca               dex                                      cycles: ?
+
+  bne delay_x
+0x431b: d0 d8            bne 0x42f5 (offset=-40)                  cycles: ?
+
+  rts
+0x431d: 60               rts                                      cycles: ?
+
+
+;; Value of the RAM test for the long word at X (X * 0x01010101 with the byte
+;; order mixed, inverted when Y is 1).
+ram_value:
+  txa
+0x431e: 8a               txa                                      cycles: ?
+
+  asl
+0x431f: 0a               asl                                      cycles: ?
+
+  asl
+0x4320: 0a               asl                                      cycles: ?
+
+  asl
+0x4321: 0a               asl                                      cycles: ?
+
+  asl
+0x4322: 0a               asl                                      cycles: ?
+
+  asl
+0x4323: 0a               asl                                      cycles: ?
+
+  asl
+0x4324: 0a               asl                                      cycles: ?
+
+  asl
+0x4325: 0a               asl                                      cycles: ?
+
+  eor.l #0x5a3c96f0
+0x4326: 49 f0 96 3c 5a   eor #0x96f0                              cycles: ?
+
+  stx HEXT
+0x432b: 86 30            stx 0x30                                 cycles: ?
+
+  clc
+0x432d: 18               clc                                      cycles: ?
+
+  adc HEXT
+0x432e: 65 30            adc 0x30                                 cycles: ?
+
+  cpy.l #0
+0x4330: c0 00 00 00 00   cpy #0x0000                              cycles: ?
+
+  beq ram_value_done
+0x4335: f0 05            beq 0x433c (offset=5)                    cycles: ?
+
+  eor.l #0xffffffff
+0x4337: 49 ff ff ff ff   eor #0xffff                              cycles: ?
+
+ram_value_done:
+  rts
+0x433c: 60               rts                                      cycles: ?
+
+
+;; Print the first 16 bytes at 0x00c000 (bank 3 is the SD card) and the number
+;; of sectors loaded. Without a card the core waits here until reset (S1).
+sd_probe:
+  php
+0x433d: 08               php                                      cycles: ?
+
+  rep #0x30
+0x433e: c2 30            rep #0x30                                cycles: ?
+
+  phx
+0x4340: da               phx                                      cycles: ?
+
+  ldx.l #s_sd - strings
+0x4341: a2 98 00 00 00   ldx #0x0098                              cycles: ?
+
+  jsr puts
+0x4346: 20 43 44         jsr 0x4443                               cycles: ?
+
+  ldx.l #0
+0x4349: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+sd_probe_loop:
+  lda 0xc000, x
+0x434e: bd 00 c0         lda 0xc000,x                             cycles: ?
+
+  phx
+0x4351: da               phx                                      cycles: ?
+
+  jsr puthex32
+0x4352: 20 54 44         jsr 0x4454                               cycles: ?
+
+  plx
+0x4355: fa               plx                                      cycles: ?
+
+  inx
+0x4356: e8               inx                                      cycles: ?
+
+  inx
+0x4357: e8               inx                                      cycles: ?
+
+  inx
+0x4358: e8               inx                                      cycles: ?
+
+  inx
+0x4359: e8               inx                                      cycles: ?
+
+  cpx.l #16
+0x435a: e0 10 00 00 00   cpx #0x0010                              cycles: ?
+
+  bne sd_probe_loop
+0x435f: d0 ed            bne 0x434e (offset=-19)                  cycles: ?
+
+  ldx.l #s_loads - strings
+0x4361: a2 af 00 00 00   ldx #0x00af                              cycles: ?
+
+  jsr puts
+0x4366: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda.l #0
+0x4369: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sep #0x20
+0x436e: e2 20            sep #0x20                                cycles: ?
+
+  lda LOAD_COUNT
+0x4370: ad 13 80         lda 0x8013                               cycles: ?
+
+  rep #0x20
+0x4373: c2 20            rep #0x20                                cycles: ?
+
+  jsr puthex32
+0x4375: 20 54 44         jsr 0x4454                               cycles: ?
+
+  sep #0x20
+0x4378: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #13
+0x437a: a9 0d            lda #0x010d                              cycles: ?
+
+  jsr putc
+0x437c: 20 85 44         jsr 0x4485                               cycles: ?
+
+  lda.b #10
+0x437f: a9 0a            lda #0x010a                              cycles: ?
+
+  jsr putc
+0x4381: 20 85 44         jsr 0x4485                               cycles: ?
+
+  plx
+0x4384: fa               plx                                      cycles: ?
+
+  plp
+0x4385: 28               plp                                      cycles: ?
+
+  rts
+0x4386: 60               rts                                      cycles: ?
+
+
+;; Receive test: "ready", then bytes until 3072 have come or none comes for
+;; about 0.2 s. Checksum: rotate left by one bit, exclusive or with the byte.
+receive:
+  php
+0x4387: 08               php                                      cycles: ?
+
+  rep #0x30
+0x4388: c2 30            rep #0x30                                cycles: ?
+
+  phx
+0x438a: da               phx                                      cycles: ?
+
+  ldx.l #s_ready - strings
+0x438b: a2 9c 00 00 00   ldx #0x009c                              cycles: ?
+
+  jsr puts
+0x4390: 20 43 44         jsr 0x4443                               cycles: ?
+
+  sep #0x20
+0x4393: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #10
+0x4395: a9 0a            lda #0x010a                              cycles: ?
+
+  jsr putc
+0x4397: 20 85 44         jsr 0x4485                               cycles: ?
+
+  rep #0x20
+0x439a: c2 20            rep #0x20                                cycles: ?
+
+  lda.l #0
+0x439c: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sta BYTES
+0x43a1: 85 40            sta 0x40                                 cycles: ?
+
+  ldx.l #0
+0x43a3: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+receive_next:
+  ldy.l #187500
+0x43a8: a0 6c dc 02 00   ldy #0xdc6c                              cycles: ?
+
+receive_wait:
+  sep #0x20
+0x43ad: e2 20            sep #0x20                                cycles: ?
+
+  lda UART_CTL
+0x43af: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_RX_READY
+0x43b2: 29 02            and #0x0002                              cycles: ?
+
+  bne receive_byte
+0x43b4: d0 08            bne 0x43be (offset=8)                    cycles: ?
+
+  rep #0x20
+0x43b6: c2 20            rep #0x20                                cycles: ?
+
+  dey
+0x43b8: 88               dey                                      cycles: ?
+
+  bne receive_wait
+0x43b9: d0 f2            bne 0x43ad (offset=-14)                  cycles: ?
+
+  jmp receive_end
+0x43bb: 4c ce 43         jmp 0x43ce                               cycles: ?
+
+receive_byte:
+  lda UART_RX
+0x43be: ad 0c 80         lda 0x800c                               cycles: ?
+
+  sta 0x0400, x
+0x43c1: 9d 00 04         sta 0x0400,x                             cycles: ?
+
+  rep #0x20
+0x43c4: c2 20            rep #0x20                                cycles: ?
+
+  inx
+0x43c6: e8               inx                                      cycles: ?
+
+  cpx.l #3072
+0x43c7: e0 00 0c 00 00   cpx #0x0c00                              cycles: ?
+
+  bne receive_next
+0x43cc: d0 da            bne 0x43a8 (offset=-38)                  cycles: ?
+
+receive_end:
+  stx BYTES
+0x43ce: 86 40            stx 0x40                                 cycles: ?
+
+  lda.l #0
+0x43d0: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  sta CRC
+0x43d5: 85 10            sta 0x10                                 cycles: ?
+
+  ldx.l #0
+0x43d7: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+receive_sum:
+  cpx BYTES
+0x43dc: e4 40            cpx 0x40                                 cycles: ?
+
+  beq receive_print
+0x43de: f0 18            beq 0x43f8 (offset=24)                   cycles: ?
+
+  lda 0x0400, x
+0x43e0: bd 00 04         lda 0x0400,x                             cycles: ?
+
+  and.l #0xff
+0x43e3: 29 ff 00 00 00   and #0x00ff                              cycles: ?
+
+  sta HEXT
+0x43e8: 85 30            sta 0x30                                 cycles: ?
+
+  lda CRC
+0x43ea: a5 10            lda 0x10                                 cycles: ?
+
+  asl
+0x43ec: 0a               asl                                      cycles: ?
+
+  bcc receive_no_carry
+0x43ed: 90 01            bcc 0x43f0 (offset=1)                    cycles: ?
+
+  inc
+0x43ef: 1a               inc                                      cycles: ?
+
+receive_no_carry:
+  eor HEXT
+0x43f0: 45 30            eor 0x30                                 cycles: ?
+
+  sta CRC
+0x43f2: 85 10            sta 0x10                                 cycles: ?
+
+  inx
+0x43f4: e8               inx                                      cycles: ?
+
+  jmp receive_sum
+0x43f5: 4c dc 43         jmp 0x43dc                               cycles: ?
+
+receive_print:
+  ldx.l #s_bytes - strings
+0x43f8: a2 a2 00 00 00   ldx #0x00a2                              cycles: ?
+
+  jsr puts
+0x43fd: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda BYTES
+0x4400: a5 40            lda 0x40                                 cycles: ?
+
+  jsr puthex32
+0x4402: 20 54 44         jsr 0x4454                               cycles: ?
+
+  ldx.l #s_sum - strings
+0x4405: a2 a9 00 00 00   ldx #0x00a9                              cycles: ?
+
+  jsr puts
+0x440a: 20 43 44         jsr 0x4443                               cycles: ?
+
+  lda CRC
+0x440d: a5 10            lda 0x10                                 cycles: ?
+
+  jsr puthex32
+0x440f: 20 54 44         jsr 0x4454                               cycles: ?
+
+  sep #0x20
+0x4412: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #13
+0x4414: a9 0d            lda #0x010d                              cycles: ?
+
+  jsr putc
+0x4416: 20 85 44         jsr 0x4485                               cycles: ?
+
+  lda.b #10
+0x4419: a9 0a            lda #0x010a                              cycles: ?
+
+  jsr putc
+0x441b: 20 85 44         jsr 0x4485                               cycles: ?
+
+  rep #0x20
+0x441e: c2 20            rep #0x20                                cycles: ?
+
+  plx
+0x4420: fa               plx                                      cycles: ?
+
+  plp
+0x4421: 28               plp                                      cycles: ?
+
+  rts
+0x4422: 60               rts                                      cycles: ?
+
+
+;; Print CR LF, wait until the line has left the pin, then pause. So no burst on the
+;; wire is longer than one line, also with a send buffer. Received bytes are echoed
+;; during the pause. Call with M=0.
+newline:
+  php
+0x4423: 08               php                                      cycles: ?
+
+  sep #0x20
+0x4424: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #13
+0x4426: a9 0d            lda #0x010d                              cycles: ?
+
+  jsr putc
+0x4428: 20 85 44         jsr 0x4485                               cycles: ?
+
+  lda.b #10
+0x442b: a9 0a            lda #0x010a                              cycles: ?
+
+  jsr putc
+0x442d: 20 85 44         jsr 0x4485                               cycles: ?
+
+newline_sent:
+  lda UART_CTL
+0x4430: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_SENDING
+0x4433: 29 05            and #0x0005                              cycles: ?
+
+  bne newline_sent
+0x4435: d0 f9            bne 0x4430 (offset=-7)                   cycles: ?
+
+  plp
+0x4437: 28               plp                                      cycles: ?
+
+  phx
+0x4438: da               phx                                      cycles: ?
+
+  ldx.l #GAP_DELAY
+0x4439: a2 d8 09 00 00   ldx #0x09d8                              cycles: ?
+
+  jsr delay_x
+0x443e: 20 f5 42         jsr 0x42f5                               cycles: ?
+
+  plx
+0x4441: fa               plx                                      cycles: ?
+
+  rts
+0x4442: 60               rts                                      cycles: ?
+
+
+;; Print the zero terminated string at strings + X.
+puts:
+  php
+0x4443: 08               php                                      cycles: ?
+
+  sep #0x20
+0x4444: e2 20            sep #0x20                                cycles: ?
+
+puts_loop:
+  lda strings, x
+0x4446: bd 9f 44         lda 0x449f,x                             cycles: ?
+
+  beq puts_done
+0x4449: f0 07            beq 0x4452 (offset=7)                    cycles: ?
+
+  jsr putc
+0x444b: 20 85 44         jsr 0x4485                               cycles: ?
+
+  inx
+0x444e: e8               inx                                      cycles: ?
+
+  jmp puts_loop
+0x444f: 4c 46 44         jmp 0x4446                               cycles: ?
+
+puts_done:
+  plp
+0x4452: 28               plp                                      cycles: ?
+
+  rts
+0x4453: 60               rts                                      cycles: ?
+
+
+;; Print 32-bit A as 8 hex digits (call with M=0, X=0).
+puthex32:
+  php
+0x4454: 08               php                                      cycles: ?
+
+  sta HEXT
+0x4455: 85 30            sta 0x30                                 cycles: ?
+
+  phx
+0x4457: da               phx                                      cycles: ?
+
+  sep #0x20
+0x4458: e2 20            sep #0x20                                cycles: ?
+
+  ldx.l #3
+0x445a: a2 03 00 00 00   ldx #0x0003                              cycles: ?
+
+puthex32_loop:
+  lda HEXT, x
+0x445f: b5 30            lda 0x30,x                               cycles: ?
+
+  lsr
+0x4461: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4462: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4463: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4464: 4a               lsr                                      cycles: ?
+
+  jsr putnib
+0x4465: 20 75 44         jsr 0x4475                               cycles: ?
+
+  lda HEXT, x
+0x4468: b5 30            lda 0x30,x                               cycles: ?
+
+  and.b #0x0f
+0x446a: 29 0f            and #0x010f                              cycles: ?
+
+  jsr putnib
+0x446c: 20 75 44         jsr 0x4475                               cycles: ?
+
+  dex
+0x446f: ca               dex                                      cycles: ?
+
+  bpl puthex32_loop
+0x4470: 10 ed            bpl 0x445f (offset=-19)                  cycles: ?
+
+  plx
+0x4472: fa               plx                                      cycles: ?
+
+  plp
+0x4473: 28               plp                                      cycles: ?
+
+  rts
+0x4474: 60               rts                                      cycles: ?
+
+
+;; Print the low nibble of 8-bit A as a hex digit (M=1).
+;; Tests the sign: A is 0 to 15 here.
+putnib:
+  cmp.b #10
+0x4475: c9 0a            cmp #0x000a                              cycles: ?
+
+  bpl putnib_af
+0x4477: 10 06            bpl 0x447f (offset=6)                    cycles: ?
+
+  clc
+0x4479: 18               clc                                      cycles: ?
+
+  adc.b #'0'
+0x447a: 69 30            adc #0x0130                              cycles: ?
+
+  jmp putc
+0x447c: 4c 85 44         jmp 0x4485                               cycles: ?
+
+putnib_af:
+  clc
+0x447f: 18               clc                                      cycles: ?
+
+  adc.b #'A' - 10
+0x4480: 69 37            adc #0x0137                              cycles: ?
+
+  jmp putc
+0x4482: 4c 85 44         jmp 0x4485                               cycles: ?
+
+
+;; Send 8-bit A (M=1) once there is room for it.
+putc:
+  pha
+0x4485: 48               pha                                      cycles: ?
+
+putc_wait:
+  lda UART_CTL
+0x4486: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_TX_FULL
+0x4489: 29 01            and #0x0001                              cycles: ?
+
+  bne putc_wait
+0x448b: d0 f9            bne 0x4486 (offset=-7)                   cycles: ?
+
+  pla
+0x448d: 68               pla                                      cycles: ?
+
+  sta UART_TX
+0x448e: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  rts
+0x4491: 60               rts                                      cycles: ?
+
+
+crc_data:
+  .ascii "123456789"
+  db 0, 0, 0, 0
+
+strings:
+s_banner:
+  .asciiz "W65C832 (Mike Kohn core) on Tang Nano 20K"
+s_mode:
+  .asciiz "65C832 native mode, A/X/Y = 32 bit"
+s_fib:
+  .asciiz "fib(47)     = "
+s_crc:
+  .asciiz "crc32(1-9)  = "
+s_mul:
+  .asciiz "123456*7890 = "
+s_ram:
+  .asciiz "ram stop    = "
+s_blk:
+  .asciiz "ram blocks  = "
+s_sd:
+  .asciiz "sd "
+s_ready:
+  .asciiz "ready"
+s_bytes:
+  .asciiz "bytes "
+s_sum:
+  .asciiz " sum "
+s_loads:
+  .asciiz " loads "
+s_exp:
+  .asciiz " exp "
+s_pass:
+  .asciiz " PASS"
+s_fail:
+  .asciiz " FAIL"
+s_allpass:
+  .asciiz "RESULT: ALL 5 TESTS PASSED"
+s_failed:
+  .asciiz "RESULT: FAILED TESTS = "
+s_tick:
+  .asciiz "tick "
+s_s2:
+  .asciiz " S2="
+data sections:
+4004: 42 fb                                            B.
+41c7: 92 00                                            ..
+4492: 31 32 33 34 35 36 37 38 39 00 00 00 00 57 36 35  123456789....W65
+44a2: 43 38 33 32 20 28 4d 69 6b 65 20 4b 6f 68 6e 20  C832 (Mike Kohn 
+44b2: 63 6f 72 65 29 20 6f 6e 20 54 61 6e 67 20 4e 61  core) on Tang Na
+44c2: 6e 6f 20 32 30 4b 00 36 35 43 38 33 32 20 6e 61  no 20K.65C832 na
+44d2: 74 69 76 65 20 6d 6f 64 65 2c 20 41 2f 58 2f 59  tive mode, A/X/Y
+44e2: 20 3d 20 33 32 20 62 69 74 00 66 69 62 28 34 37   = 32 bit.fib(47
+44f2: 29 20 20 20 20 20 3d 20 00 63 72 63 33 32 28 31  )     = .crc32(1
+4502: 2d 39 29 20 20 3d 20 00 31 32 33 34 35 36 2a 37  -9)  = .123456*7
+4512: 38 39 30 20 3d 20 00 72 61 6d 20 73 74 6f 70 20  890 = .ram stop 
+4522: 20 20 20 3d 20 00 72 61 6d 20 62 6c 6f 63 6b 73     = .ram blocks
+4532: 20 20 3d 20 00 73 64 20 00 72 65 61 64 79 00 62    = .sd .read..b
+4542: 79 74 65 73 20 00 20 73 75 6d 20 00 20 6c 6f 61  .tes . sum . loa
+4552: 64 73 20 00 20 65 78 70 20 00 20 50 41 53 53 00  ds . exp . PASS.
+4562: 20 46 41 49 4c 00 52 45 53 55 4c 54 3a 20 41 4c   FAIL.RESULT: AL
+4572: 4c 20 35 20 54 45 53 54 53 20 50 41 53 53 45 44  L 5 TESTS PASSED
+4582: 00 52 45 53 55 4c 54 3a 20 46 41 49 4c 45 44 20  .RESULT: FAILED 
+4592: 54 45 53 54 53 20 3d 20 00 74 69 63 6b 20 00 20  TESTS = .tick . 
+45a2: 53 32 3d 00                                      S2=.
+

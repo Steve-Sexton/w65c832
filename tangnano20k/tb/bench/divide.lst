@@ -1,0 +1,172 @@
+;; Divides each number of a table by the divisors that run.py puts in, and writes each quotient
+;; and remainder to OUT. run.py makes three programs for the divisor 10: with the multiplier, with
+;; the shift and subtract routine below, and with no division at all, to see what the rest costs.
+.65832
+.include "bench.inc"
+.include "test/divide.inc"
+
+NUMBER    equ 0x10
+QUOTIENT  equ 0x14
+DIVISOR   equ 0x18
+TEMP      equ 0x1c
+RESULT    equ 0x20
+
+.org 0x4000
+  jmp start
+0x4000: 4c 03 40         jmp 0x4003                               cycles: ?
+
+numbers:
+;NUMBERS
+numbers_end:
+
+start:
+  begin
+0x4003: 18               clc                                      cycles: ?
+
+0x4004: fb               xce                                      cycles: ?
+
+0x4005: e2 30            sep #0x30                                cycles: ?
+
+0x4007: a9 01            lda #0x0001                              cycles: ?
+
+0x4009: 8d 3f 80         sta 0x803f                               cycles: ?
+
+  sec
+0x400c: 38               sec                                      cycles: ?
+
+  clv
+0x400d: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+  rep #0x30
+0x4010: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0
+0x4012: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+next:
+  lda numbers,x
+0x4017: bd 03 40         lda 0x4003,x                             cycles: ?
+
+  sta NUMBER
+0x401a: 85 10            sta 0x10                                 cycles: ?
+
+;DIVISIONS
+  inx
+0x401c: e8               inx                                      cycles: ?
+
+  inx
+0x401d: e8               inx                                      cycles: ?
+
+  inx
+0x401e: e8               inx                                      cycles: ?
+
+  inx
+0x401f: e8               inx                                      cycles: ?
+
+  cpx.l #numbers_end - numbers
+0x4020: e0 00 00 00 00   cpx #0x0000                              cycles: ?
+
+  beq done
+0x4025: f0 03            beq 0x402a (offset=3)                    cycles: ?
+
+  jmp next
+0x4027: 4c 17 40         jmp 0x4017                               cycles: ?
+
+done:
+  finish
+0x402a: e2 20            sep #0x20                                cycles: ?
+
+0x402c: a9 02            lda #0x0002                              cycles: ?
+
+0x402e: 8d 3f 80         sta 0x803f                               cycles: ?
+
+0x4031: 4c 31 40         jmp 0x4031                               cycles: ?
+
+
+;; The 4 bytes of A to OUT, low byte first.
+out:
+  sta RESULT
+0x4034: 85 20            sta 0x20                                 cycles: ?
+
+  sep #0x20
+0x4036: e2 20            sep #0x20                                cycles: ?
+
+  lda RESULT
+0x4038: a5 20            lda 0x20                                 cycles: ?
+
+  sta OUT
+0x403a: 8d 3e 80         sta 0x803e                               cycles: ?
+
+  lda RESULT+1
+0x403d: a5 21            lda 0x21                                 cycles: ?
+
+  sta OUT
+0x403f: 8d 3e 80         sta 0x803e                               cycles: ?
+
+  lda RESULT+2
+0x4042: a5 22            lda 0x22                                 cycles: ?
+
+  sta OUT
+0x4044: 8d 3e 80         sta 0x803e                               cycles: ?
+
+  lda RESULT+3
+0x4047: a5 23            lda 0x23                                 cycles: ?
+
+  sta OUT
+0x4049: 8d 3e 80         sta 0x803e                               cycles: ?
+
+  rep #0x20
+0x404c: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x404e: 60               rts                                      cycles: ?
+
+
+;; Plain division, one bit at a time. In: A, DIVISOR. Out: QUOTIENT, A = remainder. Changes Y.
+divide_soft:
+  sta QUOTIENT
+0x404f: 85 14            sta 0x14                                 cycles: ?
+
+  lda.l #0
+0x4051: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  ldy.l #32
+0x4056: a0 20 00 00 00   ldy #0x0020                              cycles: ?
+
+bit:
+  asl QUOTIENT
+0x405b: 06 14            asl 0x14                                 cycles: ?
+
+  rol
+0x405d: 2a               rol                                      cycles: ?
+
+  bcs subtract           ; the remainder has 33 bits
+0x405e: b0 04            bcs 0x4064 (offset=4)                    cycles: ?
+
+  cmp DIVISOR
+0x4060: c5 18            cmp 0x18                                 cycles: ?
+
+  bcc low
+0x4062: 90 04            bcc 0x4068 (offset=4)                    cycles: ?
+
+subtract:
+  sbc DIVISOR            ; the carry is set
+0x4064: e5 18            sbc 0x18                                 cycles: ?
+
+  inc QUOTIENT
+0x4066: e6 14            inc 0x14                                 cycles: ?
+
+low:
+  dey
+0x4068: 88               dey                                      cycles: ?
+
+  bne bit
+0x4069: d0 f0            bne 0x405b (offset=-16)                  cycles: ?
+
+  rts
+0x406b: 60               rts                                      cycles: ?
+
+data sections:
+400e: 42 fb                                            B.
+

@@ -1,0 +1,117 @@
+.65832
+
+UART_TX_BUSY  equ 1
+UART_RX_READY equ 2
+
+.org 0x4000
+start:
+  ; Set 65C816 mode.
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+
+  ; Set 65C832 mode.
+  clc
+0x4002: 18               clc                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+
+  ; Set A to 8-bit.
+  sep #0x20
+0x4006: e2 20            sep #0x20                                cycles: ?
+
+
+  ; Set X/Y to 32 bit.
+  rep #0x10
+0x4008: c2 10            rep #0x10                                cycles: ?
+
+
+  clv
+0x400a: b8               clv                                      cycles: ?
+
+
+  ;; Write out 4 bytes in a row to test transmit.
+  lda.b #'M'
+0x400b: a9 4d            lda #0x014d                              cycles: ?
+
+  jsr write_uart
+0x400d: 20 32 40         jsr 0x4032                               cycles: ?
+
+  lda.b #'I'
+0x4010: a9 49            lda #0x0149                              cycles: ?
+
+  jsr write_uart
+0x4012: 20 32 40         jsr 0x4032                               cycles: ?
+
+  lda.b #'K'
+0x4015: a9 4b            lda #0x014b                              cycles: ?
+
+  jsr write_uart
+0x4017: 20 32 40         jsr 0x4032                               cycles: ?
+
+  lda.b #'E'
+0x401a: a9 45            lda #0x0145                              cycles: ?
+
+  jsr write_uart
+0x401c: 20 32 40         jsr 0x4032                               cycles: ?
+
+
+  ;; Read from UART if there is data and echo it back.
+  ;; Reading from UART RX (0x800c) clears rx_ready.
+wait_for_uart:
+  lda 0x800d
+0x401f: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_RX_READY
+0x4022: 29 02            and #0x0002                              cycles: ?
+
+  beq wait_for_uart
+0x4024: f0 f9            beq 0x401f (offset=-7)                   cycles: ?
+
+  lda 0x800c
+0x4026: ad 0c 80         lda 0x800c                               cycles: ?
+
+  jsr write_uart
+0x4029: 20 32 40         jsr 0x4032                               cycles: ?
+
+  jmp wait_for_uart
+0x402c: 4c 1f 40         jmp 0x401f                               cycles: ?
+
+
+  nop
+0x402f: ea               nop                                      cycles: ?
+
+  nop
+0x4030: ea               nop                                      cycles: ?
+
+  nop
+0x4031: ea               nop                                      cycles: ?
+
+
+write_uart:
+  sta 0x800b
+0x4032: 8d 0b 80         sta 0x800b                               cycles: ?
+
+write_uart_wait:
+  lda 0x800d
+0x4035: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_TX_BUSY
+0x4038: 29 01            and #0x0001                              cycles: ?
+
+  bne write_uart_wait
+0x403a: d0 f9            bne 0x4035 (offset=-7)                   cycles: ?
+
+  rts
+0x403c: 60               rts                                      cycles: ?
+
+
+data sections:
+4004: 42 fb                                            B.
+

@@ -1,0 +1,1146 @@
+.65832
+
+.include "test/registers.inc"
+.include "lcd/ssd1331.inc"
+
+.org 0x4000
+
+;; Variables memory addresses.
+temp1  equ 12
+temp   equ 16
+
+;; Variables for mandelbrot().
+curr_x equ 20
+curr_y equ 22
+curr_r equ 24
+curr_i equ 26
+color  equ 28
+zr     equ 30
+zi     equ 32
+tr     equ 34
+ti     equ 36
+
+;curr_x equ 20
+;curr_y equ 24
+;curr_r equ 28
+;curr_i equ 32
+;color  equ 36
+;zr     equ 40
+;zi     equ 44
+;tr     equ 48
+;ti     equ 52
+zr2    equ 56
+zi2    equ 60
+
+;; Variables for multiply.
+mul_in_0  equ 80
+mul_in_1  equ 84
+mul_out   equ 88
+
+mul_sign  equ 92
+;four      equ 96
+;one       equ 100
+;zero      equ 104
+;mask_ffff equ 108
+;mask_8000 equ 112
+
+.macro send_command(value)
+  lda.b #value
+  jsr lcd_send_cmd
+.endm
+
+.macro lsr_10
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+
+  lsr
+  lsr
+  lsr
+  lsr
+  lsr
+.endm
+
+.macro square_fixed(var)
+.scope
+  lda var
+  bit.w #0x8000
+  beq not_signed
+  eor.w #0xffff
+  inc
+not_signed:
+  sta mul_in_0
+  sta mul_in_1
+  jsr multiply
+.ends
+.endm
+
+.macro multiply_fixed(var1, var2)
+  lda var1
+  sta mul_in_0
+  lda var2
+  sta mul_in_1
+  jsr multiply_signed
+.endm
+
+start:
+  ;; Take out of emulation mode.
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+
+  ;; Use e16=0, e8=1 so registers are either 8bit/8bit or 32bit/32bit.
+  sec
+0x4002: 38               sec                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+
+  SET_M8_X8
+0x4006: e2 30            sep #0x30                                cycles: ?
+
+
+  ;; Clear LED.
+  lda.b #0
+0x4008: a9 00            lda #0x0000                              cycles: ?
+
+  sta PORT0
+0x400a: 8d 08 80         sta 0x8008                               cycles: ?
+
+
+main:
+  jsr lcd_init
+0x400d: 20 2c 40         jsr 0x402c                               cycles: ?
+
+  jsr lcd_clear
+0x4010: 20 f2 40         jsr 0x40f2                               cycles: ?
+
+while_1:
+  lda.b #1
+0x4013: a9 01            lda #0x0001                              cycles: ?
+
+  bit BUTTON
+0x4015: 2c 00 80         bit 0x8000                               cycles: ?
+
+  bne run
+0x4018: d0 09            bne 0x4023 (offset=9)                    cycles: ?
+
+  jsr delay
+0x401a: 20 8b 42         jsr 0x428b                               cycles: ?
+
+  jsr toggle_led
+0x401d: 20 98 42         jsr 0x4298                               cycles: ?
+
+  jmp while_1
+0x4020: 4c 13 40         jmp 0x4013                               cycles: ?
+
+run:
+  jsr lcd_clear_2
+0x4023: 20 09 41         jsr 0x4109                               cycles: ?
+
+  jsr mandelbrot
+0x4026: 20 89 41         jsr 0x4189                               cycles: ?
+
+  jmp while_1
+0x4029: 4c 13 40         jmp 0x4013                               cycles: ?
+
+
+lcd_init:
+  php
+0x402c: 08               php                                      cycles: ?
+
+  SET_M8_X8
+0x402d: e2 30            sep #0x30                                cycles: ?
+
+
+  lda.b #LCD_CS
+0x402f: a9 04            lda #0x0004                              cycles: ?
+
+  sta PORT1
+0x4031: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  jsr delay
+0x4034: 20 8b 42         jsr 0x428b                               cycles: ?
+
+  lda.b #LCD_RES
+0x4037: a9 01            lda #0x0001                              cycles: ?
+
+  tsb PORT1
+0x4039: 0c 0a 80         tsb 0x800a                               cycles: ?
+
+
+  send_command(SSD1331_DISPLAY_OFF)0x403c: a9 ae            lda #0x01ae                              cycles: ?
+
+0x403e: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_SET_REMAP)0x4041: a9 a0            lda #0x01a0                              cycles: ?
+
+0x4043: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x72)0x4046: a9 72            lda #0x0172                              cycles: ?
+
+0x4048: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_START_LINE)0x404b: a9 a1            lda #0x01a1                              cycles: ?
+
+0x404d: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x00)0x4050: a9 00            lda #0x0100                              cycles: ?
+
+0x4052: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_DISPLAY_OFFSET)0x4055: a9 a2            lda #0x01a2                              cycles: ?
+
+0x4057: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x00)0x405a: a9 00            lda #0x0100                              cycles: ?
+
+0x405c: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_DISPLAY_NORMAL)0x405f: a9 a4            lda #0x01a4                              cycles: ?
+
+0x4061: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_SET_MULTIPLEX)0x4064: a9 a8            lda #0x01a8                              cycles: ?
+
+0x4066: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x3f)0x4069: a9 3f            lda #0x013f                              cycles: ?
+
+0x406b: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_SET_MASTER)0x406e: a9 ad            lda #0x01ad                              cycles: ?
+
+0x4070: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x8e)0x4073: a9 8e            lda #0x018e                              cycles: ?
+
+0x4075: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_POWER_MODE)0x4078: a9 b0            lda #0x01b0                              cycles: ?
+
+0x407a: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_PRECHARGE)0x407d: a9 b1            lda #0x01b1                              cycles: ?
+
+0x407f: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x31)0x4082: a9 31            lda #0x0131                              cycles: ?
+
+0x4084: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_CLOCKDIV)0x4087: a9 b3            lda #0x01b3                              cycles: ?
+
+0x4089: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0xf0)0x408c: a9 f0            lda #0x01f0                              cycles: ?
+
+0x408e: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_PRECHARGE_A)0x4091: a9 8a            lda #0x018a                              cycles: ?
+
+0x4093: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x64)0x4096: a9 64            lda #0x0164                              cycles: ?
+
+0x4098: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_PRECHARGE_B)0x409b: a9 8b            lda #0x018b                              cycles: ?
+
+0x409d: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x78)0x40a0: a9 78            lda #0x0178                              cycles: ?
+
+0x40a2: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_PRECHARGE_C)0x40a5: a9 8c            lda #0x018c                              cycles: ?
+
+0x40a7: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x64)0x40aa: a9 64            lda #0x0164                              cycles: ?
+
+0x40ac: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_PRECHARGE_LEVEL)0x40af: a9 bb            lda #0x01bb                              cycles: ?
+
+0x40b1: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x3a)0x40b4: a9 3a            lda #0x013a                              cycles: ?
+
+0x40b6: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_VCOMH)0x40b9: a9 be            lda #0x01be                              cycles: ?
+
+0x40bb: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x3e)0x40be: a9 3e            lda #0x013e                              cycles: ?
+
+0x40c0: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_MASTER_CURRENT)0x40c3: a9 87            lda #0x0187                              cycles: ?
+
+0x40c5: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x06)0x40c8: a9 06            lda #0x0106                              cycles: ?
+
+0x40ca: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_CONTRAST_A)0x40cd: a9 81            lda #0x0181                              cycles: ?
+
+0x40cf: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x91)0x40d2: a9 91            lda #0x0191                              cycles: ?
+
+0x40d4: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_CONTRAST_B)0x40d7: a9 82            lda #0x0182                              cycles: ?
+
+0x40d9: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x50)0x40dc: a9 50            lda #0x0150                              cycles: ?
+
+0x40de: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_CONTRAST_C)0x40e1: a9 83            lda #0x0183                              cycles: ?
+
+0x40e3: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(0x7d)0x40e6: a9 7d            lda #0x017d                              cycles: ?
+
+0x40e8: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  send_command(SSD1331_DISPLAY_ON)0x40eb: a9 af            lda #0x01af                              cycles: ?
+
+0x40ed: 20 4b 42         jsr 0x424b                               cycles: ?
+
+
+  plp
+0x40f0: 28               plp                                      cycles: ?
+
+  rts
+0x40f1: 60               rts                                      cycles: ?
+
+
+lcd_clear:
+  php
+0x40f2: 08               php                                      cycles: ?
+
+  SET_M8_X32
+0x40f3: e2 20            sep #0x20                                cycles: ?
+
+0x40f5: c2 10            rep #0x10                                cycles: ?
+
+  ;lda.b #SPI_16
+  ;tsb SPI_CTL_0
+  ldx.l #96 * 64 * 2
+0x40f7: a2 00 30 00 00   ldx #0x3000                              cycles: ?
+
+lcd_clear_loop:
+  lda.b #0x0f
+0x40fc: a9 0f            lda #0x000f                              cycles: ?
+
+  sta SPI_TX_0
+0x40fe: 8d 01 80         sta 0x8001                               cycles: ?
+
+  ;sta SPI_TX_0+1
+  jsr lcd_send_data
+0x4101: 20 6b 42         jsr 0x426b                               cycles: ?
+
+  dex
+0x4104: ca               dex                                      cycles: ?
+
+  bne lcd_clear_loop
+0x4105: d0 f5            bne 0x40fc (offset=-11)                  cycles: ?
+
+  ;lda.b #SPI_16
+  ;trb SPI_CTL_0
+  plp
+0x4107: 28               plp                                      cycles: ?
+
+  rts
+0x4108: 60               rts                                      cycles: ?
+
+
+lcd_clear_2:
+  php
+0x4109: 08               php                                      cycles: ?
+
+  SET_M8_X32
+0x410a: e2 20            sep #0x20                                cycles: ?
+
+0x410c: c2 10            rep #0x10                                cycles: ?
+
+  ;lda.b #SPI_16
+  ;tsb SPI_CTL_0
+  ldx.l #96 * 64
+0x410e: a2 00 18 00 00   ldx #0x1800                              cycles: ?
+
+lcd_clear_loop_2:
+  lda.b #0x0f
+0x4113: a9 0f            lda #0x000f                              cycles: ?
+
+  sta SPI_TX_0
+0x4115: 8d 01 80         sta 0x8001                               cycles: ?
+
+  jsr lcd_send_data
+0x4118: 20 6b 42         jsr 0x426b                               cycles: ?
+
+  lda.b #0xf0
+0x411b: a9 f0            lda #0x00f0                              cycles: ?
+
+  sta SPI_TX_0
+0x411d: 8d 01 80         sta 0x8001                               cycles: ?
+
+  jsr lcd_send_data
+0x4120: 20 6b 42         jsr 0x426b                               cycles: ?
+
+  dex
+0x4123: ca               dex                                      cycles: ?
+
+  bne lcd_clear_loop_2
+0x4124: d0 ed            bne 0x4113 (offset=-19)                  cycles: ?
+
+  ;lda.b #SPI_16
+  ;trb SPI_CTL_0
+  plp
+0x4126: 28               plp                                      cycles: ?
+
+  rts
+0x4127: 60               rts                                      cycles: ?
+
+
+;; uint32_t multiply(mul_in_0, mul_in_1) : A;
+multiply:
+  ;lda.w #0
+  ;sta mul_in_0+2
+  ;sta mul_in_1+2
+  stz mul_in_0+2
+0x4128: 64 52            stz 0x52                                 cycles: ?
+
+  stz mul_in_1+2
+0x412a: 64 56            stz 0x56                                 cycles: ?
+
+
+  SET_M32_X32_FULL
+0x412c: 38               sec                                      cycles: ?
+
+0x412d: b8               clv                                      cycles: ?
+
+0x4130: c2 30            rep #0x30                                cycles: ?
+
+  ; Set output to 0, count 16 bits.
+  lda.l #0
+0x4132: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  ldx.l #16
+0x4137: a2 10 00 00 00   ldx #0x0010                              cycles: ?
+
+multiply_repeat:
+  lsr mul_in_1
+0x413c: 46 54            lsr 0x54                                 cycles: ?
+
+  bcc multiply_ignore_bit
+0x413e: 90 03            bcc 0x4143 (offset=3)                    cycles: ?
+
+  clc
+0x4140: 18               clc                                      cycles: ?
+
+  adc mul_in_0
+0x4141: 65 50            adc 0x50                                 cycles: ?
+
+multiply_ignore_bit:
+  asl mul_in_0
+0x4143: 06 50            asl 0x50                                 cycles: ?
+
+  dex
+0x4145: ca               dex                                      cycles: ?
+
+  bne multiply_repeat
+0x4146: d0 f4            bne 0x413c (offset=-12)                  cycles: ?
+
+  lsr_10
+0x4148: 4a               lsr                                      cycles: ?
+
+0x4149: 4a               lsr                                      cycles: ?
+
+0x414a: 4a               lsr                                      cycles: ?
+
+0x414b: 4a               lsr                                      cycles: ?
+
+0x414c: 4a               lsr                                      cycles: ?
+
+0x414d: 4a               lsr                                      cycles: ?
+
+0x414e: 4a               lsr                                      cycles: ?
+
+0x414f: 4a               lsr                                      cycles: ?
+
+0x4150: 4a               lsr                                      cycles: ?
+
+0x4151: 4a               lsr                                      cycles: ?
+
+  SET_M16_X32_FULL
+0x4152: 18               clc                                      cycles: ?
+
+0x4153: b8               clv                                      cycles: ?
+
+0x4156: c2 30            rep #0x30                                cycles: ?
+
+  rts
+0x4158: 60               rts                                      cycles: ?
+
+
+;; This is only 16x16=16.
+multiply_signed:
+  ;; Keep track of sign bits
+  ;lda.w #0
+  ;sta mul_sign
+  stz mul_sign
+0x4159: 64 5c            stz 0x5c                                 cycles: ?
+
+  lda.w #0x8000
+0x415b: a9 00 80         lda #0x8000                              cycles: ?
+
+  bit mul_in_0
+0x415e: 24 50            bit 0x50                                 cycles: ?
+
+  beq multiply_signed_var0_positive
+0x4160: f0 0a            beq 0x416c (offset=10)                   cycles: ?
+
+  inc mul_sign
+0x4162: e6 5c            inc 0x5c                                 cycles: ?
+
+  lda mul_in_0
+0x4164: a5 50            lda 0x50                                 cycles: ?
+
+  eor.w #0xffff
+0x4166: 49 ff ff         eor #0xffff                              cycles: ?
+
+  inc
+0x4169: 1a               inc                                      cycles: ?
+
+  sta mul_in_0
+0x416a: 85 50            sta 0x50                                 cycles: ?
+
+multiply_signed_var0_positive:
+  lda.w #0x8000
+0x416c: a9 00 80         lda #0x8000                              cycles: ?
+
+  bit mul_in_1
+0x416f: 24 54            bit 0x54                                 cycles: ?
+
+  beq multiply_signed_var1_positive
+0x4171: f0 0a            beq 0x417d (offset=10)                   cycles: ?
+
+  inc mul_sign
+0x4173: e6 5c            inc 0x5c                                 cycles: ?
+
+  lda mul_in_1
+0x4175: a5 54            lda 0x54                                 cycles: ?
+
+  eor.w #0xffff
+0x4177: 49 ff ff         eor #0xffff                              cycles: ?
+
+  inc
+0x417a: 1a               inc                                      cycles: ?
+
+  sta mul_in_1
+0x417b: 85 54            sta 0x54                                 cycles: ?
+
+multiply_signed_var1_positive:
+  jsr multiply
+0x417d: 20 28 41         jsr 0x4128                               cycles: ?
+
+  lsr mul_sign
+0x4180: 46 5c            lsr 0x5c                                 cycles: ?
+
+  bcc multiply_signed_not_neg
+0x4182: 90 04            bcc 0x4188 (offset=4)                    cycles: ?
+
+  eor.w #0xffff
+0x4184: 49 ff ff         eor #0xffff                              cycles: ?
+
+  inc
+0x4187: 1a               inc                                      cycles: ?
+
+multiply_signed_not_neg:
+  rts
+0x4188: 60               rts                                      cycles: ?
+
+
+;shift_right_10:
+;  ldx.l #10
+;shift_right_10_loop:
+;  ;clc
+;  lsr mul_out
+;  dex
+;  bne shift_right_10_loop
+;  rts
+
+mandelbrot:
+  ;; final int DEC_PLACE = 10;
+  ;; final int r0 = (-2 << DEC_PLACE);
+  ;; final int i0 = (-1 << DEC_PLACE);
+  ;; final int r1 = (1 << DEC_PLACE);
+  ;; final int i1 = (1 << DEC_PLACE);
+  ;; final int dx = (r1 - r0) / 96; (0x0020)
+  ;; final int dy = (i1 - i0) / 64; (0x0020)
+
+  php
+0x4189: 08               php                                      cycles: ?
+
+
+  ;; Set SPI to 16 bit.
+  ;SET_M8_X8
+  ;lda.b #SPI_16
+  ;tsb SPI_CTL_0
+
+  ;SET_M32_X32
+  ;stz zr
+  ;stz zi
+
+  SET_M16_X32_FULL
+0x418a: 18               clc                                      cycles: ?
+
+0x418b: b8               clv                                      cycles: ?
+
+0x418e: c2 30            rep #0x30                                cycles: ?
+
+
+  ;; for (y = 0; y < 64; y++)
+  lda.w #64
+0x4190: a9 40 00         lda #0x0040                              cycles: ?
+
+  sta curr_y
+0x4193: 85 16            sta 0x16                                 cycles: ?
+
+  ;; int i = -1 << 10;
+  lda.w #0xfc00
+0x4195: a9 00 fc         lda #0xfc00                              cycles: ?
+
+  sta curr_i
+0x4198: 85 1a            sta 0x1a                                 cycles: ?
+
+mandelbrot_for_y:
+  ;; for (x = 0; x < 96; x++)
+  lda.w #96
+0x419a: a9 60 00         lda #0x0060                              cycles: ?
+
+  sta curr_x
+0x419d: 85 14            sta 0x14                                 cycles: ?
+
+  ;; int r = -2 << 10;
+  lda.w #0xf800
+0x419f: a9 00 f8         lda #0xf800                              cycles: ?
+
+  sta curr_r
+0x41a2: 85 18            sta 0x18                                 cycles: ?
+
+mandelbrot_for_x:
+  ;; zr = r;
+  ;; zi = i;
+  lda curr_r
+0x41a4: a5 18            lda 0x18                                 cycles: ?
+
+  sta zr
+0x41a6: 85 1e            sta 0x1e                                 cycles: ?
+
+  lda curr_i
+0x41a8: a5 1a            lda 0x1a                                 cycles: ?
+
+  sta zi
+0x41aa: 85 20            sta 0x20                                 cycles: ?
+
+
+  ;; for (int count = 0; count < 15; count++)
+  lda.w #15
+0x41ac: a9 0f 00         lda #0x000f                              cycles: ?
+
+  sta color
+0x41af: 85 1c            sta 0x1c                                 cycles: ?
+
+mandelbrot_for_count:
+  ;; zr2 = (zr * zr) >> DEC_PLACE;
+  square_fixed(zr)0x41b1: a5 1e            lda 0x1e                                 cycles: ?
+
+0x41b3: 89 00 80         bit #0x8000                              cycles: ?
+
+0x41b6: f0 04            beq 0x41bc (offset=4)                    cycles: ?
+
+0x41b8: 49 ff ff         eor #0xffff                              cycles: ?
+
+0x41bb: 1a               inc                                      cycles: ?
+
+0x41bc: 85 50            sta 0x50                                 cycles: ?
+
+0x41be: 85 54            sta 0x54                                 cycles: ?
+
+0x41c0: 20 28 41         jsr 0x4128                               cycles: ?
+
+
+  sta zr2
+0x41c3: 85 38            sta 0x38                                 cycles: ?
+
+
+  ;; zi2 = (zi * zi) >> DEC_PLACE;
+  square_fixed(zi)0x41c5: a5 20            lda 0x20                                 cycles: ?
+
+0x41c7: 89 00 80         bit #0x8000                              cycles: ?
+
+0x41ca: f0 04            beq 0x41d0 (offset=4)                    cycles: ?
+
+0x41cc: 49 ff ff         eor #0xffff                              cycles: ?
+
+0x41cf: 1a               inc                                      cycles: ?
+
+0x41d0: 85 50            sta 0x50                                 cycles: ?
+
+0x41d2: 85 54            sta 0x54                                 cycles: ?
+
+0x41d4: 20 28 41         jsr 0x4128                               cycles: ?
+
+
+  sta zi2
+0x41d7: 85 3c            sta 0x3c                                 cycles: ?
+
+
+  ;; if (zr2 + zi2 > (4 << DEC_PLACE)) { break; }
+  ;; cmp does: 4 - (zr2 + zi2).. if it's positive it's bigger than 4.
+  lda zi2
+0x41d9: a5 3c            lda 0x3c                                 cycles: ?
+
+  clc
+0x41db: 18               clc                                      cycles: ?
+
+  adc zr2
+0x41dc: 65 38            adc 0x38                                 cycles: ?
+
+
+  cmp.w #(4 << 10)
+0x41de: c9 00 10         cmp #0x1000                              cycles: ?
+
+
+  ;; push flags (1 byte) change M mode to 8 bits, pull A, change M back
+  ;; to 16 bit mode. This is a signed greater than / equal comparison.
+  ;php
+  ;sep #0x20
+  ;pla
+  ;rep #0x20
+  ;and.w #0xc0
+  ;beq mandelbrot_stop
+  ;cmp.w #0xc0
+  ;beq mandelbrot_stop
+
+  ;; Branch positive is an unsigned comparison. Since both numbers are
+  ;; positive anyway, unsigned should be fine.
+  bpl mandelbrot_stop
+0x41e1: 10 2a            bpl 0x420d (offset=42)                   cycles: ?
+
+;php
+;sep #0x20
+;pla
+;rep #0x20
+;lda zi
+;brk
+
+  ;; tr = zr2 - zi2;
+  lda zr2
+0x41e3: a5 38            lda 0x38                                 cycles: ?
+
+  sec
+0x41e5: 38               sec                                      cycles: ?
+
+  sbc zi2
+0x41e6: e5 3c            sbc 0x3c                                 cycles: ?
+
+  sta tr
+0x41e8: 85 22            sta 0x22                                 cycles: ?
+
+
+  ;; ti = ((zr * zi) >> DEC_PLACE) << 1;
+  multiply_fixed(zr, zi)0x41ea: a5 1e            lda 0x1e                                 cycles: ?
+
+0x41ec: 85 50            sta 0x50                                 cycles: ?
+
+0x41ee: a5 20            lda 0x20                                 cycles: ?
+
+0x41f0: 85 54            sta 0x54                                 cycles: ?
+
+0x41f2: 20 59 41         jsr 0x4159                               cycles: ?
+
+
+  asl
+0x41f5: 0a               asl                                      cycles: ?
+
+  sta ti
+0x41f6: 85 24            sta 0x24                                 cycles: ?
+
+
+  ;; zr = tr + curr_r;
+  lda tr
+0x41f8: a5 22            lda 0x22                                 cycles: ?
+
+  clc
+0x41fa: 18               clc                                      cycles: ?
+
+  adc curr_r
+0x41fb: 65 18            adc 0x18                                 cycles: ?
+
+  sta zr
+0x41fd: 85 1e            sta 0x1e                                 cycles: ?
+
+
+;lda zi
+;brk
+
+  ;; zi = ti + curr_i;
+  lda ti
+0x41ff: a5 24            lda 0x24                                 cycles: ?
+
+  clc
+0x4201: 18               clc                                      cycles: ?
+
+  adc curr_i
+0x4202: 65 1a            adc 0x1a                                 cycles: ?
+
+  sta zi
+0x4204: 85 20            sta 0x20                                 cycles: ?
+
+
+  dec color
+0x4206: c6 1c            dec 0x1c                                 cycles: ?
+
+  beq mandelbrot_stop
+0x4208: f0 03            beq 0x420d (offset=3)                    cycles: ?
+
+  jmp mandelbrot_for_count
+0x420a: 4c b1 41         jmp 0x41b1                               cycles: ?
+
+mandelbrot_stop:
+
+  asl color
+0x420d: 06 1c            asl 0x1c                                 cycles: ?
+
+  asl color
+0x420f: 06 1c            asl 0x1c                                 cycles: ?
+
+
+  SET_M8_X8
+0x4211: e2 30            sep #0x30                                cycles: ?
+
+  ldx color
+0x4213: a6 1c            ldx 0x1c                                 cycles: ?
+
+
+  lda colors+1,x
+0x4215: bd a6 42         lda 0x42a6,x                             cycles: ?
+
+  sta SPI_TX_0
+0x4218: 8d 01 80         sta 0x8001                               cycles: ?
+
+  jsr lcd_send_data
+0x421b: 20 6b 42         jsr 0x426b                               cycles: ?
+
+  lda colors+0,x
+0x421e: bd a5 42         lda 0x42a5,x                             cycles: ?
+
+  sta SPI_TX_0
+0x4221: 8d 01 80         sta 0x8001                               cycles: ?
+
+  jsr lcd_send_data
+0x4224: 20 6b 42         jsr 0x426b                               cycles: ?
+
+
+  SET_M16_X32
+0x4227: c2 30            rep #0x30                                cycles: ?
+
+
+  ;; r += dx;
+  lda curr_r
+0x4229: a5 18            lda 0x18                                 cycles: ?
+
+  clc
+0x422b: 18               clc                                      cycles: ?
+
+  adc.w #0x0020
+0x422c: 69 20 00         adc #0x0020                              cycles: ?
+
+  sta curr_r
+0x422f: 85 18            sta 0x18                                 cycles: ?
+
+  dec curr_x
+0x4231: c6 14            dec 0x14                                 cycles: ?
+
+  beq mandelbrot_for_x_exit
+0x4233: f0 03            beq 0x4238 (offset=3)                    cycles: ?
+
+  jmp mandelbrot_for_x
+0x4235: 4c a4 41         jmp 0x41a4                               cycles: ?
+
+mandelbrot_for_x_exit:
+
+;lda curr_r
+;brk
+
+  ;; i += dy;
+  lda curr_i
+0x4238: a5 1a            lda 0x1a                                 cycles: ?
+
+  clc
+0x423a: 18               clc                                      cycles: ?
+
+  adc.w #0x0020
+0x423b: 69 20 00         adc #0x0020                              cycles: ?
+
+  sta curr_i
+0x423e: 85 1a            sta 0x1a                                 cycles: ?
+
+  dec curr_y
+0x4240: c6 16            dec 0x16                                 cycles: ?
+
+  beq mandelbrot_for_y_exit
+0x4242: f0 03            beq 0x4247 (offset=3)                    cycles: ?
+
+  jmp mandelbrot_for_y
+0x4244: 4c 9a 41         jmp 0x419a                               cycles: ?
+
+mandelbrot_for_y_exit:
+
+;lda curr_i
+;brk
+
+  SET_M8_X8
+0x4247: e2 30            sep #0x30                                cycles: ?
+
+  ;lda.b #SPI_16
+  ;trb SPI_CTL_0
+
+  plp
+0x4249: 28               plp                                      cycles: ?
+
+  rts
+0x424a: 60               rts                                      cycles: ?
+
+
+;; lcd_send_cmd(A)
+lcd_send_cmd:
+  php
+0x424b: 08               php                                      cycles: ?
+
+  pha
+0x424c: 48               pha                                      cycles: ?
+
+  SET_M8_X8
+0x424d: e2 30            sep #0x30                                cycles: ?
+
+  lda.b #LCD_DC|LCD_CS
+0x424f: a9 06            lda #0x0006                              cycles: ?
+
+  trb PORT1
+0x4251: 1c 0a 80         trb 0x800a                               cycles: ?
+
+
+  pla
+0x4254: 68               pla                                      cycles: ?
+
+  sta SPI_TX_0
+0x4255: 8d 01 80         sta 0x8001                               cycles: ?
+
+
+  lda.b #SPI_START
+0x4258: a9 02            lda #0x0002                              cycles: ?
+
+  tsb SPI_CTL_0
+0x425a: 0c 03 80         tsb 0x8003                               cycles: ?
+
+lcd_send_cmd_wait:
+  lda.b #SPI_BUSY
+0x425d: a9 01            lda #0x0001                              cycles: ?
+
+  bit SPI_CTL_0
+0x425f: 2c 03 80         bit 0x8003                               cycles: ?
+
+  bne lcd_send_cmd_wait
+0x4262: d0 f9            bne 0x425d (offset=-7)                   cycles: ?
+
+
+  lda.b #LCD_CS
+0x4264: a9 04            lda #0x0004                              cycles: ?
+
+  tsb PORT1
+0x4266: 0c 0a 80         tsb 0x800a                               cycles: ?
+
+  plp
+0x4269: 28               plp                                      cycles: ?
+
+  rts
+0x426a: 60               rts                                      cycles: ?
+
+
+;; lcd_send_data()
+lcd_send_data:
+  php
+0x426b: 08               php                                      cycles: ?
+
+  ;; Only A gets 8 bits. SET_M8_X8 would cut X, the counter of the clear loops.
+  sep #0x20
+0x426c: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #LCD_DC
+0x426e: a9 02            lda #0x0002                              cycles: ?
+
+  tsb PORT1
+0x4270: 0c 0a 80         tsb 0x800a                               cycles: ?
+
+  lda.b #LCD_CS
+0x4273: a9 04            lda #0x0004                              cycles: ?
+
+  trb PORT1
+0x4275: 1c 0a 80         trb 0x800a                               cycles: ?
+
+  lda.b #SPI_START
+0x4278: a9 02            lda #0x0002                              cycles: ?
+
+  tsb SPI_CTL_0
+0x427a: 0c 03 80         tsb 0x8003                               cycles: ?
+
+lcd_send_data_wait:
+  lda.b #SPI_BUSY
+0x427d: a9 01            lda #0x0001                              cycles: ?
+
+  bit SPI_CTL_0
+0x427f: 2c 03 80         bit 0x8003                               cycles: ?
+
+  bne lcd_send_data_wait
+0x4282: d0 f9            bne 0x427d (offset=-7)                   cycles: ?
+
+  lda.b #LCD_CS
+0x4284: a9 04            lda #0x0004                              cycles: ?
+
+  tsb PORT1
+0x4286: 0c 0a 80         tsb 0x800a                               cycles: ?
+
+  plp
+0x4289: 28               plp                                      cycles: ?
+
+  rts
+0x428a: 60               rts                                      cycles: ?
+
+
+delay:
+  php
+0x428b: 08               php                                      cycles: ?
+
+  SET_M32_X32
+0x428c: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x0002_0000
+0x428e: a2 00 00 02 00   ldx #0x0000                              cycles: ?
+
+delay_loop:
+  dex
+0x4293: ca               dex                                      cycles: ?
+
+  bne delay_loop
+0x4294: d0 fd            bne 0x4293 (offset=-3)                   cycles: ?
+
+  plp
+0x4296: 28               plp                                      cycles: ?
+
+  rts
+0x4297: 60               rts                                      cycles: ?
+
+
+toggle_led:
+  php
+0x4298: 08               php                                      cycles: ?
+
+  SET_M8_X8
+0x4299: e2 30            sep #0x30                                cycles: ?
+
+  lda PORT0
+0x429b: ad 08 80         lda 0x8008                               cycles: ?
+
+  eor.b #1
+0x429e: 49 01            eor #0x0001                              cycles: ?
+
+  sta PORT0
+0x42a0: 8d 08 80         sta 0x8008                               cycles: ?
+
+  plp
+0x42a3: 28               plp                                      cycles: ?
+
+  rts
+0x42a4: 60               rts                                      cycles: ?
+
+
+colors:
+  .dc32 0x0000
+  .dc32 0x000c
+  .dc32 0x0013
+  .dc32 0x0015
+  .dc32 0x0195
+  .dc32 0x0335
+  .dc32 0x04d5
+  .dc32 0x34c0
+  .dc32 0x64c0
+  .dc32 0x9cc0
+  .dc32 0x6320
+  .dc32 0xa980
+  .dc32 0xaaa0
+  .dc32 0xcaa0
+  .dc32 0xe980
+  .dc32 0xf800
+
+data sections:
+4004: 42 fb                                            B.
+412e: 42 fb                                            B.
+4154: 42 fb                                            B.
+418c: 42 fb                                            B.
+42a5: 00 00 00 00 0c 00 00 00 13 00 00 00 15 00 00 00  ................
+42b5: 95 01 00 00 35 03 00 00 d5 04 00 00 c0 34 00 00  ....5........4..
+42c5: c0 64 00 00 c0 9c 00 00 20 63 00 00 80 a9 00 00  .d...... c......
+42d5: a0 aa 00 00 a0 ca 00 00 80 e9 00 00 00 f8 00 00  ................
+

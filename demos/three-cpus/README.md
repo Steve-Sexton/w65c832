@@ -108,5 +108,6 @@ It needs no board. It needs Verilator, g++ and naken_asm, as the runners in `tan
 | File | What it is |
 |---|---|
 | [`three_cpus.asm`](three_cpus.asm) | The program: the tables, the three tasks, the kernel, the drawing |
+| [`three_cpus.hex`](three_cpus.hex), [`three_cpus.lst`](three_cpus.lst) | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | [`check.py`](check.py) | The test: the model, all jobs, the planted defects. Exit code 0 only if all is right |
 | [`bench.cpp`](bench.cpp) | Part of the test: runs the CPU in Verilator, makes S1 and S2 at given clocks, compares the registers |

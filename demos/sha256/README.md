@@ -115,4 +115,5 @@ from `hashlib` of Python. Before the reset, the test fills the 8 KB RAM with ran
 |---|---|
 | `README.md` | This page |
 | `sha256.asm` | The program. Its first lines have the tricks and the memory map |
+| `sha256.hex`, `sha256.lst` | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | `check.py` | The test. Exit code 0 only if all is right |

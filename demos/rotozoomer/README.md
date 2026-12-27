@@ -133,6 +133,7 @@ not set.
 |---|---|
 | `README.md` | This page |
 | `rotozoomer.asm` | The program. Its first lines have the memory map |
+| `rotozoomer.hex`, `rotozoomer.lst` | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | `texture.inc` | The texture: 256 x 64 pixels, one byte each. Made by `make_tables.py` |
 | `tables.inc` | Sine and zoom tables. Made by `make_tables.py` |
 | `make_tables.py` | Draws the texture and calculates the tables. `python -B make_tables.py` writes both files. With a file name, it also saves the texture as a PPM picture |

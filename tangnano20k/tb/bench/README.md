@@ -20,3 +20,4 @@ Run `python tb/bench/run.py` from `tangnano20k`. See [testing.md](../../../docs/
 | [`sd_write.asm`](sd_write.asm) | Writes to the card area (they change nothing) |
 | [`sd_calls.asm`](sd_calls.asm) | Code on the card in 3 sectors |
 | [`sd_near.asm`](sd_near.asm) | Code on the card that reads a table. `run.py` also makes `sd_far` from it |
+| `<name>.hex`, `<name>.lst` | For each `.asm` here: the output of naken_asm. The machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tools/assemble.py) |

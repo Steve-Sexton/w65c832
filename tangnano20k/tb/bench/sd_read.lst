@@ -1,0 +1,127 @@
+;; Reads 8 KB of data straight from the card: a sum of 16 bit words, and then a block move
+;; of 2 KB from the card to RAM, 4 times.
+.65832
+.include "bench.inc"
+.org 0x4000
+  begin
+0x4000: 18               clc                                      cycles: ?
+
+0x4001: fb               xce                                      cycles: ?
+
+0x4002: e2 30            sep #0x30                                cycles: ?
+
+0x4004: a9 01            lda #0x0001                              cycles: ?
+
+0x4006: 8d 3f 80         sta 0x803f                               cycles: ?
+
+  rep #0x30
+0x4009: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #0
+0x400b: a9 00 00         lda #0x0000                              cycles: ?
+
+  tax
+0x400e: aa               tax                                      cycles: ?
+
+add:
+  clc
+0x400f: 18               clc                                      cycles: ?
+
+  adc 0x010000,x
+0x4010: 7f 00 00 01      adc 0x010000,x                           cycles: ?
+
+  inx
+0x4014: e8               inx                                      cycles: ?
+
+  inx
+0x4015: e8               inx                                      cycles: ?
+
+  cpx.w #0x2000
+0x4016: e0 00 20         cpx #0x2000                              cycles: ?
+
+  bne add
+0x4019: d0 f4            bne 0x400f (offset=-12)                  cycles: ?
+
+  result
+0x401b: e2 20            sep #0x20                                cycles: ?
+
+0x401d: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4020: eb               xba                                      cycles: ?
+
+0x4021: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4024: c2 20            rep #0x20                                cycles: ?
+
+  ldx.w #0x2000
+0x4026: a2 00 20         ldx #0x2000                              cycles: ?
+
+copy:
+  lda.w #0x07ff
+0x4029: a9 ff 07         lda #0x07ff                              cycles: ?
+
+  ldy.w #0x0400
+0x402c: a0 00 04         ldy #0x0400                              cycles: ?
+
+  mvn 0x01, 0x00
+0x402f: 54 00 01         mvn 0x01,0x00                            cycles: ?
+
+  phk
+0x4032: 4b               phk                                      cycles: ?
+
+  plb
+0x4033: ab               plb                                      cycles: ?
+
+  cpx.w #0x4000
+0x4034: e0 00 40         cpx #0x4000                              cycles: ?
+
+  bne copy
+0x4037: d0 f0            bne 0x4029 (offset=-16)                  cycles: ?
+
+  lda.w #0
+0x4039: a9 00 00         lda #0x0000                              cycles: ?
+
+  ldx.w #0
+0x403c: a2 00 00         ldx #0x0000                              cycles: ?
+
+sum:
+  clc
+0x403f: 18               clc                                      cycles: ?
+
+  adc 0x0400,x
+0x4040: 7d 00 04         adc 0x0400,x                             cycles: ?
+
+  inx
+0x4043: e8               inx                                      cycles: ?
+
+  inx
+0x4044: e8               inx                                      cycles: ?
+
+  cpx.w #0x0800
+0x4045: e0 00 08         cpx #0x0800                              cycles: ?
+
+  bne sum
+0x4048: d0 f5            bne 0x403f (offset=-11)                  cycles: ?
+
+  result
+0x404a: e2 20            sep #0x20                                cycles: ?
+
+0x404c: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x404f: eb               xba                                      cycles: ?
+
+0x4050: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4053: c2 20            rep #0x20                                cycles: ?
+
+  finish
+0x4055: e2 20            sep #0x20                                cycles: ?
+
+0x4057: a9 02            lda #0x0002                              cycles: ?
+
+0x4059: 8d 3f 80         sta 0x803f                               cycles: ?
+
+0x405c: 4c 5c 40         jmp 0x405c                               cycles: ?
+
+data sections:
+

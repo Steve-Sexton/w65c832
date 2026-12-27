@@ -1,0 +1,1777 @@
+;; Fibonacci numbers up to 576 digits, for page 2 of the monitor design.
+;;
+;; Each number is the sum of the two numbers before it. The program adds in decimal mode: one
+;; ADC with a 32 bit A adds 8 decimal digits. So the digits go to the screen as they are, with
+;; no conversion, no multiplier and no division.
+;;
+;; The loop at add_32 adds 576 digits. INX and DEY do not change the carry, so the carry of one
+;; ADC goes to the next ADC with no more work.
+;;
+;; S1 (IRQ): stop, and go on. S2 (NMI): other colors on the color LCD.
+;;
+;; Memory:
+;;   0x0010  variables, see below
+;;   0x0200  number A, 288 bytes, 2 digits in each byte, the last digits first
+;;   0x0400  number B
+;;   0x0600  the colors of the digits 0 to 9 and of an empty place
+;;   0x0700  the digits of the present number, one in each byte, the first digit first
+;;   0x4000  this program
+
+.65832
+
+SPI_TX_0  equ 0x8001
+SPI_CTL_0 equ 0x8003
+SPI_DIV_0 equ 0x8005
+PORT1     equ 0x800a     ; bit 0 LCD reset (0 = reset), bit 1 D/C, bit 2 CS (0 = on)
+UART_TX   equ 0x800b
+UART_CTL  equ 0x800d
+SPI_TX_1  equ 0x800e
+SPI_CTL_1 equ 0x8010
+SPI_CS_1  equ 0x8011
+SPI_DIV_1 equ 0x8012
+
+;; Variables, 32 bits each, direct page. D is always 0. check.py reads and writes them.
+HOLD    equ 0x10         ; + 1 for each press of S1. Odd = stop
+COLORS  equ 0x14         ; + 1 for each press of S2
+NEWEST  equ 0x18         ; the address of the present number: A or B
+INDEX   equ 0x1c         ; the present number is F(INDEX). Decimal
+PAGE    equ 0x20         ; the number of full lines on the next page, x 4
+WAIT    equ 0x24         ; pictures until the program goes on
+TEMP    equ 0x28
+SEEN    equ 0x2c         ; not 0 after the first digit that is not 0
+CELLS   equ 0x30         ; first digit of a line of the color LCD
+CELLS_END equ 0x34
+REPEAT  equ 0x38
+LANE    equ 0x3c         ; 0, 4, 8: 8, 16, 32 bits
+STEPS   equ 0x40         ; additions that are left
+MARK    equ 0x44         ; additions until the next mark of the bar
+
+A_NUMBER equ 0x0200
+B_NUMBER equ 0x0400
+OTHER   equ 0x0600       ; A_NUMBER xor B_NUMBER
+SIZE    equ 288          ; bytes of a number
+palette equ 0x0600
+digits  equ 0x0700
+COUNT   equ 576          ; digits of a number
+EMPTY   equ 10           ; a place before the first digit
+
+INTRO_WAIT equ 400       ; pictures. One picture needs 0.012 s
+PAGE_WAIT  equ 700
+RACE_WAIT  equ 900
+ADDITIONS  equ 2756      ; from F(1) to F(2757)
+LINES      equ 8         ; full lines of the last number
+
+.org 0x4000
+  jmp begin
+0x4000: 4c ca 44         jmp 0x44ca                               cycles: ?
+
+
+;; Tables and data are before the code that reads them (docs/naken-asm.md).
+
+;; Set up the LCD, with one byte for each pixel (remap 0x32).
+lcd_setup:
+  .db 0xae, 0xa0, 0x32, 0xa1, 0x00, 0xa2, 0x00, 0xa4, 0xa8, 0x3f, 0xad, 0x8e, 0xb0, 0x0b
+  .db 0xb1, 0x31, 0xb3, 0xf0, 0x8a, 0x64, 0x8b, 0x78, 0x8c, 0x64, 0xbb, 0x3a, 0xbe, 0x3e
+  .db 0x87, 0x06, 0x81, 0x91, 0x82, 0x50, 0x83, 0x7d, 0xaf
+lcd_setup_end:
+
+;; 96 x 54 pixels in the middle: 18 lines of 32 digits, 3 x 3 pixels for each digit.
+lcd_window:
+  .db 0x15, 0, 95, 0x75, 5, 58
+lcd_window_end:
+
+;; RRRGGGBB for the digits 0 to 9 and for an empty place. Bit 17 starts the SPI port.
+colors:
+  .dc32 0x20049, 0x20003, 0x20013, 0x2001f, 0x2001c, 0x200fc, 0x200f0, 0x200e0, 0x200e3, 0x200ff, 0x20000
+  .dc32 0x20020, 0x20040, 0x20080, 0x200c0, 0x200e4, 0x200ec, 0x200f4, 0x200fc, 0x200fe, 0x200ff, 0x20000
+  .dc32 0x20004, 0x20008, 0x2000c, 0x20010, 0x20014, 0x20018, 0x2001c, 0x2005d, 0x2009e, 0x200ff, 0x20000
+  .dc32 0x20001, 0x20002, 0x20003, 0x20007, 0x2000b, 0x2000f, 0x20013, 0x20017, 0x2001f, 0x200ff, 0x20000
+COLOR_SET equ 44
+
+;; F(n) is the last number with 72, 144, ... 576 digits.
+page_ends:
+  .dc32 0x0346, 0x0690, 0x1035, 0x1379, 0x1724, 0x2068, 0x2413, 0x2757
+
+page_digits:
+  .dc32 0x072, 0x144, 0x216, 0x288, 0x360, 0x432, 0x504, 0x576
+
+;; The clocks are measured in the simulation. check.py measures them again.
+lcd_text:
+  .db "|-"
+  .db "576 + 576 DIGITS:   "
+  .db " 8 bit: 15586 clocks"
+  .db "16 bit:  9538 clocks"
+  .db "32 bit:  6514 clocks", 0
+
+intro_text:
+  .db 13, 10, 12
+  .db "W65C832: a 6502 with 32 bit registers. One ADC adds 8 decimal digits.", 13, 10
+  .db "Fibonacci: each number is the sum of the two numbers before it.", 13, 10
+  .db "COLOR LCD: each square is one digit.   S1: stop / go on   S2: other colors", 13, 10, 0
+page_text:
+  .db 13, 10, 12, 0
+number_text:
+  .db "Fibonacci number ", 0
+digits_text:
+  .db ": ", 0
+adc_text:
+  .db " digits. One 32 bit ADC adds 8 of them at a time.", 0
+new_line:
+  .db 13, 10, 0
+mark_text:
+  .db "#", 0
+
+race_text:
+  .db 13, 10, 12
+  .db "The same CPU adds with 8, 16 and 32 bits, live. Shorter is faster.", 13, 10
+  .db "Each bar: 2756 additions of 576 digits. Each # is 0.04 s.", 13, 10, 10, 0
+lane_text_8:
+  .db " 8 bit ADC ", 0
+lane_text_16:
+  .db 13, 10, "16 bit ADC ", 0
+lane_text_32:
+  .db 13, 10, "32 bit ADC ", 0
+result_8:
+  .db " 15586 clocks", 0
+result_16:
+  .db " 9538 clocks", 0
+result_32:
+  .db " 6514 clocks", 13, 10, 10
+  .db "Clocks for one addition of 576 digits. All bars calculate the same number.", 0
+
+;; For each lane.
+lane_texts:
+  .dc32 lane_text_8, lane_text_16, lane_text_32
+results:
+  .dc32 result_8, result_16, result_32
+marks:                   ; additions for each # of the bar: 0.04 s
+  .dc32 69, 111, 159
+adders:                  ; for jsr (adders,x), X = 0, 4, 8
+  .dw add_8, 0, add_16, 0, add_32, 0
+
+;; ---- The addition ----
+
+;; One step: the older number = the older number + the newer number. The size of A gives the
+;; number of digits. INX and DEY keep the carry for the next step.
+.macro ADD_STEP(older, newer)
+  lda older,x
+  adc newer,x
+  sta older,x
+.endm
+
+;; The sum goes to the place of the older number, so nothing is copied. Each routine has one
+;; loop for A = A + B and one for B = B + A. They start with a 32 bit A.
+;; 8 digits in each step, 72 steps.
+add_32:
+  jsr exchange
+0x43ea: 20 bb 44         jsr 0x44bb                               cycles: ?
+
+  bne add_32_b
+0x43ed: d0 1e            bne 0x440d (offset=30)                   cycles: ?
+
+add_32_start:
+  sed                    ; decimal mode
+0x43ef: f8               sed                                      cycles: ?
+
+  clc
+0x43f0: 18               clc                                      cycles: ?
+
+  ldx.l #0
+0x43f1: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #SIZE/4
+0x43f6: a0 48 00 00 00   ldy #0x0048                              cycles: ?
+
+add_32_loop_a:
+  ADD_STEP(A_NUMBER, B_NUMBER)0x43fb: bd 00 02         lda 0x0200,x                             cycles: ?
+
+0x43fe: 7d 00 04         adc 0x0400,x                             cycles: ?
+
+0x4401: 9d 00 02         sta 0x0200,x                             cycles: ?
+
+
+  inx
+0x4404: e8               inx                                      cycles: ?
+
+  inx
+0x4405: e8               inx                                      cycles: ?
+
+  inx
+0x4406: e8               inx                                      cycles: ?
+
+  inx
+0x4407: e8               inx                                      cycles: ?
+
+  dey
+0x4408: 88               dey                                      cycles: ?
+
+  bne add_32_loop_a
+0x4409: d0 f0            bne 0x43fb (offset=-16)                  cycles: ?
+
+add_32_end:
+  cld
+0x440b: d8               cld                                      cycles: ?
+
+  rts
+0x440c: 60               rts                                      cycles: ?
+
+add_32_b:
+add_32_start_b:
+  sed                    ; decimal mode
+0x440d: f8               sed                                      cycles: ?
+
+  clc
+0x440e: 18               clc                                      cycles: ?
+
+  ldx.l #0
+0x440f: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #SIZE/4
+0x4414: a0 48 00 00 00   ldy #0x0048                              cycles: ?
+
+add_32_loop_b:
+  ADD_STEP(B_NUMBER, A_NUMBER)0x4419: bd 00 04         lda 0x0400,x                             cycles: ?
+
+0x441c: 7d 00 02         adc 0x0200,x                             cycles: ?
+
+0x441f: 9d 00 04         sta 0x0400,x                             cycles: ?
+
+
+  inx
+0x4422: e8               inx                                      cycles: ?
+
+  inx
+0x4423: e8               inx                                      cycles: ?
+
+  inx
+0x4424: e8               inx                                      cycles: ?
+
+  inx
+0x4425: e8               inx                                      cycles: ?
+
+  dey
+0x4426: 88               dey                                      cycles: ?
+
+  bne add_32_loop_b
+0x4427: d0 f0            bne 0x4419 (offset=-16)                  cycles: ?
+
+add_32_end_b:
+  cld
+0x4429: d8               cld                                      cycles: ?
+
+  rts
+0x442a: 60               rts                                      cycles: ?
+
+
+;; 4 digits in each step, 144 steps.
+add_16:
+  jsr exchange
+0x442b: 20 bb 44         jsr 0x44bb                               cycles: ?
+
+  bne add_16_b
+0x442e: d0 24            bne 0x4454 (offset=36)                   cycles: ?
+
+  clc                    ; A has 16 bits
+0x4430: 18               clc                                      cycles: ?
+
+  clv
+0x4431: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+add_16_start:
+  sed                    ; decimal mode
+0x4434: f8               sed                                      cycles: ?
+
+  clc
+0x4435: 18               clc                                      cycles: ?
+
+  ldx.l #0
+0x4436: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #SIZE/2
+0x443b: a0 90 00 00 00   ldy #0x0090                              cycles: ?
+
+add_16_loop_a:
+  ADD_STEP(A_NUMBER, B_NUMBER)0x4440: bd 00 02         lda 0x0200,x                             cycles: ?
+
+0x4443: 7d 00 04         adc 0x0400,x                             cycles: ?
+
+0x4446: 9d 00 02         sta 0x0200,x                             cycles: ?
+
+
+  inx
+0x4449: e8               inx                                      cycles: ?
+
+  inx
+0x444a: e8               inx                                      cycles: ?
+
+  dey
+0x444b: 88               dey                                      cycles: ?
+
+  bne add_16_loop_a
+0x444c: d0 f2            bne 0x4440 (offset=-14)                  cycles: ?
+
+add_16_end:
+  cld
+0x444e: d8               cld                                      cycles: ?
+
+  sec                    ; A has 32 bits
+0x444f: 38               sec                                      cycles: ?
+
+  clv
+0x4450: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+  rts
+0x4453: 60               rts                                      cycles: ?
+
+add_16_b:
+  clc                    ; A has 16 bits
+0x4454: 18               clc                                      cycles: ?
+
+  clv
+0x4455: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+add_16_start_b:
+  sed                    ; decimal mode
+0x4458: f8               sed                                      cycles: ?
+
+  clc
+0x4459: 18               clc                                      cycles: ?
+
+  ldx.l #0
+0x445a: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #SIZE/2
+0x445f: a0 90 00 00 00   ldy #0x0090                              cycles: ?
+
+add_16_loop_b:
+  ADD_STEP(B_NUMBER, A_NUMBER)0x4464: bd 00 04         lda 0x0400,x                             cycles: ?
+
+0x4467: 7d 00 02         adc 0x0200,x                             cycles: ?
+
+0x446a: 9d 00 04         sta 0x0400,x                             cycles: ?
+
+
+  inx
+0x446d: e8               inx                                      cycles: ?
+
+  inx
+0x446e: e8               inx                                      cycles: ?
+
+  dey
+0x446f: 88               dey                                      cycles: ?
+
+  bne add_16_loop_b
+0x4470: d0 f2            bne 0x4464 (offset=-14)                  cycles: ?
+
+add_16_end_b:
+  cld
+0x4472: d8               cld                                      cycles: ?
+
+  sec                    ; A has 32 bits
+0x4473: 38               sec                                      cycles: ?
+
+  clv
+0x4474: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+  rts
+0x4477: 60               rts                                      cycles: ?
+
+
+;; 2 digits in each step, 288 steps.
+add_8:
+  jsr exchange
+0x4478: 20 bb 44         jsr 0x44bb                               cycles: ?
+
+  bne add_8_b
+0x447b: d0 1f            bne 0x449c (offset=31)                   cycles: ?
+
+  sep #0x20              ; A has 8 bits
+0x447d: e2 20            sep #0x20                                cycles: ?
+
+add_8_start:
+  sed                    ; decimal mode
+0x447f: f8               sed                                      cycles: ?
+
+  clc
+0x4480: 18               clc                                      cycles: ?
+
+  ldx.l #0
+0x4481: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #SIZE/1
+0x4486: a0 20 01 00 00   ldy #0x0120                              cycles: ?
+
+add_8_loop_a:
+  ADD_STEP(A_NUMBER, B_NUMBER)0x448b: bd 00 02         lda 0x0200,x                             cycles: ?
+
+0x448e: 7d 00 04         adc 0x0400,x                             cycles: ?
+
+0x4491: 9d 00 02         sta 0x0200,x                             cycles: ?
+
+
+  inx
+0x4494: e8               inx                                      cycles: ?
+
+  dey
+0x4495: 88               dey                                      cycles: ?
+
+  bne add_8_loop_a
+0x4496: d0 f3            bne 0x448b (offset=-13)                  cycles: ?
+
+add_8_end:
+  cld
+0x4498: d8               cld                                      cycles: ?
+
+  rep #0x20
+0x4499: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x449b: 60               rts                                      cycles: ?
+
+add_8_b:
+  sep #0x20              ; A has 8 bits
+0x449c: e2 20            sep #0x20                                cycles: ?
+
+add_8_start_b:
+  sed                    ; decimal mode
+0x449e: f8               sed                                      cycles: ?
+
+  clc
+0x449f: 18               clc                                      cycles: ?
+
+  ldx.l #0
+0x44a0: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #SIZE/1
+0x44a5: a0 20 01 00 00   ldy #0x0120                              cycles: ?
+
+add_8_loop_b:
+  ADD_STEP(B_NUMBER, A_NUMBER)0x44aa: bd 00 04         lda 0x0400,x                             cycles: ?
+
+0x44ad: 7d 00 02         adc 0x0200,x                             cycles: ?
+
+0x44b0: 9d 00 04         sta 0x0400,x                             cycles: ?
+
+
+  inx
+0x44b3: e8               inx                                      cycles: ?
+
+  dey
+0x44b4: 88               dey                                      cycles: ?
+
+  bne add_8_loop_b
+0x44b5: d0 f3            bne 0x44aa (offset=-13)                  cycles: ?
+
+add_8_end_b:
+  cld
+0x44b7: d8               cld                                      cycles: ?
+
+  rep #0x20
+0x44b8: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x44ba: 60               rts                                      cycles: ?
+
+
+;; The older number will be the present number. Z = 1: that is A.
+exchange:
+  lda NEWEST
+0x44bb: a5 18            lda 0x18                                 cycles: ?
+
+  eor.l #OTHER
+0x44bd: 49 00 06 00 00   eor #0x0600                              cycles: ?
+
+  sta NEWEST
+0x44c2: 85 18            sta 0x18                                 cycles: ?
+
+  cmp.l #A_NUMBER
+0x44c4: c9 00 02 00 00   cmp #0x0200                              cycles: ?
+
+  rts
+0x44c9: 60               rts                                      cycles: ?
+
+
+;; ---- Start ----
+
+begin:                   ; 6502 emulation, A, X and Y have 8 bits
+  clc
+0x44ca: 18               clc                                      cycles: ?
+
+  xce
+0x44cb: fb               xce                                      cycles: ?
+
+  sec
+0x44cc: 38               sec                                      cycles: ?
+
+  clv
+0x44cd: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: 65832 mode with E8 = 1
+  rep #0x30              ; A, X and Y have 32 bits
+0x44d0: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x01ff
+0x44d2: a2 ff 01 00 00   ldx #0x01ff                              cycles: ?
+
+  txs
+0x44d7: 9a               txs                                      cycles: ?
+
+  stz HOLD
+0x44d8: 64 10            stz 0x10                                 cycles: ?
+
+  stz COLORS
+0x44da: 64 14            stz 0x14                                 cycles: ?
+
+  jsr first_number
+0x44dc: 20 68 46         jsr 0x4668                               cycles: ?
+
+  cli
+0x44df: 58               cli                                      cycles: ?
+
+
+  sep #0x20              ; 8 bit A
+0x44e0: e2 20            sep #0x20                                cycles: ?
+
+  stz SPI_DIV_0          ; the fastest SPI clock
+0x44e2: 9c 05 80         stz 0x8005                               cycles: ?
+
+  stz SPI_DIV_1
+0x44e5: 9c 12 80         stz 0x8012                               cycles: ?
+
+  stz SPI_CS_1
+0x44e8: 9c 11 80         stz 0x8011                               cycles: ?
+
+  ldx.l #0
+0x44eb: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_text:
+  lda lcd_text,x
+0x44f0: bd 1e 41         lda 0x411e,x                             cycles: ?
+
+  beq text_done
+0x44f3: f0 12            beq 0x4507 (offset=18)                   cycles: ?
+
+  sta SPI_TX_1
+0x44f5: 8d 0e 80         sta 0x800e                               cycles: ?
+
+  lda.b #2
+0x44f8: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_1
+0x44fa: 8d 10 80         sta 0x8010                               cycles: ?
+
+wait_text:
+  lda SPI_CTL_1
+0x44fd: ad 10 80         lda 0x8010                               cycles: ?
+
+  and.b #1
+0x4500: 29 01            and #0x0001                              cycles: ?
+
+  bne wait_text
+0x4502: d0 f9            bne 0x44fd (offset=-7)                   cycles: ?
+
+  inx
+0x4504: e8               inx                                      cycles: ?
+
+  bra send_text
+0x4505: 80 e9            bra 0x44f0 (offset=-23)                  cycles: ?
+
+text_done:
+  lda.b #1
+0x4507: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_CS_1
+0x4509: 8d 11 80         sta 0x8011                               cycles: ?
+
+
+  stz PORT1              ; reset of the LCD
+0x450c: 9c 0a 80         stz 0x800a                               cycles: ?
+
+  ldx.l #1000
+0x450f: a2 e8 03 00 00   ldx #0x03e8                              cycles: ?
+
+reset_time:
+  dex
+0x4514: ca               dex                                      cycles: ?
+
+  bne reset_time
+0x4515: d0 fd            bne 0x4514 (offset=-3)                   cycles: ?
+
+  lda.b #1
+0x4517: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1
+0x4519: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #1000
+0x451c: a2 e8 03 00 00   ldx #0x03e8                              cycles: ?
+
+reset_end:
+  dex
+0x4521: ca               dex                                      cycles: ?
+
+  bne reset_end
+0x4522: d0 fd            bne 0x4521 (offset=-3)                   cycles: ?
+
+  ldx.l #0
+0x4524: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_setup:
+  lda lcd_setup,x
+0x4529: bd 03 40         lda 0x4003,x                             cycles: ?
+
+  jsr lcd_command
+0x452c: 20 91 47         jsr 0x4791                               cycles: ?
+
+  inx
+0x452f: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_setup_end-lcd_setup
+0x4530: e0 25 00 00 00   cpx #0x0025                              cycles: ?
+
+  bne send_setup
+0x4535: d0 f2            bne 0x4529 (offset=-14)                  cycles: ?
+
+
+  ;; The LCD still has the picture of the program before, also after a reset. draw does not
+  ;; write the first and the last 5 lines, so all 6144 pixels become black here.
+  lda.b #3               ; D/C = 1: pixels. The window is the complete LCD after the reset
+0x4537: a9 03            lda #0x0003                              cycles: ?
+
+  sta PORT1
+0x4539: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #6144
+0x453c: a2 00 18 00 00   ldx #0x1800                              cycles: ?
+
+clear_lcd:
+  stz SPI_TX_0
+0x4541: 9c 01 80         stz 0x8001                               cycles: ?
+
+  lda.b #2
+0x4544: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_0
+0x4546: 8d 03 80         sta 0x8003                               cycles: ?
+
+wait_clear:
+  lda SPI_CTL_0
+0x4549: ad 03 80         lda 0x8003                               cycles: ?
+
+  and.b #1
+0x454c: 29 01            and #0x0001                              cycles: ?
+
+  bne wait_clear
+0x454e: d0 f9            bne 0x4549 (offset=-7)                   cycles: ?
+
+  dex
+0x4550: ca               dex                                      cycles: ?
+
+  bne clear_lcd
+0x4551: d0 ee            bne 0x4541 (offset=-18)                  cycles: ?
+
+  rep #0x20
+0x4553: c2 20            rep #0x20                                cycles: ?
+
+
+;; ---- The number grows ----
+
+intro:
+  jsr first_number
+0x4555: 20 68 46         jsr 0x4668                               cycles: ?
+
+  ldx.l #intro_text
+0x4558: a2 71 41 00 00   ldx #0x4171                              cycles: ?
+
+  jsr print
+0x455d: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  lda.l #INTRO_WAIT
+0x4560: a9 90 01 00 00   lda #0x0190                              cycles: ?
+
+  jsr wait
+0x4565: 20 9b 46         jsr 0x469b                               cycles: ?
+
+  jsr print_number
+0x4568: 20 af 47         jsr 0x47af                               cycles: ?
+
+
+;; Up to 72 digits: each number is a new line. It starts slowly.
+line_numbers:
+  jsr next_number
+0x456b: 20 8b 46         jsr 0x468b                               cycles: ?
+
+  ldx.l #new_line
+0x456e: a2 94 42 00 00   ldx #0x4294                              cycles: ?
+
+  jsr print
+0x4573: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  jsr print_number
+0x4576: 20 af 47         jsr 0x47af                               cycles: ?
+
+  lda.l #0x20            ; fewer pictures for each number, and then 1
+0x4579: a9 20 00 00 00   lda #0x0020                              cycles: ?
+
+  sec
+0x457e: 38               sec                                      cycles: ?
+
+  sed
+0x457f: f8               sed                                      cycles: ?
+
+  sbc INDEX              ; INDEX is decimal
+0x4580: e5 1c            sbc 0x1c                                 cycles: ?
+
+  cld
+0x4582: d8               cld                                      cycles: ?
+
+  beq fast
+0x4583: f0 02            beq 0x4587 (offset=2)                    cycles: ?
+
+  bcs slow
+0x4585: b0 05            bcs 0x458c (offset=5)                    cycles: ?
+
+fast:
+  lda.l #1
+0x4587: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+slow:
+  jsr wait
+0x458c: 20 9b 46         jsr 0x469b                               cycles: ?
+
+  lda INDEX
+0x458f: a5 1c            lda 0x1c                                 cycles: ?
+
+  cmp page_ends
+0x4591: cd de 40         cmp 0x40de                               cycles: ?
+
+  bne line_numbers
+0x4594: d0 d5            bne 0x456b (offset=-43)                  cycles: ?
+
+
+;; From 72 to 576 digits: a new page for each full line.
+  stz PAGE
+0x4596: 64 20            stz 0x20                                 cycles: ?
+
+next_page:
+  ldx.l #page_text
+0x4598: a2 49 42 00 00   ldx #0x4249                              cycles: ?
+
+  jsr print
+0x459d: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  jsr print_number
+0x45a0: 20 af 47         jsr 0x47af                               cycles: ?
+
+  ldx.l #new_line
+0x45a3: a2 94 42 00 00   ldx #0x4294                              cycles: ?
+
+  jsr print
+0x45a8: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  ldx.l #number_text
+0x45ab: a2 4d 42 00 00   ldx #0x424d                              cycles: ?
+
+  jsr print
+0x45b0: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  lda INDEX
+0x45b3: a5 1c            lda 0x1c                                 cycles: ?
+
+  jsr print_decimal
+0x45b5: 20 e9 47         jsr 0x47e9                               cycles: ?
+
+  ldx.l #digits_text
+0x45b8: a2 5f 42 00 00   ldx #0x425f                              cycles: ?
+
+  jsr print
+0x45bd: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  ldx PAGE
+0x45c0: a6 20            ldx 0x20                                 cycles: ?
+
+  lda page_digits,x
+0x45c2: bd fe 40         lda 0x40fe,x                             cycles: ?
+
+  jsr print_decimal
+0x45c5: 20 e9 47         jsr 0x47e9                               cycles: ?
+
+  ldx.l #adc_text
+0x45c8: a2 62 42 00 00   ldx #0x4262                              cycles: ?
+
+  jsr print
+0x45cd: 20 1a 48         jsr 0x481a                               cycles: ?
+
+page_ready:              ; check.py stops here
+  ldx PAGE
+0x45d0: a6 20            ldx 0x20                                 cycles: ?
+
+  cpx.l #LINES*4-4
+0x45d2: e0 1c 00 00 00   cpx #0x001c                              cycles: ?
+
+  beq last_page
+0x45d7: f0 1e            beq 0x45f7 (offset=30)                   cycles: ?
+
+  inx
+0x45d9: e8               inx                                      cycles: ?
+
+  inx
+0x45da: e8               inx                                      cycles: ?
+
+  inx
+0x45db: e8               inx                                      cycles: ?
+
+  inx
+0x45dc: e8               inx                                      cycles: ?
+
+  stx PAGE
+0x45dd: 86 20            stx 0x20                                 cycles: ?
+
+grow:                    ; a picture after about 4 additions
+  jsr next_number
+0x45df: 20 8b 46         jsr 0x468b                               cycles: ?
+
+  ldx PAGE
+0x45e2: a6 20            ldx 0x20                                 cycles: ?
+
+  lda INDEX
+0x45e4: a5 1c            lda 0x1c                                 cycles: ?
+
+  cmp page_ends,x
+0x45e6: dd de 40         cmp 0x40de,x                             cycles: ?
+
+  beq next_page
+0x45e9: f0 ad            beq 0x4598 (offset=-83)                  cycles: ?
+
+  and.l #3
+0x45eb: 29 03 00 00 00   and #0x0003                              cycles: ?
+
+  bne grow
+0x45f0: d0 ed            bne 0x45df (offset=-19)                  cycles: ?
+
+  jsr show
+0x45f2: 20 a5 46         jsr 0x46a5                               cycles: ?
+
+  bra grow
+0x45f5: 80 e8            bra 0x45df (offset=-24)                  cycles: ?
+
+last_page:
+  lda.l #PAGE_WAIT
+0x45f7: a9 bc 02 00 00   lda #0x02bc                              cycles: ?
+
+  jsr wait
+0x45fc: 20 9b 46         jsr 0x469b                               cycles: ?
+
+
+;; ---- 8, 16 and 32 bits ----
+
+  ldx.l #race_text
+0x45ff: a2 99 42 00 00   ldx #0x4299                              cycles: ?
+
+  jsr print
+0x4604: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  stz LANE
+0x4607: 64 3c            stz 0x3c                                 cycles: ?
+
+next_lane:
+  jsr show
+0x4609: 20 a5 46         jsr 0x46a5                               cycles: ?
+
+  jsr first_number
+0x460c: 20 68 46         jsr 0x4668                               cycles: ?
+
+  ldx LANE
+0x460f: a6 3c            ldx 0x3c                                 cycles: ?
+
+  lda lane_texts,x
+0x4611: bd ba 43         lda 0x43ba,x                             cycles: ?
+
+  tax
+0x4614: aa               tax                                      cycles: ?
+
+  jsr print
+0x4615: 20 1a 48         jsr 0x481a                               cycles: ?
+
+  lda.l #ADDITIONS
+0x4618: a9 c4 0a 00 00   lda #0x0ac4                              cycles: ?
+
+  sta STEPS
+0x461d: 85 40            sta 0x40                                 cycles: ?
+
+  ldx LANE
+0x461f: a6 3c            ldx 0x3c                                 cycles: ?
+
+  lda marks,x
+0x4621: bd d2 43         lda 0x43d2,x                             cycles: ?
+
+  lsr                    ; the first # comes after half of its time: the bar is rounded
+0x4624: 4a               lsr                                      cycles: ?
+
+  sta MARK
+0x4625: 85 44            sta 0x44                                 cycles: ?
+
+lane_step:
+  ldx LANE
+0x4627: a6 3c            ldx 0x3c                                 cycles: ?
+
+  jsr (adders,x)
+0x4629: fc de 43         jsr (0x43de,x)                           cycles: ?
+
+  dec MARK
+0x462c: c6 44            dec 0x44                                 cycles: ?
+
+  bne no_mark
+0x462e: d0 0f            bne 0x463f (offset=15)                   cycles: ?
+
+  ldx LANE
+0x4630: a6 3c            ldx 0x3c                                 cycles: ?
+
+  lda marks,x
+0x4632: bd d2 43         lda 0x43d2,x                             cycles: ?
+
+  sta MARK
+0x4635: 85 44            sta 0x44                                 cycles: ?
+
+  ldx.l #mark_text
+0x4637: a2 97 42 00 00   ldx #0x4297                              cycles: ?
+
+  jsr print
+0x463c: 20 1a 48         jsr 0x481a                               cycles: ?
+
+no_mark:
+  dec STEPS
+0x463f: c6 40            dec 0x40                                 cycles: ?
+
+  bne lane_step
+0x4641: d0 e4            bne 0x4627 (offset=-28)                  cycles: ?
+
+  ldx LANE
+0x4643: a6 3c            ldx 0x3c                                 cycles: ?
+
+  lda results,x
+0x4645: bd c6 43         lda 0x43c6,x                             cycles: ?
+
+  tax
+0x4648: aa               tax                                      cycles: ?
+
+  jsr print
+0x4649: 20 1a 48         jsr 0x481a                               cycles: ?
+
+lane_ready:              ; check.py stops here
+  lda LANE
+0x464c: a5 3c            lda 0x3c                                 cycles: ?
+
+  clc
+0x464e: 18               clc                                      cycles: ?
+
+  adc.l #4
+0x464f: 69 04 00 00 00   adc #0x0004                              cycles: ?
+
+  sta LANE
+0x4654: 85 3c            sta 0x3c                                 cycles: ?
+
+  cmp.l #12
+0x4656: c9 0c 00 00 00   cmp #0x000c                              cycles: ?
+
+  bne next_lane
+0x465b: d0 ac            bne 0x4609 (offset=-84)                  cycles: ?
+
+  lda.l #RACE_WAIT
+0x465d: a9 84 03 00 00   lda #0x0384                              cycles: ?
+
+  jsr wait
+0x4662: 20 9b 46         jsr 0x469b                               cycles: ?
+
+  jmp intro
+0x4665: 4c 55 45         jmp 0x4555                               cycles: ?
+
+
+;; ---- Parts of the program. They start and end with a 32 bit A ----
+
+;; F(0) = 0 and F(1) = 1.
+first_number:
+  ldx.l #SIZE-4
+0x4668: a2 1c 01 00 00   ldx #0x011c                              cycles: ?
+
+clear:
+  stz A_NUMBER,x
+0x466d: 9e 00 02         stz 0x0200,x                             cycles: ?
+
+  stz B_NUMBER,x
+0x4670: 9e 00 04         stz 0x0400,x                             cycles: ?
+
+  dex
+0x4673: ca               dex                                      cycles: ?
+
+  dex
+0x4674: ca               dex                                      cycles: ?
+
+  dex
+0x4675: ca               dex                                      cycles: ?
+
+  dex
+0x4676: ca               dex                                      cycles: ?
+
+  bpl clear
+0x4677: 10 f4            bpl 0x466d (offset=-12)                  cycles: ?
+
+  lda.l #1
+0x4679: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta B_NUMBER
+0x467e: 8d 00 04         sta 0x0400                               cycles: ?
+
+  sta INDEX
+0x4681: 85 1c            sta 0x1c                                 cycles: ?
+
+  lda.l #B_NUMBER
+0x4683: a9 00 04 00 00   lda #0x0400                              cycles: ?
+
+  sta NEWEST
+0x4688: 85 18            sta 0x18                                 cycles: ?
+
+  rts
+0x468a: 60               rts                                      cycles: ?
+
+
+next_number:
+  jsr add_32
+0x468b: 20 ea 43         jsr 0x43ea                               cycles: ?
+
+  sed
+0x468e: f8               sed                                      cycles: ?
+
+  clc
+0x468f: 18               clc                                      cycles: ?
+
+  lda INDEX
+0x4690: a5 1c            lda 0x1c                                 cycles: ?
+
+  adc.l #1
+0x4692: 69 01 00 00 00   adc #0x0001                              cycles: ?
+
+  cld
+0x4697: d8               cld                                      cycles: ?
+
+  sta INDEX              ; check.py stops here
+0x4698: 85 1c            sta 0x1c                                 cycles: ?
+
+  rts
+0x469a: 60               rts                                      cycles: ?
+
+
+;; Show A pictures.
+wait:
+  sta WAIT
+0x469b: 85 24            sta 0x24                                 cycles: ?
+
+wait_picture:
+  jsr show
+0x469d: 20 a5 46         jsr 0x46a5                               cycles: ?
+
+  dec WAIT
+0x46a0: c6 24            dec 0x24                                 cycles: ?
+
+  bne wait_picture
+0x46a2: d0 f9            bne 0x469d (offset=-7)                   cycles: ?
+
+  rts
+0x46a4: 60               rts                                      cycles: ?
+
+
+;; Draw the present number. After S1, do it until S1 comes again. So S2 works all the time.
+show:
+  jsr draw
+0x46a5: 20 fe 46         jsr 0x46fe                               cycles: ?
+
+drawn:
+  lda HOLD
+0x46a8: a5 10            lda 0x10                                 cycles: ?
+
+  and.l #1
+0x46aa: 29 01 00 00 00   and #0x0001                              cycles: ?
+
+  bne show
+0x46af: d0 f4            bne 0x46a5 (offset=-12)                  cycles: ?
+
+  rts
+0x46b1: 60               rts                                      cycles: ?
+
+
+;; Write one digit of the present number to each byte of digits. EMPTY = before the first one.
+unpack:
+  lda NEWEST
+0x46b2: a5 18            lda 0x18                                 cycles: ?
+
+  clc
+0x46b4: 18               clc                                      cycles: ?
+
+  adc.l #SIZE-1
+0x46b5: 69 1f 01 00 00   adc #0x011f                              cycles: ?
+
+  tax                    ; the byte with the first two digits
+0x46ba: aa               tax                                      cycles: ?
+
+  ldy.l #0
+0x46bb: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+  sep #0x20
+0x46c0: e2 20            sep #0x20                                cycles: ?
+
+empty_byte:
+  lda 0,x
+0x46c2: b5 00            lda 0x00,x                               cycles: ?
+
+  bne first_digit
+0x46c4: d0 0d            bne 0x46d3 (offset=13)                   cycles: ?
+
+  lda.b #EMPTY
+0x46c6: a9 0a            lda #0x000a                              cycles: ?
+
+  sta digits,y
+0x46c8: 99 00 07         sta 0x0700,y                             cycles: ?
+
+  iny
+0x46cb: c8               iny                                      cycles: ?
+
+  sta digits,y
+0x46cc: 99 00 07         sta 0x0700,y                             cycles: ?
+
+  iny
+0x46cf: c8               iny                                      cycles: ?
+
+  dex
+0x46d0: ca               dex                                      cycles: ?
+
+  bra empty_byte         ; a Fibonacci number is never 0, so this ends
+0x46d1: 80 ef            bra 0x46c2 (offset=-17)                  cycles: ?
+
+first_digit:
+  cmp.b #0x10
+0x46d3: c9 10            cmp #0x0010                              cycles: ?
+
+  bcs two_digits
+0x46d5: b0 0a            bcs 0x46e1 (offset=10)                   cycles: ?
+
+  lda.b #EMPTY
+0x46d7: a9 0a            lda #0x000a                              cycles: ?
+
+  sta digits,y
+0x46d9: 99 00 07         sta 0x0700,y                             cycles: ?
+
+  iny
+0x46dc: c8               iny                                      cycles: ?
+
+  lda 0,x
+0x46dd: b5 00            lda 0x00,x                               cycles: ?
+
+  bra second_digit
+0x46df: 80 0e            bra 0x46ef (offset=14)                   cycles: ?
+
+two_digits:
+  lda 0,x
+0x46e1: b5 00            lda 0x00,x                               cycles: ?
+
+  lsr
+0x46e3: 4a               lsr                                      cycles: ?
+
+  lsr
+0x46e4: 4a               lsr                                      cycles: ?
+
+  lsr
+0x46e5: 4a               lsr                                      cycles: ?
+
+  lsr
+0x46e6: 4a               lsr                                      cycles: ?
+
+  sta digits,y
+0x46e7: 99 00 07         sta 0x0700,y                             cycles: ?
+
+  iny
+0x46ea: c8               iny                                      cycles: ?
+
+  lda 0,x
+0x46eb: b5 00            lda 0x00,x                               cycles: ?
+
+  and.b #0x0f
+0x46ed: 29 0f            and #0x000f                              cycles: ?
+
+second_digit:
+  sta digits,y
+0x46ef: 99 00 07         sta 0x0700,y                             cycles: ?
+
+  iny
+0x46f2: c8               iny                                      cycles: ?
+
+  dex
+0x46f3: ca               dex                                      cycles: ?
+
+  cpy.l #COUNT
+0x46f4: c0 40 02 00 00   cpy #0x0240                              cycles: ?
+
+  bne two_digits
+0x46f9: d0 e6            bne 0x46e1 (offset=-26)                  cycles: ?
+
+  rep #0x20
+0x46fb: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x46fd: 60               rts                                      cycles: ?
+
+
+;; Draw the present number on the color LCD, 3 x 3 pixels for each digit. The last digit is at
+;; the lower right corner.
+draw:
+  jsr unpack
+0x46fe: 20 b2 46         jsr 0x46b2                               cycles: ?
+
+  lda COLORS
+0x4701: a5 14            lda 0x14                                 cycles: ?
+
+  and.l #3
+0x4703: 29 03 00 00 00   and #0x0003                              cycles: ?
+
+  tax
+0x4708: aa               tax                                      cycles: ?
+
+  lda.l #0
+0x4709: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+add_set:                 ; x COLOR_SET
+  dex
+0x470e: ca               dex                                      cycles: ?
+
+  bmi set_found
+0x470f: 30 08            bmi 0x4719 (offset=8)                    cycles: ?
+
+  clc
+0x4711: 18               clc                                      cycles: ?
+
+  adc.l #COLOR_SET
+0x4712: 69 2c 00 00 00   adc #0x002c                              cycles: ?
+
+  bra add_set
+0x4717: 80 f5            bra 0x470e (offset=-11)                  cycles: ?
+
+set_found:
+  tax
+0x4719: aa               tax                                      cycles: ?
+
+  ldy.l #0
+0x471a: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+copy_colors:
+  lda colors,x
+0x471f: bd 2e 40         lda 0x402e,x                             cycles: ?
+
+  sta palette,y
+0x4722: 99 00 06         sta 0x0600,y                             cycles: ?
+
+  inx
+0x4725: e8               inx                                      cycles: ?
+
+  inx
+0x4726: e8               inx                                      cycles: ?
+
+  inx
+0x4727: e8               inx                                      cycles: ?
+
+  inx
+0x4728: e8               inx                                      cycles: ?
+
+  iny
+0x4729: c8               iny                                      cycles: ?
+
+  iny
+0x472a: c8               iny                                      cycles: ?
+
+  iny
+0x472b: c8               iny                                      cycles: ?
+
+  iny
+0x472c: c8               iny                                      cycles: ?
+
+  cpy.l #COLOR_SET
+0x472d: c0 2c 00 00 00   cpy #0x002c                              cycles: ?
+
+  bne copy_colors
+0x4732: d0 eb            bne 0x471f (offset=-21)                  cycles: ?
+
+
+  sep #0x20
+0x4734: e2 20            sep #0x20                                cycles: ?
+
+  ldx.l #0
+0x4736: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_window:
+  lda lcd_window,x
+0x473b: bd 28 40         lda 0x4028,x                             cycles: ?
+
+  jsr lcd_command
+0x473e: 20 91 47         jsr 0x4791                               cycles: ?
+
+  inx
+0x4741: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_window_end-lcd_window
+0x4742: e0 06 00 00 00   cpx #0x0006                              cycles: ?
+
+  bne send_window
+0x4747: d0 f2            bne 0x473b (offset=-14)                  cycles: ?
+
+  lda.b #3               ; D/C = 1: pixels
+0x4749: a9 03            lda #0x0003                              cycles: ?
+
+  sta PORT1
+0x474b: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  rep #0x20
+0x474e: c2 20            rep #0x20                                cycles: ?
+
+
+  ldx.l #0
+0x4750: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+line_of_cells:
+  stx CELLS
+0x4755: 86 30            stx 0x30                                 cycles: ?
+
+  txa
+0x4757: 8a               txa                                      cycles: ?
+
+  clc
+0x4758: 18               clc                                      cycles: ?
+
+  adc.l #32
+0x4759: 69 20 00 00 00   adc #0x0020                              cycles: ?
+
+  sta CELLS_END
+0x475e: 85 34            sta 0x34                                 cycles: ?
+
+  lda.l #3
+0x4760: a9 03 00 00 00   lda #0x0003                              cycles: ?
+
+  sta REPEAT
+0x4765: 85 38            sta 0x38                                 cycles: ?
+
+line_of_pixels:
+  ldx CELLS
+0x4767: a6 30            ldx 0x30                                 cycles: ?
+
+cell:
+  lda digits,x
+0x4769: bd 00 07         lda 0x0700,x                             cycles: ?
+
+  and.l #0xff
+0x476c: 29 ff 00 00 00   and #0x00ff                              cycles: ?
+
+  asl
+0x4771: 0a               asl                                      cycles: ?
+
+  asl
+0x4772: 0a               asl                                      cycles: ?
+
+  tay
+0x4773: a8               tay                                      cycles: ?
+
+  lda palette,y          ; the color, and in bits 23:16 the start bit for 0x8003
+0x4774: b9 00 06         lda 0x0600,y                             cycles: ?
+
+first_pixel:
+  sta SPI_TX_0           ; one store writes the pixel and starts the SPI port
+0x4777: 8d 01 80         sta 0x8001                               cycles: ?
+
+second_pixel:            ; no wait is necessary: the byte before is complete
+  sta SPI_TX_0
+0x477a: 8d 01 80         sta 0x8001                               cycles: ?
+
+third_pixel:
+  sta SPI_TX_0
+0x477d: 8d 01 80         sta 0x8001                               cycles: ?
+
+  inx
+0x4780: e8               inx                                      cycles: ?
+
+  cpx CELLS_END
+0x4781: e4 34            cpx 0x34                                 cycles: ?
+
+  bne cell
+0x4783: d0 e4            bne 0x4769 (offset=-28)                  cycles: ?
+
+  dec REPEAT
+0x4785: c6 38            dec 0x38                                 cycles: ?
+
+  bne line_of_pixels
+0x4787: d0 de            bne 0x4767 (offset=-34)                  cycles: ?
+
+  cpx.l #COUNT
+0x4789: e0 40 02 00 00   cpx #0x0240                              cycles: ?
+
+  bne line_of_cells
+0x478e: d0 c5            bne 0x4755 (offset=-59)                  cycles: ?
+
+  rts
+0x4790: 60               rts                                      cycles: ?
+
+
+;; Send A (8 bits) as a command to the color LCD.
+lcd_command:
+  pha
+0x4791: 48               pha                                      cycles: ?
+
+wait_pixel:              ; the last pixel of the picture before
+  lda SPI_CTL_0
+0x4792: ad 03 80         lda 0x8003                               cycles: ?
+
+  and.b #1
+0x4795: 29 01            and #0x0001                              cycles: ?
+
+  bne wait_pixel
+0x4797: d0 f9            bne 0x4792 (offset=-7)                   cycles: ?
+
+  lda.b #1               ; D/C = 0
+0x4799: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1
+0x479b: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  pla
+0x479e: 68               pla                                      cycles: ?
+
+  sta SPI_TX_0
+0x479f: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda.b #2
+0x47a2: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_0
+0x47a4: 8d 03 80         sta 0x8003                               cycles: ?
+
+wait_command:
+  lda SPI_CTL_0
+0x47a7: ad 03 80         lda 0x8003                               cycles: ?
+
+  and.b #1
+0x47aa: 29 01            and #0x0001                              cycles: ?
+
+  bne wait_command
+0x47ac: d0 f9            bne 0x47a7 (offset=-7)                   cycles: ?
+
+  rts
+0x47ae: 60               rts                                      cycles: ?
+
+
+;; Send the present number to the serial port. The digits are ready, only 0x30 is missing.
+;; A full line of page 2 has 72 digits here.
+print_number:
+  jsr unpack
+0x47af: 20 b2 46         jsr 0x46b2                               cycles: ?
+
+  sep #0x20
+0x47b2: e2 20            sep #0x20                                cycles: ?
+
+  ldx.l #0
+0x47b4: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+skip_empty:
+  lda digits,x
+0x47b9: bd 00 07         lda 0x0700,x                             cycles: ?
+
+  inx
+0x47bc: e8               inx                                      cycles: ?
+
+  cmp.b #EMPTY
+0x47bd: c9 0a            cmp #0x000a                              cycles: ?
+
+  beq skip_empty
+0x47bf: f0 f8            beq 0x47b9 (offset=-8)                   cycles: ?
+
+  dex
+0x47c1: ca               dex                                      cycles: ?
+
+new_72:
+  ldy.l #72
+0x47c2: a0 48 00 00 00   ldy #0x0048                              cycles: ?
+
+print_digit:
+  lda digits,x
+0x47c7: bd 00 07         lda 0x0700,x                             cycles: ?
+
+  ora.b #0x30
+0x47ca: 09 30            ora #0x0130                              cycles: ?
+
+  jsr putc
+0x47cc: 20 29 48         jsr 0x4829                               cycles: ?
+
+  inx
+0x47cf: e8               inx                                      cycles: ?
+
+  cpx.l #COUNT
+0x47d0: e0 40 02 00 00   cpx #0x0240                              cycles: ?
+
+  beq number_done
+0x47d5: f0 0f            beq 0x47e6 (offset=15)                   cycles: ?
+
+  dey
+0x47d7: 88               dey                                      cycles: ?
+
+  bne print_digit
+0x47d8: d0 ed            bne 0x47c7 (offset=-19)                  cycles: ?
+
+  lda.b #13
+0x47da: a9 0d            lda #0x010d                              cycles: ?
+
+  jsr putc
+0x47dc: 20 29 48         jsr 0x4829                               cycles: ?
+
+  lda.b #10
+0x47df: a9 0a            lda #0x010a                              cycles: ?
+
+  jsr putc
+0x47e1: 20 29 48         jsr 0x4829                               cycles: ?
+
+  bra new_72
+0x47e4: 80 dc            bra 0x47c2 (offset=-36)                  cycles: ?
+
+number_done:
+  rep #0x20
+0x47e6: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x47e8: 60               rts                                      cycles: ?
+
+
+;; Send A, 8 decimal digits, without zeros at the start.
+print_decimal:
+  sta TEMP
+0x47e9: 85 28            sta 0x28                                 cycles: ?
+
+  stz SEEN
+0x47eb: 64 2c            stz 0x2c                                 cycles: ?
+
+  ldy.l #8
+0x47ed: a0 08 00 00 00   ldy #0x0008                              cycles: ?
+
+decimal_digit:
+  lda.l #0
+0x47f2: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  ldx.l #4
+0x47f7: a2 04 00 00 00   ldx #0x0004                              cycles: ?
+
+decimal_bit:             ; the top digit goes to A
+  asl TEMP
+0x47fc: 06 28            asl 0x28                                 cycles: ?
+
+  rol
+0x47fe: 2a               rol                                      cycles: ?
+
+  dex
+0x47ff: ca               dex                                      cycles: ?
+
+  bne decimal_bit
+0x4800: d0 fa            bne 0x47fc (offset=-6)                   cycles: ?
+
+  tax
+0x4802: aa               tax                                      cycles: ?
+
+  ora SEEN
+0x4803: 05 2c            ora 0x2c                                 cycles: ?
+
+  sta SEEN
+0x4805: 85 2c            sta 0x2c                                 cycles: ?
+
+  beq no_digit
+0x4807: f0 0d            beq 0x4816 (offset=13)                   cycles: ?
+
+  txa
+0x4809: 8a               txa                                      cycles: ?
+
+  ora.l #0x30
+0x480a: 09 30 00 00 00   ora #0x0030                              cycles: ?
+
+  sep #0x20
+0x480f: e2 20            sep #0x20                                cycles: ?
+
+  jsr putc
+0x4811: 20 29 48         jsr 0x4829                               cycles: ?
+
+  rep #0x20
+0x4814: c2 20            rep #0x20                                cycles: ?
+
+no_digit:
+  dey
+0x4816: 88               dey                                      cycles: ?
+
+  bne decimal_digit
+0x4817: d0 d9            bne 0x47f2 (offset=-39)                  cycles: ?
+
+  rts
+0x4819: 60               rts                                      cycles: ?
+
+
+;; Send the text at X.
+print:
+  sep #0x20
+0x481a: e2 20            sep #0x20                                cycles: ?
+
+print_next:
+  lda 0,x
+0x481c: b5 00            lda 0x00,x                               cycles: ?
+
+  beq print_done
+0x481e: f0 06            beq 0x4826 (offset=6)                    cycles: ?
+
+  jsr putc
+0x4820: 20 29 48         jsr 0x4829                               cycles: ?
+
+  inx
+0x4823: e8               inx                                      cycles: ?
+
+  bra print_next
+0x4824: 80 f6            bra 0x481c (offset=-10)                  cycles: ?
+
+print_done:
+  rep #0x20
+0x4826: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x4828: 60               rts                                      cycles: ?
+
+
+;; Send A (8 bits) to the serial port.
+putc:
+  pha
+0x4829: 48               pha                                      cycles: ?
+
+putc_wait:
+  lda UART_CTL
+0x482a: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #1
+0x482d: 29 01            and #0x0001                              cycles: ?
+
+  bne putc_wait
+0x482f: d0 f9            bne 0x482a (offset=-7)                   cycles: ?
+
+  pla
+0x4831: 68               pla                                      cycles: ?
+
+  sta UART_TX
+0x4832: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  rts
+0x4835: 60               rts                                      cycles: ?
+
+
+;; The handlers change no register. INC has the size of A of the program, each size is right.
+irq_handler:
+  inc HOLD
+0x4836: e6 10            inc 0x10                                 cycles: ?
+
+  rti
+0x4838: 40               rti                                      cycles: ?
+
+nmi_handler:
+  inc COLORS
+0x4839: e6 14            inc 0x14                                 cycles: ?
+
+none:
+  rti
+0x483b: 40               rti                                      cycles: ?
+
+
+;; Addresses for check.py.
+.org 0xff00
+  .dw add_8_start, add_8_end, add_16_start, add_16_end, add_32_start, add_32_end
+  .dw add_8_start_b, add_8_end_b, add_16_start_b, add_16_end_b, add_32_start_b, add_32_end_b
+  .dw page_ready, lane_ready, intro, drawn, begin, first_pixel, second_pixel, third_pixel
+
+.org 0xffd4              ; 65832
+  .dw none, none, none, nmi_handler, none, irq_handler
+.org 0xffe4              ; 65816
+  .dw none, none, none, nmi_handler, none, irq_handler
+.org 0xfff4              ; 6502 emulation
+  .dw none, none, none, nmi_handler, begin, irq_handler
+data sections:
+4003: ae a0 32 a1 00 a2 00 a4 a8 3f ad 8e b0 0b b1 31  ..2......?.....1
+4013: b3 f0 8a 64 8b 78 8c 64 bb 3a be 3e 87 06 81 91  ...d.x.d.:.>....
+4023: 82 50 83 7d af 15 00 5f 75 05 3a 49 00 02 00 03  .P....._u.:I....
+4033: 00 02 00 13 00 02 00 1f 00 02 00 1c 00 02 00 fc  ................
+4043: 00 02 00 f0 00 02 00 e0 00 02 00 e3 00 02 00 ff  ................
+4053: 00 02 00 00 00 02 00 20 00 02 00 40 00 02 00 80  ....... ...@....
+4063: 00 02 00 c0 00 02 00 e4 00 02 00 ec 00 02 00 f4  ................
+4073: 00 02 00 fc 00 02 00 fe 00 02 00 ff 00 02 00 00  ................
+4083: 00 02 00 04 00 02 00 08 00 02 00 0c 00 02 00 10  ................
+4093: 00 02 00 14 00 02 00 18 00 02 00 1c 00 02 00 5d  ...............]
+40a3: 00 02 00 9e 00 02 00 ff 00 02 00 00 00 02 00 01  ................
+40b3: 00 02 00 02 00 02 00 03 00 02 00 07 00 02 00 0b  ................
+40c3: 00 02 00 0f 00 02 00 13 00 02 00 17 00 02 00 1f  ................
+40d3: 00 02 00 ff 00 02 00 00 00 02 00 46 03 00 00 90  ...........F....
+40e3: 06 00 00 35 10 00 00 79 13 00 00 24 17 00 00 68  ...5.......$...h
+40f3: 20 00 00 13 24 00 00 57 27 00 00 72 00 00 00 44   ...$..W'..r...D
+4103: 01 00 00 16 02 00 00 88 02 00 00 60 03 00 00 32  ...........`...2
+4113: 04 00 00 04 05 00 00 76 05 00 00 7c 2d 35 37 36  .......v....-576
+4123: 20 2b 20 35 37 36 20 44 49 47 49 54 53 3a 20 20   + 576 DIGITS:  
+4133: 20 20 38 20 62 69 74 3a 20 31 35 35 38 36 20 63    8 bit: 15586 c
+4143: 6c 6f 63 6b 73 31 36 20 62 69 74 3a 20 20 39 35  locks16 bit:  95
+4153: 33 38 20 63 6c 6f 63 6b 73 33 32 20 62 69 74 3a  38 clocks32 bit:
+4163: 20 20 36 35 31 34 20 63 6c 6f 63 6b 73 00 0d 0a    6514 clocks...
+4173: 0c 57 36 35 43 38 33 32 3a 20 61 20 36 35 30 32  .W65C832: a 6502
+4183: 20 77 69 74 68 20 33 32 20 62 69 74 20 72 65 67   with 32 bit reg
+4193: 69 73 74 65 72 73 2e 20 4f 6e 65 20 41 44 43 20  isters. One ADC 
+41a3: 61 64 64 73 20 38 20 64 65 63 69 6d 61 6c 20 64  adds 8 decimal d
+41b3: 69 67 69 74 73 2e 0d 0a 46 69 62 6f 6e 61 63 63  igits...Fibonacc
+41c3: 69 3a 20 65 61 63 68 20 6e 75 6d 62 65 72 20 69  i: each number i
+41d3: 73 20 74 68 65 20 73 75 6d 20 6f 66 20 74 68 65  s the sum of the
+41e3: 20 74 77 6f 20 6e 75 6d 62 65 72 73 20 62 65 66   two numbers bef
+41f3: 6f 72 65 20 69 74 2e 0d 0a 43 4f 4c 4f 52 20 4c  ore it...COLOR L
+4203: 43 44 3a 20 65 61 63 68 20 73 71 75 61 72 65 20  CD: each square 
+4213: 69 73 20 6f 6e 65 20 64 69 67 69 74 2e 20 20 20  is one digit.   
+4223: 53 31 3a 20 73 74 6f 70 20 2f 20 67 6f 20 6f 6e  S1: stop / go on
+4233: 20 20 20 53 32 3a 20 6f 74 68 65 72 20 63 6f 6c     S2: other col
+4243: 6f 72 73 0d 0a 00 0d 0a 0c 00 46 69 62 6f 6e 61  ors.......Fibona
+4253: 63 63 69 20 6e 75 6d 62 65 72 20 00 3a 20 00 20  cci number .: . 
+4263: 64 69 67 69 74 73 2e 20 4f 6e 65 20 33 32 20 62  digits. One 32 b
+4273: 69 74 20 41 44 43 20 61 64 64 73 20 38 20 6f 66  it ADC adds 8 of
+4283: 20 74 68 65 6d 20 61 74 20 61 20 74 69 6d 65 2e   them at a time.
+4293: 00 0d 0a 00 23 00 0d 0a 0c 54 68 65 20 73 61 6d  ....#....The sam
+42a3: 65 20 43 50 55 20 61 64 64 73 20 77 69 74 68 20  e CPU adds with 
+42b3: 38 2c 20 31 36 20 61 6e 64 20 33 32 20 62 69 74  8, 16 and 32 bit
+42c3: 73 2c 20 6c 69 76 65 2e 20 53 68 6f 72 74 65 72  s, live. Shorter
+42d3: 20 69 73 20 66 61 73 74 65 72 2e 0d 0a 45 61 63   is faster...Eac
+42e3: 68 20 62 61 72 3a 20 32 37 35 36 20 61 64 64 69  h bar: 2756 addi
+42f3: 74 69 6f 6e 73 20 6f 66 20 35 37 36 20 64 69 67  tions of 576 dig
+4303: 69 74 73 2e 20 45 61 63 68 20 23 20 69 73 20 30  its. Each # is 0
+4313: 2e 30 34 20 73 2e 0d 0a 0a 00 20 38 20 62 69 74  .04 s..... 8 bit
+4323: 20 41 44 43 20 00 0d 0a 31 36 20 62 69 74 20 41   ADC ...16 bit A
+4333: 44 43 20 00 0d 0a 33 32 20 62 69 74 20 41 44 43  DC ...32 bit ADC
+4343: 20 00 20 31 35 35 38 36 20 63 6c 6f 63 6b 73 00   . 15586 clocks.
+4353: 20 39 35 33 38 20 63 6c 6f 63 6b 73 00 20 36 35   9538 clocks. 65
+4363: 31 34 20 63 6c 6f 63 6b 73 0d 0a 0a 43 6c 6f 63  14 clocks...Cloc
+4373: 6b 73 20 66 6f 72 20 6f 6e 65 20 61 64 64 69 74  ks for one addit
+4383: 69 6f 6e 20 6f 66 20 35 37 36 20 64 69 67 69 74  ion of 576 digit
+4393: 73 2e 20 41 6c 6c 20 62 61 72 73 20 63 61 6c 63  s. All bars calc
+43a3: 75 6c 61 74 65 20 74 68 65 20 73 61 6d 65 20 6e  ulate the same n
+43b3: 75 6d 62 65 72 2e 00 1d 43 00 00 29 43 00 00 37  umber...C..)C..7
+43c3: 43 00 00 45 43 00 00 53 43 00 00 60 43 00 00 45  C..EC..SC..`C..E
+43d3: 00 00 00 6f 00 00 00 9f 00 00 00 78 44 00 00 2b  ...o.......xD..+
+43e3: 44 00 00 ea 43 00 00                             D...C..
+4432: 42 fb                                            B.
+4451: 42 fb                                            B.
+4456: 42 fb                                            B.
+4475: 42 fb                                            B.
+44ce: 42 fb                                            B.
+ff00: 7f 44 98 44 34 44 4e 44 ef 43 0b 44 9e 44 b7 44  .D.D4DND.C.D.D.D
+ff10: 58 44 72 44 0d 44 29 44 d0 45 4c 46 55 45 a8 46  XDrD.D)D.ELFUE.F
+ff20: ca 44 77 47 7a 47 7d 47                          .DwG.G.G
+ffd4: 3b 48 3b 48 3b 48 39 48 3b 48 36 48              ;H;H;H9H;H6H
+ffe4: 3b 48 3b 48 3b 48 39 48 3b 48 36 48              ;H;H;H9H;H6H
+fff4: 3b 48 3b 48 3b 48 39 48 ca 44 36 48              ;H;H;H9H.D6H
+

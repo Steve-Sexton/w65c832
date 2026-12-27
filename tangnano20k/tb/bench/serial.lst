@@ -1,0 +1,223 @@
+;; Computes a CRC-16 of 16 bytes and prints it as a line of text, 12 times. The print routine
+;; is the one of asm/selftest.asm: wait until the UART is free, then send.
+.65832
+.include "bench.inc"
+.org 0x4000
+  begin
+0x4000: 18               clc                                      cycles: ?
+
+0x4001: fb               xce                                      cycles: ?
+
+0x4002: e2 30            sep #0x30                                cycles: ?
+
+0x4004: a9 01            lda #0x0001                              cycles: ?
+
+0x4006: 8d 3f 80         sta 0x803f                               cycles: ?
+
+  rep #0x30
+0x4009: c2 30            rep #0x30                                cycles: ?
+
+  stz 0x12
+0x400b: 64 12            stz 0x12                                 cycles: ?
+
+  lda.w #12
+0x400d: a9 0c 00         lda #0x000c                              cycles: ?
+
+  sta 0x10
+0x4010: 85 10            sta 0x10                                 cycles: ?
+
+line:
+  lda.w #0xffff
+0x4012: a9 ff ff         lda #0xffff                              cycles: ?
+
+  ldx.w #0
+0x4015: a2 00 00         ldx #0x0000                              cycles: ?
+
+crc:
+  eor 0x12
+0x4018: 45 12            eor 0x12                                 cycles: ?
+
+  eor 0x4000,x
+0x401a: 5d 00 40         eor 0x4000,x                             cycles: ?
+
+  ldy.w #16
+0x401d: a0 10 00         ldy #0x0010                              cycles: ?
+
+bit:
+  asl
+0x4020: 0a               asl                                      cycles: ?
+
+  bcc no_carry
+0x4021: 90 03            bcc 0x4026 (offset=3)                    cycles: ?
+
+  eor.w #0x1021
+0x4023: 49 21 10         eor #0x1021                              cycles: ?
+
+no_carry:
+  dey
+0x4026: 88               dey                                      cycles: ?
+
+  bne bit
+0x4027: d0 f7            bne 0x4020 (offset=-9)                   cycles: ?
+
+  inx
+0x4029: e8               inx                                      cycles: ?
+
+  cpx.w #16
+0x402a: e0 10 00         cpx #0x0010                              cycles: ?
+
+  bne crc
+0x402d: d0 e9            bne 0x4018 (offset=-23)                  cycles: ?
+
+  sta 0x12
+0x402f: 85 12            sta 0x12                                 cycles: ?
+
+  sep #0x20
+0x4031: e2 20            sep #0x20                                cycles: ?
+
+  ldx.w #0
+0x4033: a2 00 00         ldx #0x0000                              cycles: ?
+
+print:
+  lda text,x
+0x4036: bd 93 40         lda 0x4093,x                             cycles: ?
+
+  beq number
+0x4039: f0 07            beq 0x4042 (offset=7)                    cycles: ?
+
+  jsr send
+0x403b: 20 86 40         jsr 0x4086                               cycles: ?
+
+  inx
+0x403e: e8               inx                                      cycles: ?
+
+  jmp print
+0x403f: 4c 36 40         jmp 0x4036                               cycles: ?
+
+number:
+  lda 0x13
+0x4042: a5 13            lda 0x13                                 cycles: ?
+
+  jsr hex
+0x4044: 20 73 40         jsr 0x4073                               cycles: ?
+
+  lda 0x12
+0x4047: a5 12            lda 0x12                                 cycles: ?
+
+  jsr hex
+0x4049: 20 73 40         jsr 0x4073                               cycles: ?
+
+  lda.b #0x0d
+0x404c: a9 0d            lda #0x010d                              cycles: ?
+
+  jsr send
+0x404e: 20 86 40         jsr 0x4086                               cycles: ?
+
+  lda.b #0x0a
+0x4051: a9 0a            lda #0x010a                              cycles: ?
+
+  jsr send
+0x4053: 20 86 40         jsr 0x4086                               cycles: ?
+
+  rep #0x20
+0x4056: c2 20            rep #0x20                                cycles: ?
+
+  dec 0x10
+0x4058: c6 10            dec 0x10                                 cycles: ?
+
+  bne line
+0x405a: d0 b6            bne 0x4012 (offset=-74)                  cycles: ?
+
+  lda 0x12
+0x405c: a5 12            lda 0x12                                 cycles: ?
+
+  result
+0x405e: e2 20            sep #0x20                                cycles: ?
+
+0x4060: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4063: eb               xba                                      cycles: ?
+
+0x4064: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4067: c2 20            rep #0x20                                cycles: ?
+
+  finish
+0x4069: e2 20            sep #0x20                                cycles: ?
+
+0x406b: a9 02            lda #0x0002                              cycles: ?
+
+0x406d: 8d 3f 80         sta 0x803f                               cycles: ?
+
+0x4070: 4c 70 40         jmp 0x4070                               cycles: ?
+
+
+hex:
+  pha
+0x4073: 48               pha                                      cycles: ?
+
+  lsr
+0x4074: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4075: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4076: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4077: 4a               lsr                                      cycles: ?
+
+  jsr digit
+0x4078: 20 7e 40         jsr 0x407e                               cycles: ?
+
+  pla
+0x407b: 68               pla                                      cycles: ?
+
+  and.b #0x0f
+0x407c: 29 0f            and #0x000f                              cycles: ?
+
+digit:
+  cmp.b #10
+0x407e: c9 0a            cmp #0x000a                              cycles: ?
+
+  bcc below_10
+0x4080: 90 02            bcc 0x4084 (offset=2)                    cycles: ?
+
+  adc.b #6
+0x4082: 69 06            adc #0x0006                              cycles: ?
+
+below_10:
+  adc.b #'0'
+0x4084: 69 30            adc #0x0030                              cycles: ?
+
+send:
+  pha
+0x4086: 48               pha                                      cycles: ?
+
+wait:
+  lda UART_CTL
+0x4087: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #1
+0x408a: 29 01            and #0x0001                              cycles: ?
+
+  bne wait
+0x408c: d0 f9            bne 0x4087 (offset=-7)                   cycles: ?
+
+  pla
+0x408e: 68               pla                                      cycles: ?
+
+  sta UART_TX
+0x408f: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  rts
+0x4092: 60               rts                                      cycles: ?
+
+
+text:
+  .asciiz "crc of 16 bytes = "
+data sections:
+4093: 63 72 63 20 6f 66 20 31 36 20 62 79 74 65 73 20  crc of 16 b.tes 
+40a3: 3d 20 00                                         = .
+

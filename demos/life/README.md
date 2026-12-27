@@ -108,5 +108,6 @@ Not tested: 3000 generations with no change of the counter.
 | File | What it is |
 |---|---|
 | [`life.asm`](life.asm) | The program |
+| [`life.hex`](life.hex), [`life.lst`](life.lst) | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | [`check.py`](check.py) | The test, with the Python model and the planted defects |
 | [`README.md`](README.md) | This page |

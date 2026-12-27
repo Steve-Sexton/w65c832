@@ -1,0 +1,250 @@
+;; RAM block test for the CPU test build (tools/board.py ram).
+;;
+;; For every address T of bank 0: put a pointer to T in memory so that its high
+;; byte is at T ^ mask, do another store to leave its inverse on the data bus,
+;; and write to T through the pointer. The last read before the write is then at
+;; T ^ mask, and that byte must not change. Some block RAMs of GW2A chips write
+;; the old data to the old address bits there.
+;;
+;; The PC sets MASK, SEED and SKIP (first address of the 1 KB that holds this
+;; program and its data, not tested) and reads COUNT and LOG.
+
+.65816
+
+.org 0x0400
+  jmp start
+0x0400: 4c 13 04         jmp 0x0413                               cycles: ?
+
+MASK:   .dw 1
+SEED:   .dw 0
+SKIP:   .dw 0x0400
+COUNT:  .dw 0          ; errors
+LOGPTR: .dw 0
+T:      .dw 0
+OLD:    .dw 0          ; work byte
+FIRST:  .dw 0          ; first address to test
+
+start:
+  clc
+0x0413: 18               clc                                      cycles: ?
+
+  xce
+0x0414: fb               xce                                      cycles: ?
+
+  rep #0x30
+0x0415: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #0x0400 + 0x3f0
+0x0417: a9 f0 07         lda #0x07f0                              cycles: ?
+
+  tcs
+0x041a: 1b               tcs                                      cycles: ?
+
+  lda FIRST
+0x041b: ad 11 04         lda 0x0411                               cycles: ?
+
+  sta T
+0x041e: 8d 0d 04         sta 0x040d                               cycles: ?
+
+  lda.w #0
+0x0421: a9 00 00         lda #0x0000                              cycles: ?
+
+  sta COUNT
+0x0424: 8d 09 04         sta 0x0409                               cycles: ?
+
+  sta LOGPTR
+0x0427: 8d 0b 04         sta 0x040b                               cycles: ?
+
+loop:
+  lda T
+0x042a: ad 0d 04         lda 0x040d                               cycles: ?
+
+  sec
+0x042d: 38               sec                                      cycles: ?
+
+  sbc SKIP
+0x042e: ed 07 04         sbc 0x0407                               cycles: ?
+
+  cmp.w #0x0400
+0x0431: c9 00 04         cmp #0x0400                              cycles: ?
+
+  bcc next             ; T is in this program
+0x0434: 90 6f            bcc 0x04a5 (offset=111)                  cycles: ?
+
+  lda T
+0x0436: ad 0d 04         lda 0x040d                               cycles: ?
+
+  eor MASK
+0x0439: 4d 03 04         eor 0x0403                               cycles: ?
+
+  tax                  ; X = T ^ mask, gets the high byte of the pointer
+0x043c: aa               tax                                      cycles: ?
+
+  sec
+0x043d: 38               sec                                      cycles: ?
+
+  sbc SKIP
+0x043e: ed 07 04         sbc 0x0407                               cycles: ?
+
+  cmp.w #0x0402
+0x0441: c9 02 04         cmp #0x0402                              cycles: ?
+
+  bcc next             ; the pointer is in this program
+0x0444: 90 5f            bcc 0x04a5 (offset=95)                   cycles: ?
+
+  dex
+0x0446: ca               dex                                      cycles: ?
+
+  lda T
+0x0447: ad 0d 04         lda 0x040d                               cycles: ?
+
+  sta 0, x             ; the pointer (D is 0)
+0x044a: 95 00            sta 0x00,x                               cycles: ?
+
+  txa
+0x044c: 8a               txa                                      cycles: ?
+
+  tcd                  ; D = its address
+0x044d: 5b               tcd                                      cycles: ?
+
+  lda T
+0x044e: ad 0d 04         lda 0x040d                               cycles: ?
+
+  eor SEED
+0x0451: 4d 05 04         eor 0x0405                               cycles: ?
+
+  and.w #0x00ff
+0x0454: 29 ff 00         and #0x00ff                              cycles: ?
+
+  sta OLD              ; the new value
+0x0457: 8d 0f 04         sta 0x040f                               cycles: ?
+
+  lda T
+0x045a: ad 0d 04         lda 0x040d                               cycles: ?
+
+  eor.w #0xffff
+0x045d: 49 ff ff         eor #0xffff                              cycles: ?
+
+  and.w #0xff00
+0x0460: 29 00 ff         and #0xff00                              cycles: ?
+
+  ora OLD              ; A = inverse of the high byte, new value
+0x0463: 0d 0f 04         ora 0x040f                               cycles: ?
+
+  sep #0x20
+0x0466: e2 20            sep #0x20                                cycles: ?
+
+  xba
+0x0468: eb               xba                                      cycles: ?
+
+  sta OLD              ; the inverse stays on the data bus
+0x0469: 8d 0f 04         sta 0x040f                               cycles: ?
+
+  xba
+0x046c: eb               xba                                      cycles: ?
+
+  sta (0)              ; reads the pointer, then writes to T
+0x046d: 92 00            sta (0x00)                               cycles: ?
+
+  rep #0x20
+0x046f: c2 20            rep #0x20                                cycles: ?
+
+  lda.w #0
+0x0471: a9 00 00         lda #0x0000                              cycles: ?
+
+  tcd
+0x0474: 5b               tcd                                      cycles: ?
+
+  inx
+0x0475: e8               inx                                      cycles: ?
+
+  sep #0x20
+0x0476: e2 20            sep #0x20                                cycles: ?
+
+  lda 0, x             ; the byte at T ^ mask
+0x0478: b5 00            lda 0x00,x                               cycles: ?
+
+  cmp T + 1
+0x047a: cd 0e 04         cmp 0x040e                               cycles: ?
+
+  beq good
+0x047d: f0 24            beq 0x04a3 (offset=36)                   cycles: ?
+
+  rep #0x20
+0x047f: c2 20            rep #0x20                                cycles: ?
+
+  pha
+0x0481: 48               pha                                      cycles: ?
+
+  inc COUNT
+0x0482: ee 09 04         inc 0x0409                               cycles: ?
+
+  ldy LOGPTR
+0x0485: ac 0b 04         ldy 0x040b                               cycles: ?
+
+  cpy.w #64 * 4
+0x0488: c0 00 01         cpy #0x0100                              cycles: ?
+
+  bcs full
+0x048b: b0 13            bcs 0x04a0 (offset=19)                   cycles: ?
+
+  lda T
+0x048d: ad 0d 04         lda 0x040d                               cycles: ?
+
+  sta LOG, y
+0x0490: 99 b0 04         sta 0x04b0,y                             cycles: ?
+
+  pla
+0x0493: 68               pla                                      cycles: ?
+
+  sta LOG + 2, y       ; low byte: what was read
+0x0494: 99 b2 04         sta 0x04b2,y                             cycles: ?
+
+  iny
+0x0497: c8               iny                                      cycles: ?
+
+  iny
+0x0498: c8               iny                                      cycles: ?
+
+  iny
+0x0499: c8               iny                                      cycles: ?
+
+  iny
+0x049a: c8               iny                                      cycles: ?
+
+  sty LOGPTR
+0x049b: 8c 0b 04         sty 0x040b                               cycles: ?
+
+  bra next
+0x049e: 80 05            bra 0x04a5 (offset=5)                    cycles: ?
+
+full:
+  pla
+0x04a0: 68               pla                                      cycles: ?
+
+  bra next
+0x04a1: 80 02            bra 0x04a5 (offset=2)                    cycles: ?
+
+good:
+  rep #0x20
+0x04a3: c2 20            rep #0x20                                cycles: ?
+
+next:
+  inc T
+0x04a5: ee 0d 04         inc 0x040d                               cycles: ?
+
+  beq done
+0x04a8: f0 03            beq 0x04ad (offset=3)                    cycles: ?
+
+  jmp loop
+0x04aa: 4c 2a 04         jmp 0x042a                               cycles: ?
+
+done:
+  jmp done
+0x04ad: 4c ad 04         jmp 0x04ad                               cycles: ?
+
+
+LOG:
+data sections:
+0403: 01 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00  ................
+

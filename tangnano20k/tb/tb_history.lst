@@ -1,0 +1,184 @@
+;; The program of tb_history.v: block moves of all forms, cut or not, loops, BRK, all modes.
+;; It ends in a branch to itself, which is a new entry each time.
+.65832
+.org 0x4000
+start:
+  cld
+0x4000: d8               cld                                      cycles: ?
+
+  ldx.b #0xff
+0x4001: a2 ff            ldx #0x00ff                              cycles: ?
+
+  txs
+0x4003: 9a               txs                                      cycles: ?
+
+  cli
+0x4004: 58               cli                                      cycles: ?
+
+  lda.b #0x03
+0x4005: a9 03            lda #0x0003                              cycles: ?
+
+loop_1:
+  dec
+0x4007: 3a               dec                                      cycles: ?
+
+  bne loop_1
+0x4008: d0 fd            bne 0x4007 (offset=-3)                   cycles: ?
+
+  lda.b #0x02
+0x400a: a9 02            lda #0x0002                              cycles: ?
+
+  ldx.b #0x10
+0x400c: a2 10            ldx #0x0010                              cycles: ?
+
+  ldy.b #0x20
+0x400e: a0 20            ldy #0x5420                              cycles: ?
+
+  .db 0x54, 0x00, 0x00   ; mvn, 3 bytes, 8 bit X and Y
+  jsr sub
+0x4013: 20 5e 40         jsr 0x405e                               cycles: ?
+
+  brk
+0x4016: 00               brk                                      cycles: ?
+
+  nop
+0x4017: ea               nop                                      cycles: ?
+
+  clc
+0x4018: 18               clc                                      cycles: ?
+
+  xce                    ; 65816
+0x4019: fb               xce                                      cycles: ?
+
+  rep #0x30
+0x401a: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #0x0004
+0x401c: a9 04 00         lda #0x0004                              cycles: ?
+
+  ldx.w #0x4000
+0x401f: a2 00 40         ldx #0x4000                              cycles: ?
+
+  ldy.w #0x0310
+0x4022: a0 10 03         ldy #0x0310                              cycles: ?
+
+  .db 0x54, 0x00, 0x00   ; 3 bytes, 16 bit X and Y
+  lda.w #0x0003
+0x4028: a9 03 00         lda #0x0003                              cycles: ?
+
+  .db 0x44, 0x00, 0x00
+  sep #0x20
+0x402e: e2 20            sep #0x20                                cycles: ?
+
+  pea 0x1234
+0x4030: f4 34 12         pea 0x1234                               cycles: ?
+
+  pla
+0x4033: 68               pla                                      cycles: ?
+
+  pla
+0x4034: 68               pla                                      cycles: ?
+
+  sec
+0x4035: 38               sec                                      cycles: ?
+
+  clv
+0x4036: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; 65832, 32 bit A
+  rep #0x30
+0x4039: c2 30            rep #0x30                                cycles: ?
+
+  .db 0x42, 0x12         ; wdm
+  .db 0xa9, 0x05, 0x00, 0x00, 0x00    ; lda #5
+  .db 0xa2, 0x00, 0x40, 0x00, 0x00    ; ldx #0x4000
+  .db 0xa0, 0x40, 0x03, 0x00, 0x00    ; ldy #0x340
+  .db 0x54               ; mvn, 1 byte
+  .db 0xa9, 0x03, 0x00, 0x00, 0x00
+  .db 0x44               ; mvp, 1 byte
+  jsl long
+0x4053: 22 62 40 00      jsr 0x004062                             cycles: ?
+
+  sei
+0x4057: 78               sei                                      cycles: ?
+
+  nop
+0x4058: ea               nop                                      cycles: ?
+
+  nop
+0x4059: ea               nop                                      cycles: ?
+
+  cli
+0x405a: 58               cli                                      cycles: ?
+
+  brl far
+0x405b: 82 08 00         brl 0x4066 (offset=8)                    cycles: ?
+
+sub:
+  inc 0x0301
+0x405e: ee 01 03         inc 0x0301                               cycles: ?
+
+  rts
+0x4061: 60               rts                                      cycles: ?
+
+long:
+  ror 0x0302
+0x4062: 6e 02 03         ror 0x0302                               cycles: ?
+
+  rtl
+0x4065: 6b               rtl                                      cycles: ?
+
+far:
+  sta 0x0334
+0x4066: 8d 34 03         sta 0x0334                               cycles: ?
+
+  sta 0x30c110,x
+0x4069: 9f 10 c1 30      sta 0x30c110,x                           cycles: ?
+
+end:
+  bra end
+0x406d: 80 fe            bra 0x406d (offset=-2)                   cycles: ?
+
+h_irq:
+  inc 0x40
+0x406f: e6 40            inc 0x40                                 cycles: ?
+
+  rti
+0x4071: 40               rti                                      cycles: ?
+
+h_nmi:
+  inc 0x48
+0x4072: e6 48            inc 0x48                                 cycles: ?
+
+  .db 0xea
+  rti
+0x4075: 40               rti                                      cycles: ?
+
+h_brk:
+  inc 0x50
+0x4076: e6 50            inc 0x50                                 cycles: ?
+
+  rti
+0x4078: 40               rti                                      cycles: ?
+
+.org 0xff00
+  .dw end
+.org 0xffd4
+  .dw 0, h_brk, 0, h_nmi, 0, h_irq
+.org 0xffe4
+  .dw 0, h_brk, 0, h_nmi, 0, h_irq
+.org 0xfff4
+  .dw 0, 0, 0, h_nmi, 0, h_brk
+data sections:
+4010: 54 00 00                                         T..
+4025: 54 00 00                                         T..
+402b: 44 00 00                                         D..
+4037: 42 fb                                            B.
+403b: 42 12 a9 05 00 00 00 a2 00 40 00 00 a0 40 03 00  B........@...@..
+404b: 00 54 a9 03 00 00 00 44                          .T.....D
+4074: ea                                               .
+ff00: 6d 40                                            m@
+ffd4: 00 00 76 40 00 00 72 40 00 00 6f 40              ..v@..r@..o@
+ffe4: 00 00 76 40 00 00 72 40 00 00 6f 40              ..v@..r@..o@
+fff4: 00 00 00 00 00 00 72 40 00 00 76 40              ......r@..v@
+

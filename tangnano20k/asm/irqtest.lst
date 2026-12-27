@@ -1,0 +1,1556 @@
+;; IRQ and NMI at every clock, for the CPU test build (tools/board.py irq).
+;;
+;; BODY is a mix of instructions (math, stack, JSR, read-modify-write, a block
+;; move, decimal). It runs once without an interrupt, then once for each delay
+;; from 0 to LAST clocks after the start, with an interrupt at that clock. Each
+;; run must take exactly one interrupt, through the vector of the CPU mode, and
+;; must give the same results and stack pointer as the first run.
+;;
+;; The PC sets MODE   0 6502, 1 65816, 2 65832 with E8 = 1, 3 65832 with E8 = 0
+;;            KIND   0 IRQ, 1 NMI while I = 1, 2 IRQ while I = 1 (must wait),
+;;                   3 IRQ with I = 0 also during the mode changes (42 FB)
+;;            LAST   last delay
+;; and reads ERRORS, FIRST (first delay with an error, and its code), INBODY
+;; (interrupts taken in the mode under test), WAIERR, and XBEFORE and XAFTER
+;; (interrupts directly before and directly after a 42 FB).
+;; The control code runs in 6502 mode.
+
+.65832
+
+.org 0x0400
+  jmp start
+0x0400: 4c 52 04         jmp 0x0452                               cycles: ?
+
+MODE:   .db 0
+KIND:   .db 0
+LAST:   .dw 0x0e00
+ERRORS: .dw 0
+FIRST:  .dw 0
+CODE:   .db 0
+INBODY: .dw 0
+WAIERR: .db 0
+DELAY:  .dw 0
+XBEFORE: .dw 0
+XAFTER: .dw 0
+COUNT:  .db 0          ; interrupts taken in this run
+WHO:    .db 0          ; handler: MODE + 1, 1 outside of BODY, 0xff wrong vector
+SPSAVE: .db 0
+SEENX:  .db 0, 0, 0, 0 ; X in the handler
+ZERO:   .db 0, 0, 0, 0
+PSAVE:  .db 0
+SEENPC: .dw 0          ; return address in the handler
+VEC:    .db 0          ; vector of the handler: 1 6502, 2 65816, 3 65832
+VECTORS: .db 1, 2, 3, 3    ; for each MODE
+XFE_AT: .dw xfe_e8_0, xfe_e8_1, xfe_leave
+XFE_VEC: .db 2, 3, 2, 3, 0, 1      ; right vector before and after each of them
+PHASE:  .db 0, 0, 0, 0 ; not 0 while BODY runs in the mode under test
+K1:     .db 0x99, 0x27, 0x81, 0x46
+K2:     .db 0x72, 0x95, 0x34, 0x58
+K4:     .db 0xff, 0xff, 0x01, 0x00
+FROM:   .db 0x10, 0x0e, 0x00, 0x00
+DEST:   .db 0x40, 0x0e, 0x00, 0x00
+SIZE:   .db 0x07, 0x00, 0x00, 0x00
+MOVEV:  .dw move_3
+RES     equ 0x0d00     ; results, 48 bytes
+REF     equ 0x0d80     ; results of the run without an interrupt
+
+start:
+  sei
+0x0452: 78               sei                                      cycles: ?
+
+  cld
+0x0453: d8               cld                                      cycles: ?
+
+  ldx.b #0xff
+0x0454: a2 ff            ldx #0x00ff                              cycles: ?
+
+  txs
+0x0456: 9a               txs                                      cycles: ?
+
+  ldx.b #0             ; source bytes of the move
+0x0457: a2 00            ldx #0x0000                              cycles: ?
+
+fill:
+  txa
+0x0459: 8a               txa                                      cycles: ?
+
+  eor.b #0x5a
+0x045a: 49 5a            eor #0x005a                              cycles: ?
+
+  sta 0x0e10, x
+0x045c: 9d 10 0e         sta 0x0e10,x                             cycles: ?
+
+  sta 0x10, x
+0x045f: 95 10            sta 0x10,x                               cycles: ?
+
+  inx
+0x0461: e8               inx                                      cycles: ?
+
+  cpx.b #8
+0x0462: e0 08            cpx #0x0008                              cycles: ?
+
+  bne fill
+0x0464: d0 f3            bne 0x0459 (offset=-13)                  cycles: ?
+
+  lda.b #move_3 & 255
+0x0466: a9 8d            lda #0x008d                              cycles: ?
+
+  sta MOVEV
+0x0468: 8d 50 04         sta 0x0450                               cycles: ?
+
+  lda.b #move_3 >> 8
+0x046b: a9 07            lda #0x0007                              cycles: ?
+
+  sta MOVEV + 1
+0x046d: 8d 51 04         sta 0x0451                               cycles: ?
+
+  lda MODE
+0x0470: ad 03 04         lda 0x0403                               cycles: ?
+
+  cmp.b #2
+0x0473: c9 02            cmp #0x0002                              cycles: ?
+
+  bcc set_first
+0x0475: 90 0a            bcc 0x0481 (offset=10)                   cycles: ?
+
+  lda.b #move_1 & 255  ; 32 bit index registers: MVN without operands
+0x0477: a9 91            lda #0x0091                              cycles: ?
+
+  sta MOVEV
+0x0479: 8d 50 04         sta 0x0450                               cycles: ?
+
+  lda.b #move_1 >> 8
+0x047c: a9 07            lda #0x0007                              cycles: ?
+
+  sta MOVEV + 1
+0x047e: 8d 51 04         sta 0x0451                               cycles: ?
+
+set_first:
+  ldx MODE
+0x0481: ae 03 04         ldx 0x0403                               cycles: ?
+
+  lda VECTORS, x
+0x0484: bd 24 04         lda 0x0424,x                             cycles: ?
+
+  sta XFE_VEC + 4
+0x0487: 8d 32 04         sta 0x0432                               cycles: ?
+
+  lda.b #0x58          ; CLI
+0x048a: a9 58            lda #0x0058                              cycles: ?
+
+  ldy.b #0x58
+0x048c: a0 58            ldy #0x0058                              cycles: ?
+
+  ldx KIND
+0x048e: ae 04 04         ldx 0x0404                               cycles: ?
+
+  cpx.b #3
+0x0491: e0 03            cpx #0x0003                              cycles: ?
+
+  beq set_mask
+0x0493: f0 08            beq 0x049d (offset=8)                    cycles: ?
+
+  ldy.b #0x78          ; SEI
+0x0495: a0 78            ldy #0x0078                              cycles: ?
+
+  cpx.b #0
+0x0497: e0 00            cpx #0x0000                              cycles: ?
+
+  beq set_mask
+0x0499: f0 02            beq 0x049d (offset=2)                    cycles: ?
+
+  lda.b #0x78
+0x049b: a9 78            lda #0x0178                              cycles: ?
+
+set_mask:
+  sta body
+0x049d: 8d 2d 07         sta 0x072d                               cycles: ?
+
+  sty run_first
+0x04a0: 8c dd 06         sty 0x06dd                               cycles: ?
+
+  sty body_last
+0x04a3: 8c 7d 07         sty 0x077d                               cycles: ?
+
+  ;; Reference run.
+  jsr clear
+0x04a6: 20 b8 06         jsr 0x06b8                               cycles: ?
+
+  jsr run_mode
+0x04a9: 20 d9 06         jsr 0x06d9                               cycles: ?
+
+  ldx.b #47
+0x04ac: a2 2f            ldx #0x002f                              cycles: ?
+
+copy:
+  lda RES, x
+0x04ae: bd 00 0d         lda 0x0d00,x                             cycles: ?
+
+  sta REF, x
+0x04b1: 9d 80 0d         sta 0x0d80,x                             cycles: ?
+
+  dex
+0x04b4: ca               dex                                      cycles: ?
+
+  bpl copy
+0x04b5: 10 f7            bpl 0x04ae (offset=-9)                   cycles: ?
+
+
+delay_loop:
+  jsr clear
+0x04b7: 20 b8 06         jsr 0x06b8                               cycles: ?
+
+  lda DELAY
+0x04ba: ad 0f 04         lda 0x040f                               cycles: ?
+
+  sta 0xbffe
+0x04bd: 8d fe bf         sta 0xbffe                               cycles: ?
+
+  lda DELAY + 1
+0x04c0: ad 10 04         lda 0x0410                               cycles: ?
+
+  sta 0xbfff
+0x04c3: 8d ff bf         sta 0xbfff                               cycles: ?
+
+  lda.b #1
+0x04c6: a9 01            lda #0x0001                              cycles: ?
+
+  ldx KIND
+0x04c8: ae 04 04         ldx 0x0404                               cycles: ?
+
+  cpx.b #1
+0x04cb: e0 01            cpx #0x0001                              cycles: ?
+
+  bne source
+0x04cd: d0 02            bne 0x04d1 (offset=2)                    cycles: ?
+
+  lda.b #2
+0x04cf: a9 02            lda #0x0002                              cycles: ?
+
+source:
+  sta 0xbffd           ; the clocks start here
+0x04d1: 8d fd bf         sta 0xbffd                               cycles: ?
+
+  jsr run_mode
+0x04d4: 20 d9 06         jsr 0x06d9                               cycles: ?
+
+  ldy.b #1
+0x04d7: a0 01            ldy #0x0001                              cycles: ?
+
+  lda KIND             ; IRQ with I = 1: nothing may have happened yet
+0x04d9: ad 04 04         lda 0x0404                               cycles: ?
+
+  cmp.b #2
+0x04dc: c9 02            cmp #0x0002                              cycles: ?
+
+  bne in_mode
+0x04de: d0 08            bne 0x04e8 (offset=8)                    cycles: ?
+
+  lda COUNT
+0x04e0: ad 15 04         lda 0x0415                               cycles: ?
+
+  beq wait
+0x04e3: f0 10            beq 0x04f5 (offset=16)                   cycles: ?
+
+  jmp error
+0x04e5: 4c 4f 05         jmp 0x054f                               cycles: ?
+
+in_mode:
+  lda COUNT
+0x04e8: ad 15 04         lda 0x0415                               cycles: ?
+
+  beq wait
+0x04eb: f0 08            beq 0x04f5 (offset=8)                    cycles: ?
+
+  inc INBODY
+0x04ed: ee 0c 04         inc 0x040c                               cycles: ?
+
+  bne wait
+0x04f0: d0 03            bne 0x04f5 (offset=3)                    cycles: ?
+
+  inc INBODY + 1
+0x04f2: ee 0d 04         inc 0x040d                               cycles: ?
+
+wait:                  ; a late interrupt comes here, in 6502 mode
+  ldx.b #0
+0x04f5: a2 00            ldx #0x0000                              cycles: ?
+
+wait_loop:
+  cli
+0x04f7: 58               cli                                      cycles: ?
+
+  nop
+0x04f8: ea               nop                                      cycles: ?
+
+  sei
+0x04f9: 78               sei                                      cycles: ?
+
+  lda COUNT
+0x04fa: ad 15 04         lda 0x0415                               cycles: ?
+
+  bne taken
+0x04fd: d0 08            bne 0x0507 (offset=8)                    cycles: ?
+
+  inx
+0x04ff: e8               inx                                      cycles: ?
+
+  bne wait_loop
+0x0500: d0 f5            bne 0x04f7 (offset=-11)                  cycles: ?
+
+  ldy.b #2             ; never taken
+0x0502: a0 02            ldy #0x0102                              cycles: ?
+
+  jmp error
+0x0504: 4c 4f 05         jmp 0x054f                               cycles: ?
+
+taken:
+  ldy.b #3
+0x0507: a0 03            ldy #0x0003                              cycles: ?
+
+  cmp.b #1
+0x0509: c9 01            cmp #0x0001                              cycles: ?
+
+  bne error            ; more than one
+0x050b: d0 42            bne 0x054f (offset=66)                   cycles: ?
+
+  ldy.b #4
+0x050d: a0 04            ldy #0x0004                              cycles: ?
+
+  lda WHO
+0x050f: ad 16 04         lda 0x0416                               cycles: ?
+
+  cmp.b #1
+0x0512: c9 01            cmp #0x0001                              cycles: ?
+
+  beq who_ok           ; the 6502 handler, after the body
+0x0514: f0 08            beq 0x051e (offset=8)                    cycles: ?
+
+  sec
+0x0516: 38               sec                                      cycles: ?
+
+  sbc.b #1
+0x0517: e9 01            sbc #0x0001                              cycles: ?
+
+  cmp MODE
+0x0519: cd 03 04         cmp 0x0403                               cycles: ?
+
+  bne error            ; wrong vector
+0x051c: d0 31            bne 0x054f (offset=49)                   cycles: ?
+
+who_ok:
+  jsr xfe_check
+0x051e: 20 75 06         jsr 0x0675                               cycles: ?
+
+  ldy.b #6
+0x0521: a0 06            ldy #0x0006                              cycles: ?
+
+  bcs error
+0x0523: b0 2a            bcs 0x054f (offset=42)                   cycles: ?
+
+  ldy.b #5
+0x0525: a0 05            ldy #0x0005                              cycles: ?
+
+  ldx.b #47
+0x0527: a2 2f            ldx #0x002f                              cycles: ?
+
+compare:
+  lda RES, x
+0x0529: bd 00 0d         lda 0x0d00,x                             cycles: ?
+
+  cmp REF, x
+0x052c: dd 80 0d         cmp 0x0d80,x                             cycles: ?
+
+  bne error
+0x052f: d0 1e            bne 0x054f (offset=30)                   cycles: ?
+
+  dex
+0x0531: ca               dex                                      cycles: ?
+
+  bpl compare
+0x0532: 10 f5            bpl 0x0529 (offset=-11)                  cycles: ?
+
+next:
+  lda DELAY
+0x0534: ad 0f 04         lda 0x040f                               cycles: ?
+
+  cmp LAST
+0x0537: cd 05 04         cmp 0x0405                               cycles: ?
+
+  bne more
+0x053a: d0 08            bne 0x0544 (offset=8)                    cycles: ?
+
+  lda DELAY + 1
+0x053c: ad 10 04         lda 0x0410                               cycles: ?
+
+  cmp LAST + 1
+0x053f: cd 06 04         cmp 0x0406                               cycles: ?
+
+  beq wai_tests
+0x0542: f0 2d            beq 0x0571 (offset=45)                   cycles: ?
+
+more:
+  inc DELAY
+0x0544: ee 0f 04         inc 0x040f                               cycles: ?
+
+  bne again
+0x0547: d0 03            bne 0x054c (offset=3)                    cycles: ?
+
+  inc DELAY + 1
+0x0549: ee 10 04         inc 0x0410                               cycles: ?
+
+again:
+  jmp delay_loop
+0x054c: 4c b7 04         jmp 0x04b7                               cycles: ?
+
+
+error:
+  lda ERRORS
+0x054f: ad 07 04         lda 0x0407                               cycles: ?
+
+  ora ERRORS + 1
+0x0552: 0d 08 04         ora 0x0408                               cycles: ?
+
+  bne counted
+0x0555: d0 0f            bne 0x0566 (offset=15)                   cycles: ?
+
+  sty CODE
+0x0557: 8c 0b 04         sty 0x040b                               cycles: ?
+
+  lda DELAY
+0x055a: ad 0f 04         lda 0x040f                               cycles: ?
+
+  sta FIRST
+0x055d: 8d 09 04         sta 0x0409                               cycles: ?
+
+  lda DELAY + 1
+0x0560: ad 10 04         lda 0x0410                               cycles: ?
+
+  sta FIRST + 1
+0x0563: 8d 0a 04         sta 0x040a                               cycles: ?
+
+counted:
+  inc ERRORS
+0x0566: ee 07 04         inc 0x0407                               cycles: ?
+
+  bne next
+0x0569: d0 c9            bne 0x0534 (offset=-55)                  cycles: ?
+
+  inc ERRORS + 1
+0x056b: ee 08 04         inc 0x0408                               cycles: ?
+
+  jmp next
+0x056e: 4c 34 05         jmp 0x0534                               cycles: ?
+
+
+;; WAI: with I = 0 the interrupt is taken, with I = 1 the program goes on and
+;; no interrupt is taken. Each with a request 500 clocks later.
+wai_tests:
+  lda.b #500 & 255
+0x0571: a9 f4            lda #0x00f4                              cycles: ?
+
+  sta 0xbffe
+0x0573: 8d fe bf         sta 0xbffe                               cycles: ?
+
+  lda.b #500 >> 8
+0x0576: a9 01            lda #0x0001                              cycles: ?
+
+  sta 0xbfff
+0x0578: 8d ff bf         sta 0xbfff                               cycles: ?
+
+  jsr clear
+0x057b: 20 b8 06         jsr 0x06b8                               cycles: ?
+
+  lda.b #1
+0x057e: a9 01            lda #0x0001                              cycles: ?
+
+  sta 0xbffd
+0x0580: 8d fd bf         sta 0xbffd                               cycles: ?
+
+  jsr enter
+0x0583: 20 05 07         jsr 0x0705                               cycles: ?
+
+  cli
+0x0586: 58               cli                                      cycles: ?
+
+  wai
+0x0587: cb               wai                                      cycles: ?
+
+  sei
+0x0588: 78               sei                                      cycles: ?
+
+  jsr leave
+0x0589: 20 27 07         jsr 0x0727                               cycles: ?
+
+  ldy.b #1
+0x058c: a0 01            ldy #0x0001                              cycles: ?
+
+  lda COUNT
+0x058e: ad 15 04         lda 0x0415                               cycles: ?
+
+  cmp.b #1
+0x0591: c9 01            cmp #0x0001                              cycles: ?
+
+  bne wai_error
+0x0593: d0 45            bne 0x05da (offset=69)                   cycles: ?
+
+  ldy.b #2
+0x0595: a0 02            ldy #0x0002                              cycles: ?
+
+  lda WHO
+0x0597: ad 16 04         lda 0x0416                               cycles: ?
+
+  sec
+0x059a: 38               sec                                      cycles: ?
+
+  sbc.b #1
+0x059b: e9 01            sbc #0x0001                              cycles: ?
+
+  cmp MODE
+0x059d: cd 03 04         cmp 0x0403                               cycles: ?
+
+  bne wai_error
+0x05a0: d0 38            bne 0x05da (offset=56)                   cycles: ?
+
+  jsr clear
+0x05a2: 20 b8 06         jsr 0x06b8                               cycles: ?
+
+  lda.b #1
+0x05a5: a9 01            lda #0x0001                              cycles: ?
+
+  sta 0xbffd
+0x05a7: 8d fd bf         sta 0xbffd                               cycles: ?
+
+  jsr enter
+0x05aa: 20 05 07         jsr 0x0705                               cycles: ?
+
+  sei
+0x05ad: 78               sei                                      cycles: ?
+
+  wai
+0x05ae: cb               wai                                      cycles: ?
+
+  jsr leave
+0x05af: 20 27 07         jsr 0x0727                               cycles: ?
+
+  ldy.b #3
+0x05b2: a0 03            ldy #0x0003                              cycles: ?
+
+  lda COUNT
+0x05b4: ad 15 04         lda 0x0415                               cycles: ?
+
+  bne wai_error
+0x05b7: d0 21            bne 0x05da (offset=33)                   cycles: ?
+
+  lda.b #0
+0x05b9: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0xbffc
+0x05bb: 8d fc bf         sta 0xbffc                               cycles: ?
+
+  jsr clear
+0x05be: 20 b8 06         jsr 0x06b8                               cycles: ?
+
+  lda.b #2             ; NMI ends WAI with I = 1 and is taken
+0x05c1: a9 02            lda #0x0002                              cycles: ?
+
+  sta 0xbffd
+0x05c3: 8d fd bf         sta 0xbffd                               cycles: ?
+
+  jsr enter
+0x05c6: 20 05 07         jsr 0x0705                               cycles: ?
+
+  sei
+0x05c9: 78               sei                                      cycles: ?
+
+  wai
+0x05ca: cb               wai                                      cycles: ?
+
+  jsr leave
+0x05cb: 20 27 07         jsr 0x0727                               cycles: ?
+
+  ldy.b #4
+0x05ce: a0 04            ldy #0x0004                              cycles: ?
+
+  lda COUNT
+0x05d0: ad 15 04         lda 0x0415                               cycles: ?
+
+  cmp.b #1
+0x05d3: c9 01            cmp #0x0001                              cycles: ?
+
+  bne wai_error
+0x05d5: d0 03            bne 0x05da (offset=3)                    cycles: ?
+
+  jmp mask_tests
+0x05d7: 4c e0 05         jmp 0x05e0                               cycles: ?
+
+wai_error:
+  sty WAIERR
+0x05da: 8c 0e 04         sty 0x040e                               cycles: ?
+
+end:
+  jmp end
+0x05dd: 4c dd 05         jmp 0x05dd                               cycles: ?
+
+
+;; An IRQ is waiting while I = 1. After CLI, PLP and REP the next instruction
+;; still runs before the interrupt (X = 1 in the handler), after RTI it does
+;; not (X = 0), as on the 6502 and the 65816.
+mask_tests:
+  jsr mask_begin
+0x05e0: 20 53 06         jsr 0x0653                               cycles: ?
+
+  ldx ZERO
+0x05e3: ae 1c 04         ldx 0x041c                               cycles: ?
+
+  cli
+0x05e6: 58               cli                                      cycles: ?
+
+  inx
+0x05e7: e8               inx                                      cycles: ?
+
+  inx
+0x05e8: e8               inx                                      cycles: ?
+
+  sei
+0x05e9: 78               sei                                      cycles: ?
+
+  jsr leave
+0x05ea: 20 27 07         jsr 0x0727                               cycles: ?
+
+  ldy.b #5
+0x05ed: a0 05            ldy #0x0005                              cycles: ?
+
+  lda.b #1
+0x05ef: a9 01            lda #0x0101                              cycles: ?
+
+  jsr mask_check
+0x05f1: 20 63 06         jsr 0x0663                               cycles: ?
+
+  jsr mask_begin
+0x05f4: 20 53 06         jsr 0x0653                               cycles: ?
+
+  ldx ZERO
+0x05f7: ae 1c 04         ldx 0x041c                               cycles: ?
+
+  php
+0x05fa: 08               php                                      cycles: ?
+
+  sep #0x20
+0x05fb: e2 20            sep #0x20                                cycles: ?
+
+  pla
+0x05fd: 68               pla                                      cycles: ?
+
+  and.b #0xfb
+0x05fe: 29 fb            and #0x00fb                              cycles: ?
+
+  pha
+0x0600: 48               pha                                      cycles: ?
+
+  plp
+0x0601: 28               plp                                      cycles: ?
+
+  inx
+0x0602: e8               inx                                      cycles: ?
+
+  inx
+0x0603: e8               inx                                      cycles: ?
+
+  sei
+0x0604: 78               sei                                      cycles: ?
+
+  jsr leave
+0x0605: 20 27 07         jsr 0x0727                               cycles: ?
+
+  ldy.b #6
+0x0608: a0 06            ldy #0x0006                              cycles: ?
+
+  lda.b #1
+0x060a: a9 01            lda #0x0101                              cycles: ?
+
+  jsr mask_check
+0x060c: 20 63 06         jsr 0x0663                               cycles: ?
+
+  jsr mask_begin
+0x060f: 20 53 06         jsr 0x0653                               cycles: ?
+
+  ldx ZERO
+0x0612: ae 1c 04         ldx 0x041c                               cycles: ?
+
+  rep #0x04
+0x0615: c2 04            rep #0x04                                cycles: ?
+
+  inx
+0x0617: e8               inx                                      cycles: ?
+
+  inx
+0x0618: e8               inx                                      cycles: ?
+
+  sei
+0x0619: 78               sei                                      cycles: ?
+
+  jsr leave
+0x061a: 20 27 07         jsr 0x0727                               cycles: ?
+
+  ldy.b #7
+0x061d: a0 07            ldy #0x0007                              cycles: ?
+
+  lda.b #1
+0x061f: a9 01            lda #0x0101                              cycles: ?
+
+  jsr mask_check
+0x0621: 20 63 06         jsr 0x0663                               cycles: ?
+
+  jsr mask_begin
+0x0624: 20 53 06         jsr 0x0653                               cycles: ?
+
+  ldx ZERO
+0x0627: ae 1c 04         ldx 0x041c                               cycles: ?
+
+  php
+0x062a: 08               php                                      cycles: ?
+
+  sep #0x20
+0x062b: e2 20            sep #0x20                                cycles: ?
+
+  pla
+0x062d: 68               pla                                      cycles: ?
+
+  and.b #0xfb
+0x062e: 29 fb            and #0x00fb                              cycles: ?
+
+  sta PSAVE
+0x0630: 8d 20 04         sta 0x0420                               cycles: ?
+
+  lda MODE
+0x0633: ad 03 04         lda 0x0403                               cycles: ?
+
+  beq rti_frame        ; 6502 mode has no program bank in the frame
+0x0636: f0 01            beq 0x0639 (offset=1)                    cycles: ?
+
+  phk
+0x0638: 4b               phk                                      cycles: ?
+
+rti_frame:
+  pea after_rti
+0x0639: f4 41 06         pea 0x0641                               cycles: ?
+
+  lda PSAVE
+0x063c: ad 20 04         lda 0x0420                               cycles: ?
+
+  pha
+0x063f: 48               pha                                      cycles: ?
+
+  rti
+0x0640: 40               rti                                      cycles: ?
+
+after_rti:
+  inx
+0x0641: e8               inx                                      cycles: ?
+
+  inx
+0x0642: e8               inx                                      cycles: ?
+
+  sei
+0x0643: 78               sei                                      cycles: ?
+
+  jsr leave
+0x0644: 20 27 07         jsr 0x0727                               cycles: ?
+
+  ldy.b #8
+0x0647: a0 08            ldy #0x0008                              cycles: ?
+
+  lda.b #0
+0x0649: a9 00            lda #0x0100                              cycles: ?
+
+  jsr mask_check
+0x064b: 20 63 06         jsr 0x0663                               cycles: ?
+
+  ldy.b #0
+0x064e: a0 00            ldy #0x0000                              cycles: ?
+
+  jmp wai_error
+0x0650: 4c da 05         jmp 0x05da                               cycles: ?
+
+
+mask_begin:
+  jsr clear
+0x0653: 20 b8 06         jsr 0x06b8                               cycles: ?
+
+  lda.b #0xee
+0x0656: a9 ee            lda #0x00ee                              cycles: ?
+
+  sta SEENX
+0x0658: 8d 18 04         sta 0x0418                               cycles: ?
+
+  lda.b #1
+0x065b: a9 01            lda #0x0001                              cycles: ?
+
+  sta 0xbffc
+0x065d: 8d fc bf         sta 0xbffc                               cycles: ?
+
+  jmp enter
+0x0660: 4c 05 07         jmp 0x0705                               cycles: ?
+
+
+;; One interrupt, with X = A in the handler, else error Y.
+mask_check:
+  cmp SEENX
+0x0663: cd 18 04         cmp 0x0418                               cycles: ?
+
+  bne mask_bad
+0x0666: d0 08            bne 0x0670 (offset=8)                    cycles: ?
+
+  lda COUNT
+0x0668: ad 15 04         lda 0x0415                               cycles: ?
+
+  cmp.b #1
+0x066b: c9 01            cmp #0x0001                              cycles: ?
+
+  bne mask_bad
+0x066d: d0 01            bne 0x0670 (offset=1)                    cycles: ?
+
+  rts
+0x066f: 60               rts                                      cycles: ?
+
+mask_bad:
+  pla
+0x0670: 68               pla                                      cycles: ?
+
+  pla
+0x0671: 68               pla                                      cycles: ?
+
+  jmp wai_error
+0x0672: 4c da 05         jmp 0x05da                               cycles: ?
+
+
+;; An interrupt directly before 42 FB uses the vector of the old mode, directly
+;; after it the vector of the new mode, and never comes between its two bytes.
+;; C = 1: error.
+xfe_check:
+  ldx.b #4
+0x0675: a2 04            ldx #0x0004                              cycles: ?
+
+xfe_site:
+  lda SEENPC
+0x0677: ad 21 04         lda 0x0421                               cycles: ?
+
+  sec
+0x067a: 38               sec                                      cycles: ?
+
+  sbc XFE_AT, x
+0x067b: fd 28 04         sbc 0x0428,x                             cycles: ?
+
+  tay
+0x067e: a8               tay                                      cycles: ?
+
+  lda SEENPC + 1
+0x067f: ad 22 04         lda 0x0422                               cycles: ?
+
+  sbc XFE_AT + 1, x
+0x0682: fd 29 04         sbc 0x0429,x                             cycles: ?
+
+  bne xfe_other
+0x0685: d0 0a            bne 0x0691 (offset=10)                   cycles: ?
+
+  cpy.b #1
+0x0687: c0 01            cpy #0x0001                              cycles: ?
+
+  beq xfe_bad
+0x0689: f0 2b            beq 0x06b6 (offset=43)                   cycles: ?
+
+  bcc xfe_before
+0x068b: 90 0a            bcc 0x0697 (offset=10)                   cycles: ?
+
+  cpy.b #2
+0x068d: c0 02            cpy #0x0002                              cycles: ?
+
+  beq xfe_after
+0x068f: f0 13            beq 0x06a4 (offset=19)                   cycles: ?
+
+xfe_other:
+  dex
+0x0691: ca               dex                                      cycles: ?
+
+  dex
+0x0692: ca               dex                                      cycles: ?
+
+  bpl xfe_site
+0x0693: 10 e2            bpl 0x0677 (offset=-30)                  cycles: ?
+
+  clc
+0x0695: 18               clc                                      cycles: ?
+
+  rts
+0x0696: 60               rts                                      cycles: ?
+
+xfe_before:
+  inc XBEFORE
+0x0697: ee 11 04         inc 0x0411                               cycles: ?
+
+  bne xfe_before_vec
+0x069a: d0 03            bne 0x069f (offset=3)                    cycles: ?
+
+  inc XBEFORE + 1
+0x069c: ee 12 04         inc 0x0412                               cycles: ?
+
+xfe_before_vec:
+  lda XFE_VEC, x
+0x069f: bd 2e 04         lda 0x042e,x                             cycles: ?
+
+  bra xfe_vec
+0x06a2: 80 0b            bra 0x06af (offset=11)                   cycles: ?
+
+xfe_after:
+  inc XAFTER
+0x06a4: ee 13 04         inc 0x0413                               cycles: ?
+
+  bne xfe_after_vec
+0x06a7: d0 03            bne 0x06ac (offset=3)                    cycles: ?
+
+  inc XAFTER + 1
+0x06a9: ee 14 04         inc 0x0414                               cycles: ?
+
+xfe_after_vec:
+  lda XFE_VEC + 1, x
+0x06ac: bd 2f 04         lda 0x042f,x                             cycles: ?
+
+xfe_vec:
+  cmp VEC
+0x06af: cd 23 04         cmp 0x0423                               cycles: ?
+
+  bne xfe_bad
+0x06b2: d0 02            bne 0x06b6 (offset=2)                    cycles: ?
+
+  clc
+0x06b4: 18               clc                                      cycles: ?
+
+  rts
+0x06b5: 60               rts                                      cycles: ?
+
+xfe_bad:
+  sec
+0x06b6: 38               sec                                      cycles: ?
+
+  rts
+0x06b7: 60               rts                                      cycles: ?
+
+
+;; Zero the results, the counter and the interrupt lines, and B: a block move
+;; leaves 0xffff in A, and its count is 16 bits in 6502 mode too.
+clear:
+  lda.b #0
+0x06b8: a9 00            lda #0x0000                              cycles: ?
+
+  xba
+0x06ba: eb               xba                                      cycles: ?
+
+  lda.b #0
+0x06bb: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0xbffc
+0x06bd: 8d fc bf         sta 0xbffc                               cycles: ?
+
+  sta COUNT
+0x06c0: 8d 15 04         sta 0x0415                               cycles: ?
+
+  sta WHO
+0x06c3: 8d 16 04         sta 0x0416                               cycles: ?
+
+  ldx.b #47
+0x06c6: a2 2f            ldx #0x002f                              cycles: ?
+
+clear_loop:
+  sta RES, x
+0x06c8: 9d 00 0d         sta 0x0d00,x                             cycles: ?
+
+  dex
+0x06cb: ca               dex                                      cycles: ?
+
+  bpl clear_loop
+0x06cc: 10 fa            bpl 0x06c8 (offset=-6)                   cycles: ?
+
+  ldx.b #7
+0x06ce: a2 07            ldx #0x0007                              cycles: ?
+
+clear_dest:
+  sta 0x0e40, x
+0x06d0: 9d 40 0e         sta 0x0e40,x                             cycles: ?
+
+  sta 0x40, x
+0x06d3: 95 40            sta 0x40,x                               cycles: ?
+
+  dex
+0x06d5: ca               dex                                      cycles: ?
+
+  bpl clear_dest
+0x06d6: 10 f8            bpl 0x06d0 (offset=-8)                   cycles: ?
+
+  rts
+0x06d8: 60               rts                                      cycles: ?
+
+
+run_mode:
+  tsx
+0x06d9: ba               tsx                                      cycles: ?
+
+  stx SPSAVE
+0x06da: 8e 17 04         stx 0x0417                               cycles: ?
+
+run_first:
+  sei                  ; or CLI
+0x06dd: 78               sei                                      cycles: ?
+
+  jsr enter
+0x06de: 20 05 07         jsr 0x0705                               cycles: ?
+
+  inc PHASE
+0x06e1: ee 34 04         inc 0x0434                               cycles: ?
+
+  jsr body
+0x06e4: 20 2d 07         jsr 0x072d                               cycles: ?
+
+  dec PHASE
+0x06e7: ce 34 04         dec 0x0434                               cycles: ?
+
+  jsr leave
+0x06ea: 20 27 07         jsr 0x0727                               cycles: ?
+
+  sei
+0x06ed: 78               sei                                      cycles: ?
+
+  ldx.b #7             ; the moved bytes are results too
+0x06ee: a2 07            ldx #0x0007                              cycles: ?
+
+moved:
+  lda 0x0e40, x
+0x06f0: bd 40 0e         lda 0x0e40,x                             cycles: ?
+
+  ora 0x40, x
+0x06f3: 15 40            ora 0x40,x                               cycles: ?
+
+  sta RES + 40, x
+0x06f5: 9d 28 0d         sta 0x0d28,x                             cycles: ?
+
+  dex
+0x06f8: ca               dex                                      cycles: ?
+
+  bpl moved
+0x06f9: 10 f5            bpl 0x06f0 (offset=-11)                  cycles: ?
+
+  tsx                  ; 0 if the stack pointer came back
+0x06fb: ba               tsx                                      cycles: ?
+
+  txa
+0x06fc: 8a               txa                                      cycles: ?
+
+  sec
+0x06fd: 38               sec                                      cycles: ?
+
+  sbc SPSAVE
+0x06fe: ed 17 04         sbc 0x0417                               cycles: ?
+
+  sta RES + 39
+0x0701: 8d 27 0d         sta 0x0d27                               cycles: ?
+
+  rts
+0x0704: 60               rts                                      cycles: ?
+
+
+;; From 6502 mode to MODE with 16 or 32 bit registers.
+enter:
+  lda MODE
+0x0705: ad 03 04         lda 0x0403                               cycles: ?
+
+  beq enter_done
+0x0708: f0 1c            beq 0x0726 (offset=28)                   cycles: ?
+
+  cmp.b #2
+0x070a: c9 02            cmp #0x0002                              cycles: ?
+
+  bcc enter_816
+0x070c: 90 14            bcc 0x0722 (offset=20)                   cycles: ?
+
+  beq enter_832_e8
+0x070e: f0 09            beq 0x0719 (offset=9)                    cycles: ?
+
+  clc
+0x0710: 18               clc                                      cycles: ?
+
+  xce
+0x0711: fb               xce                                      cycles: ?
+
+  clc
+0x0712: 18               clc                                      cycles: ?
+
+  clv
+0x0713: b8               clv                                      cycles: ?
+
+xfe_e8_0:
+  .db 0x42, 0xfb         ; xfe: E16 = 0, E8 = 0
+  rep #0x30
+0x0716: c2 30            rep #0x30                                cycles: ?
+
+  rts
+0x0718: 60               rts                                      cycles: ?
+
+enter_832_e8:
+  clc
+0x0719: 18               clc                                      cycles: ?
+
+  xce
+0x071a: fb               xce                                      cycles: ?
+
+  sec
+0x071b: 38               sec                                      cycles: ?
+
+  clv
+0x071c: b8               clv                                      cycles: ?
+
+xfe_e8_1:
+  .db 0x42, 0xfb         ; xfe: E16 = 0, E8 = 1
+  rep #0x30
+0x071f: c2 30            rep #0x30                                cycles: ?
+
+  rts
+0x0721: 60               rts                                      cycles: ?
+
+enter_816:
+  clc
+0x0722: 18               clc                                      cycles: ?
+
+  xce
+0x0723: fb               xce                                      cycles: ?
+
+  rep #0x30
+0x0724: c2 30            rep #0x30                                cycles: ?
+
+enter_done:
+  rts
+0x0726: 60               rts                                      cycles: ?
+
+
+;; Back to 6502 mode from any mode.
+leave:
+  sep #0x41            ; V and C become E16 and E8
+0x0727: e2 41            sep #0x41                                cycles: ?
+
+xfe_leave:
+  .db 0x42, 0xfb         ; xfe
+  cld
+0x072b: d8               cld                                      cycles: ?
+
+  rts
+0x072c: 60               rts                                      cycles: ?
+
+
+body:
+  cli                  ; or SEI
+0x072d: 58               cli                                      cycles: ?
+
+  cld
+0x072e: d8               cld                                      cycles: ?
+
+  lda K1
+0x072f: ad 38 04         lda 0x0438                               cycles: ?
+
+  clc
+0x0732: 18               clc                                      cycles: ?
+
+  adc K2
+0x0733: 6d 3c 04         adc 0x043c                               cycles: ?
+
+  sta RES
+0x0736: 8d 00 0d         sta 0x0d00                               cycles: ?
+
+  sbc K4
+0x0739: ed 40 04         sbc 0x0440                               cycles: ?
+
+  sta RES + 4
+0x073c: 8d 04 0d         sta 0x0d04                               cycles: ?
+
+  ldx K4
+0x073f: ae 40 04         ldx 0x0440                               cycles: ?
+
+  inx
+0x0742: e8               inx                                      cycles: ?
+
+  phx
+0x0743: da               phx                                      cycles: ?
+
+  ply
+0x0744: 7a               ply                                      cycles: ?
+
+  sty RES + 8
+0x0745: 8c 08 0d         sty 0x0d08                               cycles: ?
+
+  pha
+0x0748: 48               pha                                      cycles: ?
+
+  jsr sub
+0x0749: 20 7f 07         jsr 0x077f                               cycles: ?
+
+  pla
+0x074c: 68               pla                                      cycles: ?
+
+  eor RES
+0x074d: 4d 00 0d         eor 0x0d00                               cycles: ?
+
+  sta RES + 12
+0x0750: 8d 0c 0d         sta 0x0d0c                               cycles: ?
+
+  inc RES + 16
+0x0753: ee 10 0d         inc 0x0d10                               cycles: ?
+
+  asl RES + 16
+0x0756: 0e 10 0d         asl 0x0d10                               cycles: ?
+
+  ror RES
+0x0759: 6e 00 0d         ror 0x0d00                               cycles: ?
+
+  sed
+0x075c: f8               sed                                      cycles: ?
+
+  lda K1
+0x075d: ad 38 04         lda 0x0438                               cycles: ?
+
+  sec
+0x0760: 38               sec                                      cycles: ?
+
+  adc K2
+0x0761: 6d 3c 04         adc 0x043c                               cycles: ?
+
+  cld
+0x0764: d8               cld                                      cycles: ?
+
+  sta RES + 20
+0x0765: 8d 14 0d         sta 0x0d14                               cycles: ?
+
+  lda SIZE
+0x0768: ad 4c 04         lda 0x044c                               cycles: ?
+
+  ldx FROM
+0x076b: ae 44 04         ldx 0x0444                               cycles: ?
+
+  ldy DEST
+0x076e: ac 48 04         ldy 0x0448                               cycles: ?
+
+  jsr move
+0x0771: 20 8a 07         jsr 0x078a                               cycles: ?
+
+  sta RES + 24
+0x0774: 8d 18 0d         sta 0x0d18                               cycles: ?
+
+  stx RES + 28
+0x0777: 8e 1c 0d         stx 0x0d1c                               cycles: ?
+
+  sty RES + 32
+0x077a: 8c 20 0d         sty 0x0d20                               cycles: ?
+
+body_last:
+  sei                  ; or CLI
+0x077d: 78               sei                                      cycles: ?
+
+  rts
+0x077e: 60               rts                                      cycles: ?
+
+
+sub:
+  lda K2
+0x077f: ad 3c 04         lda 0x043c                               cycles: ?
+
+  and K1
+0x0782: 2d 38 04         and 0x0438                               cycles: ?
+
+  tax
+0x0785: aa               tax                                      cycles: ?
+
+  lda K1, y
+0x0786: b9 38 04         lda 0x0438,y                             cycles: ?
+
+  rts
+0x0789: 60               rts                                      cycles: ?
+
+
+move:
+  jmp (MOVEV)
+0x078a: 6c 50 04         jmp (0x0450)                             cycles: ?
+
+move_3:
+  .db 0x54, 0x00, 0x00 ; mvn 0, 0
+  rts
+0x0790: 60               rts                                      cycles: ?
+
+move_1:
+  .db 0x54             ; mvn, 32 bit form
+  rts
+0x0792: 60               rts                                      cycles: ?
+
+
+;; Handlers. Each saves what it uses at the full width of its mode.
+irq_emu:
+  pha
+0x0793: 48               pha                                      cycles: ?
+
+  lda 3, s
+0x0794: a3 03            lda 0x03,s                               cycles: ?
+
+  sta SEENPC
+0x0796: 8d 21 04         sta 0x0421                               cycles: ?
+
+  lda 4, s
+0x0799: a3 04            lda 0x04,s                               cycles: ?
+
+  sta SEENPC + 1
+0x079b: 8d 22 04         sta 0x0422                               cycles: ?
+
+  lda.b #1
+0x079e: a9 01            lda #0x0001                              cycles: ?
+
+  sta VEC
+0x07a0: 8d 23 04         sta 0x0423                               cycles: ?
+
+  stx SEENX
+0x07a3: 8e 18 04         stx 0x0418                               cycles: ?
+
+  lda.b #0
+0x07a6: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0xbffc
+0x07a8: 8d fc bf         sta 0xbffc                               cycles: ?
+
+  lda MODE
+0x07ab: ad 03 04         lda 0x0403                               cycles: ?
+
+  beq irq_emu_ok
+0x07ae: f0 07            beq 0x07b7 (offset=7)                    cycles: ?
+
+  lda PHASE            ; the 6502 vector is wrong inside BODY
+0x07b0: ad 34 04         lda 0x0434                               cycles: ?
+
+  beq irq_emu_ok
+0x07b3: f0 02            beq 0x07b7 (offset=2)                    cycles: ?
+
+  lda.b #0xfe
+0x07b5: a9 fe            lda #0x00fe                              cycles: ?
+
+irq_emu_ok:
+  clc
+0x07b7: 18               clc                                      cycles: ?
+
+  adc.b #1
+0x07b8: 69 01            adc #0x0001                              cycles: ?
+
+  sta WHO
+0x07ba: 8d 16 04         sta 0x0416                               cycles: ?
+
+  inc COUNT
+0x07bd: ee 15 04         inc 0x0415                               cycles: ?
+
+  pla
+0x07c0: 68               pla                                      cycles: ?
+
+  rti
+0x07c1: 40               rti                                      cycles: ?
+
+
+irq_816:
+  rep #0x20
+0x07c2: c2 20            rep #0x20                                cycles: ?
+
+  pha
+0x07c4: 48               pha                                      cycles: ?
+
+  stx SEENX
+0x07c5: 8e 18 04         stx 0x0418                               cycles: ?
+
+  sep #0x20
+0x07c8: e2 20            sep #0x20                                cycles: ?
+
+  lda 4, s
+0x07ca: a3 04            lda 0x04,s                               cycles: ?
+
+  sta SEENPC
+0x07cc: 8d 21 04         sta 0x0421                               cycles: ?
+
+  lda 5, s
+0x07cf: a3 05            lda 0x05,s                               cycles: ?
+
+  sta SEENPC + 1
+0x07d1: 8d 22 04         sta 0x0422                               cycles: ?
+
+  lda.b #2
+0x07d4: a9 02            lda #0x0002                              cycles: ?
+
+  sta VEC
+0x07d6: 8d 23 04         sta 0x0423                               cycles: ?
+
+  lda.b #0
+0x07d9: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0xbffc
+0x07db: 8d fc bf         sta 0xbffc                               cycles: ?
+
+  lda MODE
+0x07de: ad 03 04         lda 0x0403                               cycles: ?
+
+  cmp.b #1
+0x07e1: c9 01            cmp #0x0001                              cycles: ?
+
+  beq irq_816_ok
+0x07e3: f0 07            beq 0x07ec (offset=7)                    cycles: ?
+
+  lda PHASE            ; 65832 modes pass through 65816 mode before BODY
+0x07e5: ad 34 04         lda 0x0434                               cycles: ?
+
+  beq irq_816_ok
+0x07e8: f0 02            beq 0x07ec (offset=2)                    cycles: ?
+
+  lda.b #0xfe
+0x07ea: a9 fe            lda #0x00fe                              cycles: ?
+
+irq_816_ok:
+  clc
+0x07ec: 18               clc                                      cycles: ?
+
+  adc.b #1
+0x07ed: 69 01            adc #0x0001                              cycles: ?
+
+  sta WHO
+0x07ef: 8d 16 04         sta 0x0416                               cycles: ?
+
+  inc COUNT
+0x07f2: ee 15 04         inc 0x0415                               cycles: ?
+
+  rep #0x20
+0x07f5: c2 20            rep #0x20                                cycles: ?
+
+  pla
+0x07f7: 68               pla                                      cycles: ?
+
+  rti
+0x07f8: 40               rti                                      cycles: ?
+
+
+irq_832:
+  rep #0x20
+0x07f9: c2 20            rep #0x20                                cycles: ?
+
+  pha
+0x07fb: 48               pha                                      cycles: ?
+
+  stx SEENX
+0x07fc: 8e 18 04         stx 0x0418                               cycles: ?
+
+  sep #0x20
+0x07ff: e2 20            sep #0x20                                cycles: ?
+
+  lda MODE             ; A has 2 bytes with E8 = 0, and 4 with E8 = 1
+0x0801: ad 03 04         lda 0x0403                               cycles: ?
+
+  cmp.b #2
+0x0804: c9 02            cmp #0x0002                              cycles: ?
+
+  beq irq_832_long
+0x0806: f0 09            beq 0x0811 (offset=9)                    cycles: ?
+
+  lda 4, s
+0x0808: a3 04            lda 0x04,s                               cycles: ?
+
+  sta SEENPC
+0x080a: 8d 21 04         sta 0x0421                               cycles: ?
+
+  lda 5, s
+0x080d: a3 05            lda 0x05,s                               cycles: ?
+
+  bra irq_832_pc
+0x080f: 80 07            bra 0x0818 (offset=7)                    cycles: ?
+
+irq_832_long:
+  lda 6, s
+0x0811: a3 06            lda 0x06,s                               cycles: ?
+
+  sta SEENPC
+0x0813: 8d 21 04         sta 0x0421                               cycles: ?
+
+  lda 7, s
+0x0816: a3 07            lda 0x07,s                               cycles: ?
+
+irq_832_pc:
+  sta SEENPC + 1
+0x0818: 8d 22 04         sta 0x0422                               cycles: ?
+
+  lda.b #3
+0x081b: a9 03            lda #0x0003                              cycles: ?
+
+  sta VEC
+0x081d: 8d 23 04         sta 0x0423                               cycles: ?
+
+  lda.b #0
+0x0820: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0xbffc
+0x0822: 8d fc bf         sta 0xbffc                               cycles: ?
+
+  lda MODE             ; 2 and 3 use the same vectors
+0x0825: ad 03 04         lda 0x0403                               cycles: ?
+
+  clc
+0x0828: 18               clc                                      cycles: ?
+
+  adc.b #1
+0x0829: 69 01            adc #0x0001                              cycles: ?
+
+  sta WHO
+0x082b: 8d 16 04         sta 0x0416                               cycles: ?
+
+  inc COUNT
+0x082e: ee 15 04         inc 0x0415                               cycles: ?
+
+  rep #0x20
+0x0831: c2 20            rep #0x20                                cycles: ?
+
+  pla
+0x0833: 68               pla                                      cycles: ?
+
+  rti
+0x0834: 40               rti                                      cycles: ?
+
+
+wrong:
+  sep #0x20
+0x0835: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #0xff
+0x0837: a9 ff            lda #0x00ff                              cycles: ?
+
+  sta WHO
+0x0839: 8d 16 04         sta 0x0416                               cycles: ?
+
+  sta COUNT
+0x083c: 8d 15 04         sta 0x0415                               cycles: ?
+
+wrong_loop:
+  jmp wrong_loop
+0x083f: 4c 3f 08         jmp 0x083f                               cycles: ?
+
+
+.org 0xffd0
+  .dw wrong, wrong, wrong, wrong, wrong, irq_832, wrong, irq_832    ; 65832
+  .dw wrong, wrong, wrong, wrong, wrong, irq_816, wrong, irq_816    ; 65816
+  .dw wrong, wrong, wrong, wrong, wrong, irq_emu, wrong, irq_emu    ; 6502
+data sections:
+0403: 00 00 00 0e 00 00 00 00 00 00 00 00 00 00 00 00  ................
+0413: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+0423: 00 01 02 03 03 14 07 1d 07 29 07 02 03 02 03 00  .........)......
+0433: 01 00 00 00 00 99 27 81 46 72 95 34 58 ff ff 01  ......'.Fr.4X...
+0443: 00 10 0e 00 00 40 0e 00 00 07 00 00 00 8d 07     .....@.........
+0714: 42 fb                                            B.
+071d: 42 fb                                            B.
+0729: 42 fb                                            B.
+078d: 54 00 00                                         T..
+0791: 54                                               T
+ffd0: 35 08 35 08 35 08 35 08 35 08 f9 07 35 08 f9 07  5.5.5.5.5...5...
+ffe0: 35 08 35 08 35 08 35 08 35 08 c2 07 35 08 c2 07  5.5.5.5.5...5...
+fff0: 35 08 35 08 35 08 35 08 35 08 93 07 35 08 93 07  5.5.5.5.5...5...
+

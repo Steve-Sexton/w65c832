@@ -1,0 +1,56 @@
+.65832
+
+.org 0x4000
+start:
+  ; Set 65C816 mode.
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+
+  ; Set 65C832 mode.
+  clc
+0x4002: 18               clc                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+
+  ; Set A to 8-bit.
+  sep #0x20
+0x4006: e2 20            sep #0x20                                cycles: ?
+
+
+  ; Set X/Y to 32 bit.
+  rep #0x10
+0x4008: c2 10            rep #0x10                                cycles: ?
+
+
+main:
+  ;lda.b #1
+  ;pha
+  ;plb
+  lda 0xc000
+0x400a: ad 00 c0         lda 0xc000                               cycles: ?
+
+
+.if 0
+  lda.b #1
+  sta 0x0000
+
+  lda.b #0
+  pha
+  plb
+  lda 0x0000
+.endif
+
+  brk
+0x400d: 00               brk                                      cycles: ?
+
+
+data sections:
+4004: 42 fb                                            B.
+

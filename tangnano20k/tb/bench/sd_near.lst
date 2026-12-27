@@ -1,0 +1,91 @@
+;; Code on the card that reads a table. TABLE is in the same sector (sd_near) or in the next
+;; one (sd_far: run.py changes the address).
+.65832
+.include "bench.inc"
+TABLE equ 0xc100
+.org 0x4000
+  begin
+0x4000: 18               clc                                      cycles: ?
+
+0x4001: fb               xce                                      cycles: ?
+
+0x4002: e2 30            sep #0x30                                cycles: ?
+
+0x4004: a9 01            lda #0x0001                              cycles: ?
+
+0x4006: 8d 3f 80         sta 0x803f                               cycles: ?
+
+  rep #0x30
+0x4009: c2 30            rep #0x30                                cycles: ?
+
+  jsr 0xc000
+0x400b: 20 00 c0         jsr 0xc000                               cycles: ?
+
+  result
+0x400e: e2 20            sep #0x20                                cycles: ?
+
+0x4010: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4013: eb               xba                                      cycles: ?
+
+0x4014: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4017: c2 20            rep #0x20                                cycles: ?
+
+  finish
+0x4019: e2 20            sep #0x20                                cycles: ?
+
+0x401b: a9 02            lda #0x0002                              cycles: ?
+
+0x401d: 8d 3f 80         sta 0x803f                               cycles: ?
+
+0x4020: 4c 20 40         jmp 0x4020                               cycles: ?
+
+
+.org 0xc000
+  stz 0x10
+0xc000: 64 10            stz 0x10                                 cycles: ?
+
+  ldy.w #16
+0xc002: a0 10 00         ldy #0x0010                              cycles: ?
+
+pass:
+  ldx.w #0
+0xc005: a2 00 00         ldx #0x0000                              cycles: ?
+
+  lda 0x10
+0xc008: a5 10            lda 0x10                                 cycles: ?
+
+add:
+  clc
+0xc00a: 18               clc                                      cycles: ?
+
+  adc TABLE,x
+0xc00b: 7d 00 c1         adc 0xc100,x                             cycles: ?
+
+  inx
+0xc00e: e8               inx                                      cycles: ?
+
+  inx
+0xc00f: e8               inx                                      cycles: ?
+
+  cpx.w #16
+0xc010: e0 10 00         cpx #0x0010                              cycles: ?
+
+  bne add
+0xc013: d0 f5            bne 0xc00a (offset=-11)                  cycles: ?
+
+  sta 0x10
+0xc015: 85 10            sta 0x10                                 cycles: ?
+
+  dey
+0xc017: 88               dey                                      cycles: ?
+
+  bne pass
+0xc018: d0 eb            bne 0xc005 (offset=-21)                  cycles: ?
+
+  rts
+0xc01a: 60               rts                                      cycles: ?
+
+data sections:
+

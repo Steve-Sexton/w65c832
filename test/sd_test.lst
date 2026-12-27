@@ -1,0 +1,330 @@
+.65832
+
+.include "test/registers.inc"
+
+;; The sd_card code can be tested with the Windbond tests, but this
+;; is an extra test (could be used to test Windbond too, if it gets
+;; the page_load register).
+;;
+;; Basically this will read a page from SD card memory so it page
+;; loads 512 bytes, dump some data to the serlcd display to prove
+;; it works. Read from another page. And dump the page_load register
+;; so it can prove the SD card isn't page loading on every hit.
+
+.org 0x4000
+start:
+  ; Set 65C816 mode.
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+
+  ; Set 65C832 mode.
+  clc
+0x4002: 18               clc                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+
+  ; Set A to 8-bit.
+  ; Set X/Y to 32 bit.
+  SET_M8_X32
+0x4006: e2 20            sep #0x20                                cycles: ?
+
+0x4008: c2 10            rep #0x10                                cycles: ?
+
+
+  ; Clear 32 bit location 0.
+  lda.b #0
+0x400a: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0
+0x400c: 85 00            sta 0x00                                 cycles: ?
+
+  sta 1
+0x400e: 85 01            sta 0x01                                 cycles: ?
+
+  sta 2
+0x4010: 85 02            sta 0x02                                 cycles: ?
+
+  sta 3
+0x4012: 85 03            sta 0x03                                 cycles: ?
+
+
+main:
+  lda.b #7
+0x4014: a9 07            lda #0x0007                              cycles: ?
+
+  sta SPI_DIV_1
+0x4016: 8d 12 80         sta 0x8012                               cycles: ?
+
+
+  jsr clear_screen
+0x4019: 20 60 40         jsr 0x4060                               cycles: ?
+
+
+  lda 0xc1ff
+0x401c: ad ff c1         lda 0xc1ff                               cycles: ?
+
+  jsr spi_send_data
+0x401f: 20 99 40         jsr 0x4099                               cycles: ?
+
+  ;lda 0xc001
+  ;jsr spi_send_data
+  ;lda 0xc002
+  ;jsr spi_send_data
+  ;lda 0xc200
+  ;jsr spi_send_data
+  ;lda 0x10000
+  ;jsr spi_send_data
+  ;lda 0xc000
+  ;jsr spi_send_data
+  lda 0x10000
+0x4022: af 00 00 01      lda 0x010000                             cycles: ?
+
+  jsr spi_send_data
+0x4026: 20 99 40         jsr 0x4099                               cycles: ?
+
+  lda 0x10205
+0x4029: af 05 02 01      lda 0x010205                             cycles: ?
+
+  jsr spi_send_data
+0x402d: 20 99 40         jsr 0x4099                               cycles: ?
+
+  lda 0x10206
+0x4030: af 06 02 01      lda 0x010206                             cycles: ?
+
+  jsr spi_send_data
+0x4034: 20 99 40         jsr 0x4099                               cycles: ?
+
+  lda 0x10207
+0x4037: af 07 02 01      lda 0x010207                             cycles: ?
+
+  jsr spi_send_data
+0x403b: 20 99 40         jsr 0x4099                               cycles: ?
+
+
+  lda.b #' '
+0x403e: a9 20            lda #0x0120                              cycles: ?
+
+  jsr spi_send_data
+0x4040: 20 99 40         jsr 0x4099                               cycles: ?
+
+
+  lda LOAD_COUNT
+0x4043: ad 13 80         lda 0x8013                               cycles: ?
+
+  sta 0
+0x4046: 85 00            sta 0x00                                 cycles: ?
+
+
+  jsr print_accum
+0x4048: 20 6b 40         jsr 0x406b                               cycles: ?
+
+
+run:
+  ;; LED on.
+  lda.b #0x01
+0x404b: a9 01            lda #0x0001                              cycles: ?
+
+  sta 0x8008
+0x404d: 8d 08 80         sta 0x8008                               cycles: ?
+
+
+  jsl delay
+0x4050: 22 b7 40 00      jsr 0x0040b7                             cycles: ?
+
+
+  ;; LED off.
+  lda.b #0x00
+0x4054: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0x8008
+0x4056: 8d 08 80         sta 0x8008                               cycles: ?
+
+
+  jsl delay
+0x4059: 22 b7 40 00      jsr 0x0040b7                             cycles: ?
+
+  jmp run
+0x405d: 4c 4b 40         jmp 0x404b                               cycles: ?
+
+
+clear_screen:
+  lda.b #'|'
+0x4060: a9 7c            lda #0x017c                              cycles: ?
+
+  jsr spi_send_data
+0x4062: 20 99 40         jsr 0x4099                               cycles: ?
+
+  lda.b #0x2d
+0x4065: a9 2d            lda #0x012d                              cycles: ?
+
+  jsr spi_send_data
+0x4067: 20 99 40         jsr 0x4099                               cycles: ?
+
+  rts
+0x406a: 60               rts                                      cycles: ?
+
+
+print_accum:
+  phx
+0x406b: da               phx                                      cycles: ?
+
+  php
+0x406c: 08               php                                      cycles: ?
+
+  ;SET_M32_X32_FULL
+  ;lda.l #0x1234abcd
+  ;sta 0
+  SET_M8_X8
+0x406d: e2 30            sep #0x30                                cycles: ?
+
+  ldx.b #3
+0x406f: a2 03            ldx #0x0003                              cycles: ?
+
+print_accum_loop:
+  lda 0, x
+0x4071: b5 00            lda 0x00,x                               cycles: ?
+
+  lsr
+0x4073: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4074: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4075: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4076: 4a               lsr                                      cycles: ?
+
+  jsr print_nibble
+0x4077: 20 87 40         jsr 0x4087                               cycles: ?
+
+  lda 0, x
+0x407a: b5 00            lda 0x00,x                               cycles: ?
+
+  and.b #0x0f
+0x407c: 29 0f            and #0x010f                              cycles: ?
+
+  jsr print_nibble
+0x407e: 20 87 40         jsr 0x4087                               cycles: ?
+
+  dex
+0x4081: ca               dex                                      cycles: ?
+
+  bpl print_accum_loop
+0x4082: 10 ed            bpl 0x4071 (offset=-19)                  cycles: ?
+
+  plp
+0x4084: 28               plp                                      cycles: ?
+
+  plx
+0x4085: fa               plx                                      cycles: ?
+
+  rts
+0x4086: 60               rts                                      cycles: ?
+
+
+print_nibble:
+  cmp.b #10
+0x4087: c9 0a            cmp #0x000a                              cycles: ?
+
+  bpl print_nibble_af
+0x4089: 10 07            bpl 0x4092 (offset=7)                    cycles: ?
+
+  clc
+0x408b: 18               clc                                      cycles: ?
+
+  adc.b #'0'
+0x408c: 69 30            adc #0x0130                              cycles: ?
+
+  jsr spi_send_data
+0x408e: 20 99 40         jsr 0x4099                               cycles: ?
+
+  rts
+0x4091: 60               rts                                      cycles: ?
+
+print_nibble_af:
+  clc
+0x4092: 18               clc                                      cycles: ?
+
+  adc.b #'A' - 10
+0x4093: 69 37            adc #0x0137                              cycles: ?
+
+  jsr spi_send_data
+0x4095: 20 99 40         jsr 0x4099                               cycles: ?
+
+  rts
+0x4098: 60               rts                                      cycles: ?
+
+
+;; spi_send_data()
+spi_send_data:
+  php
+0x4099: 08               php                                      cycles: ?
+
+  SET_M8_X8
+0x409a: e2 30            sep #0x30                                cycles: ?
+
+  sta SPI_TX_1
+0x409c: 8d 0e 80         sta 0x800e                               cycles: ?
+
+  lda.b #1
+0x409f: a9 01            lda #0x0001                              cycles: ?
+
+  trb SPI_IO_1
+0x40a1: 1c 11 80         trb 0x8011                               cycles: ?
+
+  lda.b #SPI_START
+0x40a4: a9 02            lda #0x0002                              cycles: ?
+
+  tsb SPI_CTL_1
+0x40a6: 0c 10 80         tsb 0x8010                               cycles: ?
+
+spi_send_data_wait:
+  lda.b #SPI_BUSY
+0x40a9: a9 01            lda #0x0001                              cycles: ?
+
+  bit SPI_CTL_1
+0x40ab: 2c 10 80         bit 0x8010                               cycles: ?
+
+  bne spi_send_data_wait
+0x40ae: d0 f9            bne 0x40a9 (offset=-7)                   cycles: ?
+
+  lda.b #1
+0x40b0: a9 01            lda #0x0001                              cycles: ?
+
+  tsb SPI_IO_1
+0x40b2: 0c 11 80         tsb 0x8011                               cycles: ?
+
+  plp
+0x40b5: 28               plp                                      cycles: ?
+
+  rts
+0x40b6: 60               rts                                      cycles: ?
+
+
+delay:
+  ldx.l #0x0002_0000
+0x40b7: a2 00 00 02 00   ldx #0x0000                              cycles: ?
+
+delay_loop:
+  dex
+0x40bc: ca               dex                                      cycles: ?
+
+  bne delay_loop
+0x40bd: d0 fd            bne 0x40bc (offset=-3)                   cycles: ?
+
+  rtl
+0x40bf: 6b               rtl                                      cycles: ?
+
+
+data sections:
+4004: 42 fb                                            B.
+

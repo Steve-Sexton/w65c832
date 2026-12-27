@@ -1,0 +1,2405 @@
+;; Three CPUs, one chip. A small task switcher for the design "monitor" of the Tang Nano 20K.
+;;
+;; Task 0 runs as a 6502 (emulation mode), task 1 as a 65816, task 2 as a 65832. Each one adds the
+;; same 32 bit Fibonacci numbers with the width of its own registers: 4, 2 or 1 ADC. One kernel
+;; serves all three. COP calls it, and S1 (IRQ) stops a task in the middle of its work.
+;;
+;; The point: 42 FB (XFE) puts the old E8 into C and the old E16 into V. So the kernel can save
+;; the mode of a task with PHP, as it saves the registers, and PLP with XFE brings it back.
+;;
+;; RAM   0x0000  direct page of the 6502 task (its zero page), its stack is below 0x0200
+;;       0x0200  direct page of the kernel, 0x0280 the 80 characters of the text LCD
+;;       0x0300  direct page of the 65816 task, its stack is below 0x0400
+;;       0x0400  direct page of the 65832 task, its stack is below 0x0500
+;; The kernel works on the stack of the task that called it.
+
+.65832
+
+SPI_TX_0  equ 0x8001
+SPI_CTL_0 equ 0x8003
+SPI_IO    equ 0x800a
+UART_TX   equ 0x800b
+UART_CTL  equ 0x800d
+SPI_TX_1  equ 0x800e
+SPI_CTL_1 equ 0x8010
+SPI_CS_1  equ 0x8011
+LED_RED   equ 0x8014
+SPI_START equ 2
+LCD_RES   equ 1
+LCD_DC    equ 2
+LCD_CS    equ 4
+
+LAST      equ 47         ; F(47) is the last Fibonacci number with 32 bits
+;; The time between two numbers, about 44 ms at 27 MHz in each mode. check.py makes it shorter.
+WAIT_6502_Z  equ 2       ; 6502: 3 loops with 8 bits
+WAIT_6502_Y  equ 252
+WAIT_6502_X  equ 0       ; 0 = 256 times
+WAIT_65816_Y equ 2       ; 65816: 2 loops with 16 bits
+WAIT_65816_X equ 64464
+WAIT_65832_X equ 130000  ; 65832: 1 loop with 32 bits
+PAUSE        equ 50      ; so many waits before the next round
+
+;; Calls of the kernel: the byte after COP.
+NEW       equ 0          ; a new run starts. The first one of a round clears the screen
+SHOW      equ 1          ; show my number and go on
+NEXT      equ 2          ; the next task, please
+DONE      equ 3          ; my run is complete
+
+;; Direct page of each task. The three tasks use the same places.
+OLD       equ 0x10       ; F(n - 1), 32 bits
+NUMBER    equ 0x14       ; F(n), 32 bits
+N         equ 0x18
+LOOPS     equ 0x1c
+
+;; Direct page of the kernel. The first ones have a value for each task: X = 0, 4 or 8.
+KERNEL    equ 0x0200
+K_SP      equ 0x00       ; S of the task that waits
+K_DONE    equ 0x0c       ; 1 = it has all numbers of this round
+K_NUMBER  equ 0x18       ; the last number that it showed, and its n
+K_N       equ 0x24
+K_NOW     equ 0x30       ; the task that runs: 0, 4 or 8
+K_OPEN    equ 0x34       ; 1 = a round is on the screen
+K_ERRORS  equ 0x38       ; wrong registers that the kernel found
+K_PRESSED equ 0x3c       ; how many times S1 came, decimal
+K_LINES   equ 0x40       ; lines about S1 in this round
+VALUE     equ 0x44       ; for digits
+DEC_LOW   equ 0x48
+DEC_HIGH  equ 0x4c
+LEFT      equ 0x54       ; a rectangle on the color LCD, in this order for its commands
+RIGHT     equ 0x55
+TOP       equ 0x56
+BOTTOM    equ 0x57
+COLOR     equ 0x58
+COUNT     equ 0x5c
+BITS      equ 0x60
+TWICE     equ 0x64
+HEX       equ 0x68       ; 8 digits and a 0
+SCREEN    equ 0x0280     ; the text LCD, 4 x 20 characters
+
+.macro XFE
+  .db 0x42, 0xfb
+.endm
+
+.macro KERNEL_CALL(what)
+  .db 0x02, what         ; cop
+.endm
+
+;; One part of the 32 bit addition: NUMBER = NUMBER + OLD, OLD = NUMBER from before. These five
+;; instructions have the same opcodes in all three tasks. Only the width of the registers is not
+;; the same: 8, 16 or 32 bits. So the 6502 needs them 4 times, the 65816 2 times, the 65832 once.
+.macro ADD(place)
+  ldy NUMBER + place
+  lda OLD + place
+  adc NUMBER + place
+  sta NUMBER + place
+  sty OLD + place
+.endm
+
+.org 0x4000
+  jmp start
+0x4000: 4c 1c 49         jmp 0x491c                               cycles: ?
+
+
+;; ---- Tables. They are before their use, see docs/naken-asm.md ----
+
+;; What the kernel pulls when a task starts. The values of A, X, Y, D and DBR are patterns.
+;; The byte "mode" is P after XFE: C is E8 and V is E16.
+frame_6502:
+  .db 0x65                                       ; DBR
+  .dw 0x0000                                     ; D
+  .dc32 0x000000a7, 0x0000005c, 0x65023c96       ; Y, X, A
+  .db 0x75                                       ; mode: E16 = 1, E8 = 1, M = 1, X = 1
+  .db 0x30                                       ; P, I = 0
+  .dw task_6502                                  ; PC. The 6502 has no program bank
+frame_65816:
+  .db 0x81
+  .dw 0x0300
+  .dc32 0x00008165, 0x00005a3c, 0x6581c3a5
+  .db 0x44                                       ; mode: E16 = 1, E8 = 0, M = 0, X = 0
+  .db 0x00
+  .dw task_65816
+  .db 0x00                                       ; program bank
+frame_65832:
+  .db 0x83
+  .dw 0x0400
+  .dc32 0x65832bad, 0x83265cab, 0xc3965aa5
+  .db 0x05                                       ; mode: E16 = 0, E8 = 1, M = 0, X = 0
+  .db 0x00
+  .dw task_65832
+  .db 0x00
+SIZE_6502  equ 19
+SIZE_65816 equ 20
+
+;; What must be on the stack at each entry of the kernel: DBR and D, then the upper half of A
+;; (the 65832 task uses it) and the mode.
+guard_1:
+  .dc32 0x00000065, 0x00030081, 0x00040083
+guard_2:
+  .dc32 0x00716502, 0x00406581, 0x00010000
+guard_2_mask:
+  .dc32 0x0071ffff, 0x0071ffff, 0x00710000
+
+task_page:
+  .dc32 0x0000, 0x0300, 0x0400
+services:
+  .dw call_new, call_show, call_next, call_done
+
+;; The three names, 7 lines of 30 dots. One line is one 32 bit word: ASL gives the next dot.
+name_6502:
+  .dc32 0x33e71c00, 0x4208a200, 0x83c98200, 0xf02a8400, 0x882c8800, 0x8a289000, 0x71c73e00
+name_65816:
+  .dc32 0x33e70830, 0x42089840, 0x83c88880, 0xf02708f0, 0x88288888, 0x8a288888, 0x71c71c70
+name_65832:
+  .dc32 0x33e73e70, 0x42088488, 0x83c88808, 0xf0270410, 0x88288220, 0x8a28a240, 0x71c71cf8
+names:
+  .dc32 name_6502, name_65816, name_65832
+
+;; Lines and colors (RRRGGGBB) of the color LCD, for each task.
+name_top:
+  .dc32 2, 23, 44
+bar_top:
+  .dc32 18, 39, 60
+bright:
+  .dc32 0xf0, 0x1c, 0x1f                         ; orange, green, cyan
+dim:
+  .dc32 0x44, 0x08, 0x09
+blocks:                                          ; one block for 8 bits of A
+  .dc32 1, 2, 4
+led_colors:                                      ; red, green, blue, 0
+  .db 0x10, 0x04, 0x00, 0, 0x00, 0x10, 0x00, 0, 0x00, 0x08, 0x10, 0
+
+;; The start of the color LCD. Remap 0x32: one byte for each dot.
+lcd_commands:
+  .db 0xae, 0xa0, 0x32, 0xa1, 0x00, 0xa2, 0x00, 0xa4, 0xa8, 0x3f, 0xad, 0x8e, 0xb0, 0x0b
+  .db 0xb1, 0x31, 0xb3, 0xf0, 0x8a, 0x64, 0x8b, 0x78, 0x8c, 0x64, 0xbb, 0x3a, 0xbe, 0x3e
+  .db 0x87, 0x06, 0x81, 0x91, 0x82, 0x50, 0x83, 0x7d, 0xaf
+lcd_commands_end:
+
+;; The text LCD. The numbers go to the places below.
+screen_text:
+  .db " CPU  ADC   S1: 0000"
+  .db " 6502  4            "
+  .db " 65816 2            "
+  .db " 65832 1            "
+marker_place:
+  .dc32 SCREEN + 20, SCREEN + 40, SCREEN + 60
+number_place:
+  .dc32 SCREEN + 30, SCREEN + 50, SCREEN + 70
+PRESSED_PLACE equ SCREEN + 16
+
+;; The text of page 2, 78 characters in a line at most.
+line_title:
+  .db 12, "One chip, three CPUs: the W65C832 is a 6502, a 65816 and a 65832.", 13, 10
+  .db "One kernel serves all three. S1 stops a task, the next one goes on.", 13, 10, 0
+line_6502:
+  .db "6502   E16=1 E8=1  A =  8 bits  4 x ADC  F(47) = ", 0
+line_65816:
+  .db "65816  E16=1 E8=0  A = 16 bits  2 x ADC  F(47) = ", 0
+line_65832:
+  .db "65832  E16=0 E8=1  A = 32 bits  1 x ADC  F(47) = ", 0
+lines_done:
+  .dc32 line_6502, line_65816, line_65832
+line_hex:
+  .db " = 0x", 0
+line_end:
+  .db 13, 10, 0
+line_equal:
+  .db "3 CPUs, the same number. S1 came ", 0
+line_equal_end:
+  .db " times, and nothing is lost.", 13, 10, 0
+line_bad:
+  .db "ERROR: a number or a register is not right.", 13, 10, 0
+irq_6502:
+  .db "S1: IRQ in 6502 mode. ", 0
+irq_65816:
+  .db "S1: IRQ in 65816 mode. ", 0
+irq_65832:
+  .db "S1: IRQ in 65832 mode. ", 0
+lines_irq:
+  .dc32 irq_6502, irq_65816, irq_65832
+line_waits:
+  .db "This task waits, the next CPU goes on.", 13, 10, 0
+line_alone:
+  .db "The other two are done, so this task goes on.", 13, 10, 0
+
+;; ---- Task 0: a 6502. Only instructions of the 6502, and COP ----
+task_6502:
+  lda.b #PAUSE           ; time to read the result of the last round
+0x43fb: a9 32            lda #0x0032                              cycles: ?
+
+  sta N
+0x43fd: 85 18            sta 0x18                                 cycles: ?
+
+pause:
+  jsr wait_6502
+0x43ff: 20 5d 44         jsr 0x445d                               cycles: ?
+
+  dec N
+0x4402: c6 18            dec 0x18                                 cycles: ?
+
+  bne pause
+0x4404: d0 f9            bne 0x43ff (offset=-7)                   cycles: ?
+
+  KERNEL_CALL(NEW)
+  ldx.b #3
+0x4408: a2 03            ldx #0x0003                              cycles: ?
+
+  lda.b #0
+0x440a: a9 00            lda #0x0000                              cycles: ?
+
+clear_6502:
+  sta OLD,x              ; F(0) = 0
+0x440c: 95 10            sta 0x10,x                               cycles: ?
+
+  sta NUMBER,x
+0x440e: 95 14            sta 0x14,x                               cycles: ?
+
+  dex
+0x4410: ca               dex                                      cycles: ?
+
+  bpl clear_6502
+0x4411: 10 f9            bpl 0x440c (offset=-7)                   cycles: ?
+
+  inc NUMBER             ; F(1) = 1
+0x4413: e6 14            inc 0x14                                 cycles: ?
+
+  lda.b #1
+0x4415: a9 01            lda #0x0001                              cycles: ?
+
+  sta N
+0x4417: 85 18            sta 0x18                                 cycles: ?
+
+step_6502:
+  KERNEL_CALL(SHOW)
+  jsr wait_6502
+0x441b: 20 5d 44         jsr 0x445d                               cycles: ?
+
+  lda N
+0x441e: a5 18            lda 0x18                                 cycles: ?
+
+  cmp.b #LAST
+0x4420: c9 2f            cmp #0x002f                              cycles: ?
+
+  beq done_6502
+0x4422: f0 34            beq 0x4458 (offset=52)                   cycles: ?
+
+  and.b #7
+0x4424: 29 07            and #0x0007                              cycles: ?
+
+  bne add_6502
+0x4426: d0 02            bne 0x442a (offset=2)                    cycles: ?
+
+  KERNEL_CALL(NEXT)      ; after each 8th number the next task
+add_6502:
+  clc
+0x442a: 18               clc                                      cycles: ?
+
+  ADD(0)0x442b: a4 14            ldy 0x14                                 cycles: ?
+
+0x442d: a5 10            lda 0x10                                 cycles: ?
+
+0x442f: 65 14            adc 0x14                                 cycles: ?
+
+0x4431: 85 14            sta 0x14                                 cycles: ?
+
+0x4433: 84 10            sty 0x10                                 cycles: ?
+
+
+  ADD(1)0x4435: a4 15            ldy 0x15                                 cycles: ?
+
+0x4437: a5 11            lda 0x11                                 cycles: ?
+
+0x4439: 65 15            adc 0x15                                 cycles: ?
+
+0x443b: 85 15            sta 0x15                                 cycles: ?
+
+0x443d: 84 11            sty 0x11                                 cycles: ?
+
+
+  ADD(2)0x443f: a4 16            ldy 0x16                                 cycles: ?
+
+0x4441: a5 12            lda 0x12                                 cycles: ?
+
+0x4443: 65 16            adc 0x16                                 cycles: ?
+
+0x4445: 85 16            sta 0x16                                 cycles: ?
+
+0x4447: 84 12            sty 0x12                                 cycles: ?
+
+
+  ADD(3)0x4449: a4 17            ldy 0x17                                 cycles: ?
+
+0x444b: a5 13            lda 0x13                                 cycles: ?
+
+0x444d: 65 17            adc 0x17                                 cycles: ?
+
+0x444f: 85 17            sta 0x17                                 cycles: ?
+
+0x4451: 84 13            sty 0x13                                 cycles: ?
+
+
+  inc N
+0x4453: e6 18            inc 0x18                                 cycles: ?
+
+  jmp step_6502
+0x4455: 4c 19 44         jmp 0x4419                               cycles: ?
+
+done_6502:
+  KERNEL_CALL(DONE)
+  jmp task_6502
+0x445a: 4c fb 43         jmp 0x43fb                               cycles: ?
+
+
+wait_6502:
+  lda.b #WAIT_6502_Z
+0x445d: a9 02            lda #0x0002                              cycles: ?
+
+  sta LOOPS
+0x445f: 85 1c            sta 0x1c                                 cycles: ?
+
+  ldy.b #WAIT_6502_Y
+0x4461: a0 fc            ldy #0x00fc                              cycles: ?
+
+  ldx.b #WAIT_6502_X
+0x4463: a2 00            ldx #0x0000                              cycles: ?
+
+loop_6502:
+  dex
+0x4465: ca               dex                                      cycles: ?
+
+  bne loop_6502
+0x4466: d0 fd            bne 0x4465 (offset=-3)                   cycles: ?
+
+  dey
+0x4468: 88               dey                                      cycles: ?
+
+  bne loop_6502
+0x4469: d0 fa            bne 0x4465 (offset=-6)                   cycles: ?
+
+  dec LOOPS
+0x446b: c6 1c            dec 0x1c                                 cycles: ?
+
+  bne loop_6502
+0x446d: d0 f6            bne 0x4465 (offset=-10)                  cycles: ?
+
+  rts
+0x446f: 60               rts                                      cycles: ?
+
+
+;; ---- Task 1: a 65816 with 16 bit registers ----
+task_65816:
+  KERNEL_CALL(NEW)
+  stz OLD
+0x4472: 64 10            stz 0x10                                 cycles: ?
+
+  stz OLD + 2
+0x4474: 64 12            stz 0x12                                 cycles: ?
+
+  stz NUMBER + 2
+0x4476: 64 16            stz 0x16                                 cycles: ?
+
+  lda.w #1
+0x4478: a9 01 00         lda #0x0001                              cycles: ?
+
+  sta NUMBER
+0x447b: 85 14            sta 0x14                                 cycles: ?
+
+  sta N
+0x447d: 85 18            sta 0x18                                 cycles: ?
+
+step_65816:
+  KERNEL_CALL(SHOW)
+  jsr wait_65816
+0x4481: 20 af 44         jsr 0x44af                               cycles: ?
+
+  lda N
+0x4484: a5 18            lda 0x18                                 cycles: ?
+
+  cmp.w #LAST
+0x4486: c9 2f 00         cmp #0x002f                              cycles: ?
+
+  beq done_65816
+0x4489: f0 20            beq 0x44ab (offset=32)                   cycles: ?
+
+  and.w #7
+0x448b: 29 07 00         and #0x0007                              cycles: ?
+
+  bne add_65816
+0x448e: d0 02            bne 0x4492 (offset=2)                    cycles: ?
+
+  KERNEL_CALL(NEXT)
+add_65816:
+  clc
+0x4492: 18               clc                                      cycles: ?
+
+  ADD(0)0x4493: a4 14            ldy 0x14                                 cycles: ?
+
+0x4495: a5 10            lda 0x10                                 cycles: ?
+
+0x4497: 65 14            adc 0x14                                 cycles: ?
+
+0x4499: 85 14            sta 0x14                                 cycles: ?
+
+0x449b: 84 10            sty 0x10                                 cycles: ?
+
+
+  ADD(2)0x449d: a4 16            ldy 0x16                                 cycles: ?
+
+0x449f: a5 12            lda 0x12                                 cycles: ?
+
+0x44a1: 65 16            adc 0x16                                 cycles: ?
+
+0x44a3: 85 16            sta 0x16                                 cycles: ?
+
+0x44a5: 84 12            sty 0x12                                 cycles: ?
+
+
+  inc N
+0x44a7: e6 18            inc 0x18                                 cycles: ?
+
+  bra step_65816
+0x44a9: 80 d4            bra 0x447f (offset=-44)                  cycles: ?
+
+done_65816:
+  KERNEL_CALL(DONE)
+  bra task_65816
+0x44ad: 80 c1            bra 0x4470 (offset=-63)                  cycles: ?
+
+
+wait_65816:
+  ldy.w #WAIT_65816_Y
+0x44af: a0 02 00         ldy #0x0002                              cycles: ?
+
+  ldx.w #WAIT_65816_X
+0x44b2: a2 d0 fb         ldx #0xfbd0                              cycles: ?
+
+loop_65816:
+  dex
+0x44b5: ca               dex                                      cycles: ?
+
+  bne loop_65816
+0x44b6: d0 fd            bne 0x44b5 (offset=-3)                   cycles: ?
+
+  dey
+0x44b8: 88               dey                                      cycles: ?
+
+  bne loop_65816
+0x44b9: d0 fa            bne 0x44b5 (offset=-6)                   cycles: ?
+
+  rts
+0x44bb: 60               rts                                      cycles: ?
+
+
+;; ---- Task 2: a 65832 with 32 bit registers ----
+task_65832:
+  KERNEL_CALL(NEW)
+  stz OLD
+0x44be: 64 10            stz 0x10                                 cycles: ?
+
+  lda.l #1
+0x44c0: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta NUMBER
+0x44c5: 85 14            sta 0x14                                 cycles: ?
+
+  sta N
+0x44c7: 85 18            sta 0x18                                 cycles: ?
+
+step_65832:
+  KERNEL_CALL(SHOW)
+  jsr wait_65832
+0x44cb: 20 f3 44         jsr 0x44f3                               cycles: ?
+
+  lda N
+0x44ce: a5 18            lda 0x18                                 cycles: ?
+
+  cmp.l #LAST
+0x44d0: c9 2f 00 00 00   cmp #0x002f                              cycles: ?
+
+  beq done_65832
+0x44d5: f0 18            beq 0x44ef (offset=24)                   cycles: ?
+
+  and.l #7
+0x44d7: 29 07 00 00 00   and #0x0007                              cycles: ?
+
+  bne add_65832
+0x44dc: d0 02            bne 0x44e0 (offset=2)                    cycles: ?
+
+  KERNEL_CALL(NEXT)
+add_65832:
+  clc
+0x44e0: 18               clc                                      cycles: ?
+
+  ADD(0)0x44e1: a4 14            ldy 0x14                                 cycles: ?
+
+0x44e3: a5 10            lda 0x10                                 cycles: ?
+
+0x44e5: 65 14            adc 0x14                                 cycles: ?
+
+0x44e7: 85 14            sta 0x14                                 cycles: ?
+
+0x44e9: 84 10            sty 0x10                                 cycles: ?
+
+
+  inc N
+0x44eb: e6 18            inc 0x18                                 cycles: ?
+
+  bra step_65832
+0x44ed: 80 da            bra 0x44c9 (offset=-38)                  cycles: ?
+
+done_65832:
+  KERNEL_CALL(DONE)
+  bra task_65832
+0x44f1: 80 c9            bra 0x44bc (offset=-55)                  cycles: ?
+
+
+wait_65832:
+  ldx.l #WAIT_65832_X
+0x44f3: a2 d0 fb 01 00   ldx #0xfbd0                              cycles: ?
+
+loop_65832:
+  dex
+0x44f8: ca               dex                                      cycles: ?
+
+  bne loop_65832
+0x44f9: d0 fd            bne 0x44f8 (offset=-3)                   cycles: ?
+
+  rts
+0x44fb: 60               rts                                      cycles: ?
+
+tasks_end:
+
+;; ---- The kernel ----
+;; All three modes come here: COP and IRQ have a vector for each mode, but one handler.
+;;
+;; In the first line the mode of the task is only in E16 and E8, and no push saves them. XFE
+;; changes them with V and C, so PHP can save them. C and V of the task are safe: the interrupt
+;; pushed P. A, X and Y do not change, and the upper half of X and Y is 0 if the task had
+;; a shorter X and Y.
+.macro SAVE_MODE
+  sec
+  clv
+  XFE                    ; now 65832 mode, C = old E8, V = old E16
+  php                    ; the mode, with M and X
+  rep #0x30
+  pha                    ; all 32 bits
+.endm
+
+irq_entry:
+  SAVE_MODE
+0x44fc: 38               sec                                      cycles: ?
+
+0x44fd: b8               clv                                      cycles: ?
+
+0x4500: 08               php                                      cycles: ?
+
+0x4501: c2 30            rep #0x30                                cycles: ?
+
+0x4503: 48               pha                                      cycles: ?
+
+  lda.l #1
+0x4504: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  bra save
+0x4509: 80 0d            bra 0x4518 (offset=13)                   cycles: ?
+
+cop_entry:
+  SAVE_MODE
+0x450b: 38               sec                                      cycles: ?
+
+0x450c: b8               clv                                      cycles: ?
+
+0x450f: 08               php                                      cycles: ?
+
+0x4510: c2 30            rep #0x30                                cycles: ?
+
+0x4512: 48               pha                                      cycles: ?
+
+  lda.l #0
+0x4513: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+save:
+  phx
+0x4518: da               phx                                      cycles: ?
+
+  phy
+0x4519: 5a               phy                                      cycles: ?
+
+  phd
+0x451a: 0b               phd                                      cycles: ?
+
+  phb
+0x451b: 8b               phb                                      cycles: ?
+
+  tay                    ; 1 = IRQ, 0 = COP
+0x451c: a8               tay                                      cycles: ?
+
+  phk                    ; now the registers of the kernel
+0x451d: 4b               phk                                      cycles: ?
+
+  plb
+0x451e: ab               plb                                      cycles: ?
+
+  lda.l #KERNEL
+0x451f: a9 00 02 00 00   lda #0x0200                              cycles: ?
+
+  tcd
+0x4524: 5b               tcd                                      cycles: ?
+
+  ldx K_NOW
+0x4525: a6 30            ldx 0x30                                 cycles: ?
+
+  tsc
+0x4527: 3b               tsc                                      cycles: ?
+
+  sta K_SP,x
+0x4528: 95 00            sta 0x00,x                               cycles: ?
+
+
+  ;; Are the registers of this task what they must be? On the stack from S + 1: DBR, D (2),
+  ;; Y (4), X (4), A (4), mode, P, PC (2).
+  lda 1,s
+0x452a: a3 01            lda 0x01,s                               cycles: ?
+
+  and.l #0x00ffffff
+0x452c: 29 ff ff ff 00   and #0xffff                              cycles: ?
+
+  cmp guard_1,x          ; DBR and D
+0x4531: dd 3e 40         cmp 0x403e,x                             cycles: ?
+
+  bne guard_bad
+0x4534: d0 0a            bne 0x4540 (offset=10)                   cycles: ?
+
+  lda 14,s
+0x4536: a3 0e            lda 0x0e,s                               cycles: ?
+
+  and guard_2_mask,x
+0x4538: 3d 56 40         and 0x4056,x                             cycles: ?
+
+  cmp guard_2,x          ; the upper half of A, and the mode
+0x453b: dd 4a 40         cmp 0x404a,x                             cycles: ?
+
+  beq guard_good
+0x453e: f0 02            beq 0x4542 (offset=2)                    cycles: ?
+
+guard_bad:
+  inc K_ERRORS
+0x4540: e6 38            inc 0x38                                 cycles: ?
+
+guard_good:
+  tya
+0x4542: 98               tya                                      cycles: ?
+
+  bne pressed
+0x4543: d0 16            bne 0x455b (offset=22)                   cycles: ?
+
+
+  lda 18,s               ; COP: PC is after its second byte
+0x4545: a3 12            lda 0x12,s                               cycles: ?
+
+  and.l #0x0000ffff
+0x4547: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  dec
+0x454c: 3a               dec                                      cycles: ?
+
+  tax
+0x454d: aa               tax                                      cycles: ?
+
+  lda.w 0,x
+0x454e: bd 00 00         lda 0x0000,x                             cycles: ?
+
+  and.l #3
+0x4551: 29 03 00 00 00   and #0x0003                              cycles: ?
+
+  asl
+0x4556: 0a               asl                                      cycles: ?
+
+  tax
+0x4557: aa               tax                                      cycles: ?
+
+  jmp (services,x)
+0x4558: 7c 6e 40         jmp (0x406e,x)                           cycles: ?
+
+
+;; S1: count it, say it, and give the CPU to the next task. In the pause between two rounds only
+;; count it: the results stay on the screen, and the 6502 task goes on with the pause.
+pressed:
+  sed
+0x455b: f8               sed                                      cycles: ?
+
+  clc
+0x455c: 18               clc                                      cycles: ?
+
+  lda K_PRESSED
+0x455d: a5 3c            lda 0x3c                                 cycles: ?
+
+  adc.l #1
+0x455f: 69 01 00 00 00   adc #0x0001                              cycles: ?
+
+  sta K_PRESSED
+0x4564: 85 3c            sta 0x3c                                 cycles: ?
+
+  cld
+0x4566: d8               cld                                      cycles: ?
+
+  jsr show_pressed
+0x4567: 20 34 47         jsr 0x4734                               cycles: ?
+
+  lda K_OPEN
+0x456a: a5 34            lda 0x34                                 cycles: ?
+
+  beq same_task
+0x456c: f0 43            beq 0x45b1 (offset=67)                   cycles: ?
+
+  lda K_LINES
+0x456e: a5 40            lda 0x40                                 cycles: ?
+
+  cmp.l #3               ; more lines do not fit on page 2
+0x4570: c9 03 00 00 00   cmp #0x0003                              cycles: ?
+
+  bcs call_next
+0x4575: b0 21            bcs 0x4598 (offset=33)                   cycles: ?
+
+  inc K_LINES
+0x4577: e6 40            inc 0x40                                 cycles: ?
+
+  ldx K_NOW
+0x4579: a6 30            ldx 0x30                                 cycles: ?
+
+  lda lines_irq,x
+0x457b: bd 96 43         lda 0x4396,x                             cycles: ?
+
+  tax
+0x457e: aa               tax                                      cycles: ?
+
+  jsr puts
+0x457f: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  jsr find_next
+0x4582: 20 c2 45         jsr 0x45c2                               cycles: ?
+
+  cpx K_NOW
+0x4585: e4 30            cpx 0x30                                 cycles: ?
+
+  beq alone
+0x4587: f0 07            beq 0x4590 (offset=7)                    cycles: ?
+
+  ldx.l #line_waits
+0x4589: a2 a2 43 00 00   ldx #0x43a2                              cycles: ?
+
+  bra say_who
+0x458e: 80 05            bra 0x4595 (offset=5)                    cycles: ?
+
+alone:
+  ldx.l #line_alone
+0x4590: a2 cb 43 00 00   ldx #0x43cb                              cycles: ?
+
+say_who:
+  jsr puts
+0x4595: 20 4e 47         jsr 0x474e                               cycles: ?
+
+
+call_next:
+  jsr find_next
+0x4598: 20 c2 45         jsr 0x45c2                               cycles: ?
+
+switch_to:               ; X = the task
+  lda K_NOW
+0x459b: a5 30            lda 0x30                                 cycles: ?
+
+  stx K_NOW
+0x459d: 86 30            stx 0x30                                 cycles: ?
+
+  cmp K_NOW
+0x459f: c5 30            cmp 0x30                                 cycles: ?
+
+  beq same_task
+0x45a1: f0 0e            beq 0x45b1 (offset=14)                   cycles: ?
+
+  jsr draw_name          ; the task that ran: dark
+0x45a3: 20 4b 48         jsr 0x484b                               cycles: ?
+
+  lda K_NOW
+0x45a6: a5 30            lda 0x30                                 cycles: ?
+
+  jsr draw_name          ; the task that runs now: bright
+0x45a8: 20 4b 48         jsr 0x484b                               cycles: ?
+
+  jsr show_led
+0x45ab: 20 d9 47         jsr 0x47d9                               cycles: ?
+
+  jsr show_marker
+0x45ae: 20 bb 47         jsr 0x47bb                               cycles: ?
+
+same_task:
+  jsr send_screen
+0x45b1: 20 79 47         jsr 0x4779                               cycles: ?
+
+
+;; Back to the task K_NOW, in its mode. RTI does not know the mode: it must run in the mode of
+;; the interrupt. PLP brings C and V, and XFE makes the mode of them.
+leave:
+  ldx K_NOW
+0x45b4: a6 30            ldx 0x30                                 cycles: ?
+
+  lda K_SP,x
+0x45b6: b5 00            lda 0x00,x                               cycles: ?
+
+  tcs
+0x45b8: 1b               tcs                                      cycles: ?
+
+  plb
+0x45b9: ab               plb                                      cycles: ?
+
+  pld
+0x45ba: 2b               pld                                      cycles: ?
+
+  ply
+0x45bb: 7a               ply                                      cycles: ?
+
+  plx
+0x45bc: fa               plx                                      cycles: ?
+
+  pla
+0x45bd: 68               pla                                      cycles: ?
+
+  plp
+0x45be: 28               plp                                      cycles: ?
+
+  XFE
+  rti
+0x45c1: 40               rti                                      cycles: ?
+
+
+;; X = the next task that is not at the end of its run. It is K_NOW if the other two are done.
+find_next:
+  ldx K_NOW
+0x45c2: a6 30            ldx 0x30                                 cycles: ?
+
+find:
+  inx
+0x45c4: e8               inx                                      cycles: ?
+
+  inx
+0x45c5: e8               inx                                      cycles: ?
+
+  inx
+0x45c6: e8               inx                                      cycles: ?
+
+  inx
+0x45c7: e8               inx                                      cycles: ?
+
+  cpx.l #12
+0x45c8: e0 0c 00 00 00   cpx #0x000c                              cycles: ?
+
+  bne in_table
+0x45cd: d0 05            bne 0x45d4 (offset=5)                    cycles: ?
+
+  ldx.l #0
+0x45cf: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+in_table:
+  lda K_DONE,x
+0x45d4: b5 0c            lda 0x0c,x                               cycles: ?
+
+  bne find
+0x45d6: d0 ec            bne 0x45c4 (offset=-20)                  cycles: ?
+
+  rts
+0x45d8: 60               rts                                      cycles: ?
+
+
+;; A task starts a new run. The first one of a round clears the screen.
+call_new:
+  lda K_OPEN
+0x45d9: a5 34            lda 0x34                                 cycles: ?
+
+  bne leave
+0x45db: d0 d7            bne 0x45b4 (offset=-41)                  cycles: ?
+
+  inc K_OPEN
+0x45dd: e6 34            inc 0x34                                 cycles: ?
+
+  stz K_LINES
+0x45df: 64 40            stz 0x40                                 cycles: ?
+
+  ldx.l #line_title
+0x45e1: a2 ab 41 00 00   ldx #0x41ab                              cycles: ?
+
+  jsr puts
+0x45e6: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  jsr clear_screen
+0x45e9: 20 a8 47         jsr 0x47a8                               cycles: ?
+
+  jsr clear_bars
+0x45ec: 20 f4 48         jsr 0x48f4                               cycles: ?
+
+  jsr send_screen
+0x45ef: 20 79 47         jsr 0x4779                               cycles: ?
+
+  bra leave
+0x45f2: 80 c0            bra 0x45b4 (offset=-64)                  cycles: ?
+
+
+call_show:
+  ldx K_NOW
+0x45f4: a6 30            ldx 0x30                                 cycles: ?
+
+  ldy task_page,x        ; D of the task
+0x45f6: bc 62 40         ldy 0x4062,x                             cycles: ?
+
+  lda.w NUMBER,y
+0x45f9: b9 14 00         lda 0x0014,y                             cycles: ?
+
+  sta K_NUMBER,x
+0x45fc: 95 18            sta 0x18,x                               cycles: ?
+
+  lda.w N,y
+0x45fe: b9 18 00         lda 0x0018,y                             cycles: ?
+
+  sta K_N,x
+0x4601: 95 24            sta 0x24,x                               cycles: ?
+
+  jsr show_number
+0x4603: 20 d4 46         jsr 0x46d4                               cycles: ?
+
+  jsr draw_bar
+0x4606: 20 d4 48         jsr 0x48d4                               cycles: ?
+
+  jsr send_screen
+0x4609: 20 79 47         jsr 0x4779                               cycles: ?
+
+  bra leave
+0x460c: 80 a6            bra 0x45b4 (offset=-90)                  cycles: ?
+
+
+call_done:
+  ldx K_NOW
+0x460e: a6 30            ldx 0x30                                 cycles: ?
+
+  lda.l #1
+0x4610: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta K_DONE,x
+0x4615: 95 0c            sta 0x0c,x                               cycles: ?
+
+  lda lines_done,x
+0x4617: bd cb 42         lda 0x42cb,x                             cycles: ?
+
+  tax
+0x461a: aa               tax                                      cycles: ?
+
+  jsr puts
+0x461b: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  ldx K_NOW
+0x461e: a6 30            ldx 0x30                                 cycles: ?
+
+  lda number_place,x
+0x4620: bd 9f 41         lda 0x419f,x                             cycles: ?
+
+  tax
+0x4623: aa               tax                                      cycles: ?
+
+  ldy.l #10
+0x4624: a0 0a 00 00 00   ldy #0x000a                              cycles: ?
+
+  jsr put_part
+0x4629: 20 5e 47         jsr 0x475e                               cycles: ?
+
+  ldx.l #line_hex
+0x462c: a2 d7 42 00 00   ldx #0x42d7                              cycles: ?
+
+  jsr puts
+0x4631: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  ldx K_NOW
+0x4634: a6 30            ldx 0x30                                 cycles: ?
+
+  lda K_NUMBER,x
+0x4636: b5 18            lda 0x18,x                               cycles: ?
+
+  sta VALUE
+0x4638: 85 44            sta 0x44                                 cycles: ?
+
+  ldx.l #KERNEL + HEX
+0x463a: a2 68 02 00 00   ldx #0x0268                              cycles: ?
+
+  ldy.l #8
+0x463f: a0 08 00 00 00   ldy #0x0008                              cycles: ?
+
+  jsr digits
+0x4644: 20 a6 46         jsr 0x46a6                               cycles: ?
+
+  stz HEX + 8
+0x4647: 64 70            stz 0x70                                 cycles: ?
+
+  ldx.l #KERNEL + HEX
+0x4649: a2 68 02 00 00   ldx #0x0268                              cycles: ?
+
+  jsr puts
+0x464e: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  ldx.l #line_end
+0x4651: a2 dd 42 00 00   ldx #0x42dd                              cycles: ?
+
+  jsr puts
+0x4656: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  lda K_DONE
+0x4659: a5 0c            lda 0x0c                                 cycles: ?
+
+  and K_DONE + 4
+0x465b: 25 10            and 0x10                                 cycles: ?
+
+  and K_DONE + 8
+0x465d: 25 14            and 0x14                                 cycles: ?
+
+  bne round_end
+0x465f: d0 03            bne 0x4664 (offset=3)                    cycles: ?
+
+  jmp call_next
+0x4661: 4c 98 45         jmp 0x4598                               cycles: ?
+
+
+round_end:
+  lda K_NUMBER
+0x4664: a5 18            lda 0x18                                 cycles: ?
+
+  cmp K_NUMBER + 4
+0x4666: c5 1c            cmp 0x1c                                 cycles: ?
+
+  bne round_bad
+0x4668: d0 24            bne 0x468e (offset=36)                   cycles: ?
+
+  cmp K_NUMBER + 8
+0x466a: c5 20            cmp 0x20                                 cycles: ?
+
+  bne round_bad
+0x466c: d0 20            bne 0x468e (offset=32)                   cycles: ?
+
+  lda K_ERRORS
+0x466e: a5 38            lda 0x38                                 cycles: ?
+
+  bne round_bad
+0x4670: d0 1c            bne 0x468e (offset=28)                   cycles: ?
+
+  ldx.l #line_equal
+0x4672: a2 e0 42 00 00   ldx #0x42e0                              cycles: ?
+
+  jsr puts
+0x4677: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  ldx.l #PRESSED_PLACE
+0x467a: a2 90 02 00 00   ldx #0x0290                              cycles: ?
+
+  ldy.l #4
+0x467f: a0 04 00 00 00   ldy #0x0004                              cycles: ?
+
+  jsr put_part
+0x4684: 20 5e 47         jsr 0x475e                               cycles: ?
+
+  ldx.l #line_equal_end
+0x4687: a2 02 43 00 00   ldx #0x4302                              cycles: ?
+
+  bra round_line
+0x468c: 80 05            bra 0x4693 (offset=5)                    cycles: ?
+
+round_bad:
+  ldx.l #line_bad
+0x468e: a2 21 43 00 00   ldx #0x4321                              cycles: ?
+
+round_line:
+  jsr puts
+0x4693: 20 4e 47         jsr 0x474e                               cycles: ?
+
+  stz K_DONE
+0x4696: 64 0c            stz 0x0c                                 cycles: ?
+
+  stz K_DONE + 4
+0x4698: 64 10            stz 0x10                                 cycles: ?
+
+  stz K_DONE + 8
+0x469a: 64 14            stz 0x14                                 cycles: ?
+
+  stz K_OPEN
+0x469c: 64 34            stz 0x34                                 cycles: ?
+
+  ldx.l #0
+0x469e: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  jmp switch_to
+0x46a3: 4c 9b 45         jmp 0x459b                               cycles: ?
+
+
+;; ---- Numbers ----
+
+;; Y digits of VALUE, the top one first, to the address X.
+digits:
+  lda.l #0
+0x46a6: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  asl VALUE
+0x46ab: 06 44            asl 0x44                                 cycles: ?
+
+  rol
+0x46ad: 2a               rol                                      cycles: ?
+
+  asl VALUE
+0x46ae: 06 44            asl 0x44                                 cycles: ?
+
+  rol
+0x46b0: 2a               rol                                      cycles: ?
+
+  asl VALUE
+0x46b1: 06 44            asl 0x44                                 cycles: ?
+
+  rol
+0x46b3: 2a               rol                                      cycles: ?
+
+  asl VALUE
+0x46b4: 06 44            asl 0x44                                 cycles: ?
+
+  rol
+0x46b6: 2a               rol                                      cycles: ?
+
+  cmp.l #10
+0x46b7: c9 0a 00 00 00   cmp #0x000a                              cycles: ?
+
+  bcc digit
+0x46bc: 90 05            bcc 0x46c3 (offset=5)                    cycles: ?
+
+  adc.l #6               ; C = 1: "A" is 7 after "9" + 1
+0x46be: 69 06 00 00 00   adc #0x0006                              cycles: ?
+
+digit:
+  adc.l #0x30
+0x46c3: 69 30 00 00 00   adc #0x0030                              cycles: ?
+
+  sep #0x20
+0x46c8: e2 20            sep #0x20                                cycles: ?
+
+  sta.w 0,x
+0x46ca: 9d 00 00         sta 0x0000,x                             cycles: ?
+
+  rep #0x20
+0x46cd: c2 20            rep #0x20                                cycles: ?
+
+  inx
+0x46cf: e8               inx                                      cycles: ?
+
+  dey
+0x46d0: 88               dey                                      cycles: ?
+
+  bne digits
+0x46d1: d0 d3            bne 0x46a6 (offset=-45)                  cycles: ?
+
+  rts
+0x46d3: 60               rts                                      cycles: ?
+
+
+;; The number of the task K_NOW in decimal, on the text LCD. A 32 bit ADC in decimal mode adds
+;; 8 digits, so the sum with each bit is short.
+show_number:
+  ldx K_NOW
+0x46d4: a6 30            ldx 0x30                                 cycles: ?
+
+  lda K_NUMBER,x
+0x46d6: b5 18            lda 0x18,x                               cycles: ?
+
+  sta VALUE
+0x46d8: 85 44            sta 0x44                                 cycles: ?
+
+  stz DEC_LOW
+0x46da: 64 48            stz 0x48                                 cycles: ?
+
+  stz DEC_HIGH
+0x46dc: 64 4c            stz 0x4c                                 cycles: ?
+
+  ldy.l #32
+0x46de: a0 20 00 00 00   ldy #0x0020                              cycles: ?
+
+  sed
+0x46e3: f8               sed                                      cycles: ?
+
+decimal:
+  asl VALUE              ; the next bit goes to C
+0x46e4: 06 44            asl 0x44                                 cycles: ?
+
+  lda DEC_LOW
+0x46e6: a5 48            lda 0x48                                 cycles: ?
+
+  adc DEC_LOW
+0x46e8: 65 48            adc 0x48                                 cycles: ?
+
+  sta DEC_LOW
+0x46ea: 85 48            sta 0x48                                 cycles: ?
+
+  lda DEC_HIGH
+0x46ec: a5 4c            lda 0x4c                                 cycles: ?
+
+  adc DEC_HIGH
+0x46ee: 65 4c            adc 0x4c                                 cycles: ?
+
+  sta DEC_HIGH
+0x46f0: 85 4c            sta 0x4c                                 cycles: ?
+
+  dey
+0x46f2: 88               dey                                      cycles: ?
+
+  bne decimal
+0x46f3: d0 ef            bne 0x46e4 (offset=-17)                  cycles: ?
+
+  cld
+0x46f5: d8               cld                                      cycles: ?
+
+  lda number_place,x
+0x46f6: bd 9f 41         lda 0x419f,x                             cycles: ?
+
+  tax
+0x46f9: aa               tax                                      cycles: ?
+
+  phx
+0x46fa: da               phx                                      cycles: ?
+
+  stz VALUE              ; 2 digits of DEC_HIGH, 8 of DEC_LOW
+0x46fb: 64 44            stz 0x44                                 cycles: ?
+
+  sep #0x20
+0x46fd: e2 20            sep #0x20                                cycles: ?
+
+  lda DEC_HIGH
+0x46ff: a5 4c            lda 0x4c                                 cycles: ?
+
+  sta VALUE + 3
+0x4701: 85 47            sta 0x47                                 cycles: ?
+
+  rep #0x20
+0x4703: c2 20            rep #0x20                                cycles: ?
+
+  ldy.l #2
+0x4705: a0 02 00 00 00   ldy #0x0002                              cycles: ?
+
+  jsr digits
+0x470a: 20 a6 46         jsr 0x46a6                               cycles: ?
+
+  lda DEC_LOW
+0x470d: a5 48            lda 0x48                                 cycles: ?
+
+  sta VALUE
+0x470f: 85 44            sta 0x44                                 cycles: ?
+
+  ldy.l #8
+0x4711: a0 08 00 00 00   ldy #0x0008                              cycles: ?
+
+  jsr digits
+0x4716: 20 a6 46         jsr 0x46a6                               cycles: ?
+
+  plx
+0x4719: fa               plx                                      cycles: ?
+
+  sep #0x20
+0x471a: e2 20            sep #0x20                                cycles: ?
+
+  ldy.l #9
+0x471c: a0 09 00 00 00   ldy #0x0009                              cycles: ?
+
+blank:                   ; no zeros on the left
+  lda.w 0,x
+0x4721: bd 00 00         lda 0x0000,x                             cycles: ?
+
+  cmp.b #0x30
+0x4724: c9 30            cmp #0x0030                              cycles: ?
+
+  bne blank_end
+0x4726: d0 09            bne 0x4731 (offset=9)                    cycles: ?
+
+  lda.b #0x20
+0x4728: a9 20            lda #0x0020                              cycles: ?
+
+  sta.w 0,x
+0x472a: 9d 00 00         sta 0x0000,x                             cycles: ?
+
+  inx
+0x472d: e8               inx                                      cycles: ?
+
+  dey
+0x472e: 88               dey                                      cycles: ?
+
+  bne blank
+0x472f: d0 f0            bne 0x4721 (offset=-16)                  cycles: ?
+
+blank_end:
+  rep #0x20
+0x4731: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x4733: 60               rts                                      cycles: ?
+
+
+show_pressed:
+  lda K_PRESSED
+0x4734: a5 3c            lda 0x3c                                 cycles: ?
+
+  sta VALUE + 2          ; the 4 low digits to the top of VALUE
+0x4736: 85 46            sta 0x46                                 cycles: ?
+
+  lda VALUE
+0x4738: a5 44            lda 0x44                                 cycles: ?
+
+  and.l #0xffff0000
+0x473a: 29 00 00 ff ff   and #0x0000                              cycles: ?
+
+  sta VALUE
+0x473f: 85 44            sta 0x44                                 cycles: ?
+
+  ldx.l #PRESSED_PLACE
+0x4741: a2 90 02 00 00   ldx #0x0290                              cycles: ?
+
+  ldy.l #4
+0x4746: a0 04 00 00 00   ldy #0x0004                              cycles: ?
+
+  jmp digits
+0x474b: 4c a6 46         jmp 0x46a6                               cycles: ?
+
+
+;; ---- Text ----
+
+puts:                    ; X = text with a 0 at its end
+  sep #0x20
+0x474e: e2 20            sep #0x20                                cycles: ?
+
+puts_next:
+  lda.w 0,x
+0x4750: bd 00 00         lda 0x0000,x                             cycles: ?
+
+  beq puts_end
+0x4753: f0 06            beq 0x475b (offset=6)                    cycles: ?
+
+  jsr putc
+0x4755: 20 6d 47         jsr 0x476d                               cycles: ?
+
+  inx
+0x4758: e8               inx                                      cycles: ?
+
+  bra puts_next
+0x4759: 80 f5            bra 0x4750 (offset=-11)                  cycles: ?
+
+puts_end:
+  rep #0x20
+0x475b: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x475d: 60               rts                                      cycles: ?
+
+
+put_part:                ; Y characters from X
+  sep #0x20
+0x475e: e2 20            sep #0x20                                cycles: ?
+
+put_part_next:
+  lda.w 0,x
+0x4760: bd 00 00         lda 0x0000,x                             cycles: ?
+
+  jsr putc
+0x4763: 20 6d 47         jsr 0x476d                               cycles: ?
+
+  inx
+0x4766: e8               inx                                      cycles: ?
+
+  dey
+0x4767: 88               dey                                      cycles: ?
+
+  bne put_part_next
+0x4768: d0 f6            bne 0x4760 (offset=-10)                  cycles: ?
+
+  rep #0x20
+0x476a: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x476c: 60               rts                                      cycles: ?
+
+
+putc:                    ; 8 bit A
+  pha
+0x476d: 48               pha                                      cycles: ?
+
+putc_wait:
+  lda UART_CTL
+0x476e: ad 0d 80         lda 0x800d                               cycles: ?
+
+  lsr
+0x4771: 4a               lsr                                      cycles: ?
+
+  bcs putc_wait
+0x4772: b0 fa            bcs 0x476e (offset=-6)                   cycles: ?
+
+  pla
+0x4774: 68               pla                                      cycles: ?
+
+  sta UART_TX
+0x4775: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  rts
+0x4778: 60               rts                                      cycles: ?
+
+
+;; The text LCD has no cursor commands. After 80 characters it is at its start again. So the
+;; kernel sends all 80, and the picture never blinks.
+send_screen:
+  sep #0x20
+0x4779: e2 20            sep #0x20                                cycles: ?
+
+  stz SPI_CS_1
+0x477b: 9c 11 80         stz 0x8011                               cycles: ?
+
+  ldx.l #0
+0x477e: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_next:
+  lda.w SCREEN,x
+0x4783: bd 80 02         lda 0x0280,x                             cycles: ?
+
+  jsr spi1
+0x4786: 20 99 47         jsr 0x4799                               cycles: ?
+
+  inx
+0x4789: e8               inx                                      cycles: ?
+
+  cpx.l #80
+0x478a: e0 50 00 00 00   cpx #0x0050                              cycles: ?
+
+  bne send_next
+0x478f: d0 f2            bne 0x4783 (offset=-14)                  cycles: ?
+
+  lda.b #1
+0x4791: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_CS_1
+0x4793: 8d 11 80         sta 0x8011                               cycles: ?
+
+  rep #0x20
+0x4796: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x4798: 60               rts                                      cycles: ?
+
+
+spi1:                    ; 8 bit A
+  sta SPI_TX_1
+0x4799: 8d 0e 80         sta 0x800e                               cycles: ?
+
+  lda.b #SPI_START
+0x479c: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_1
+0x479e: 8d 10 80         sta 0x8010                               cycles: ?
+
+spi1_wait:
+  lda SPI_CTL_1
+0x47a1: ad 10 80         lda 0x8010                               cycles: ?
+
+  lsr
+0x47a4: 4a               lsr                                      cycles: ?
+
+  bcs spi1_wait
+0x47a5: b0 fa            bcs 0x47a1 (offset=-6)                   cycles: ?
+
+  rts
+0x47a7: 60               rts                                      cycles: ?
+
+
+clear_screen:            ; the empty text, the count of S1 and the marker
+  lda.l #79
+0x47a8: a9 4f 00 00 00   lda #0x004f                              cycles: ?
+
+  ldx.l #screen_text
+0x47ad: a2 43 41 00 00   ldx #0x4143                              cycles: ?
+
+  ldy.l #SCREEN
+0x47b2: a0 80 02 00 00   ldy #0x0280                              cycles: ?
+
+  .db 0x54               ; mvn with 32 bit X and Y: 1 byte
+  jsr show_pressed
+0x47b8: 20 34 47         jsr 0x4734                               cycles: ?
+
+show_marker:
+  ldx.l #8
+0x47bb: a2 08 00 00 00   ldx #0x0008                              cycles: ?
+
+  sep #0x20
+0x47c0: e2 20            sep #0x20                                cycles: ?
+
+marker_next:
+  ldy marker_place,x
+0x47c2: bc 93 41         ldy 0x4193,x                             cycles: ?
+
+  lda.b #0x20
+0x47c5: a9 20            lda #0x0020                              cycles: ?
+
+  cpx K_NOW
+0x47c7: e4 30            cpx 0x30                                 cycles: ?
+
+  bne marker_put
+0x47c9: d0 02            bne 0x47cd (offset=2)                    cycles: ?
+
+  lda.b #0x3e
+0x47cb: a9 3e            lda #0x003e                              cycles: ?
+
+marker_put:
+  sta.w 0,y
+0x47cd: 99 00 00         sta 0x0000,y                             cycles: ?
+
+  dex
+0x47d0: ca               dex                                      cycles: ?
+
+  dex
+0x47d1: ca               dex                                      cycles: ?
+
+  dex
+0x47d2: ca               dex                                      cycles: ?
+
+  dex
+0x47d3: ca               dex                                      cycles: ?
+
+  bpl marker_next
+0x47d4: 10 ec            bpl 0x47c2 (offset=-20)                  cycles: ?
+
+  rep #0x20
+0x47d6: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x47d8: 60               rts                                      cycles: ?
+
+
+;; ---- Colors ----
+
+show_led:
+  ldx K_NOW
+0x47d9: a6 30            ldx 0x30                                 cycles: ?
+
+  sep #0x20
+0x47db: e2 20            sep #0x20                                cycles: ?
+
+  lda led_colors,x
+0x47dd: bd 12 41         lda 0x4112,x                             cycles: ?
+
+  sta LED_RED
+0x47e0: 8d 14 80         sta 0x8014                               cycles: ?
+
+  lda led_colors + 1,x
+0x47e3: bd 13 41         lda 0x4113,x                             cycles: ?
+
+  sta LED_RED + 1
+0x47e6: 8d 15 80         sta 0x8015                               cycles: ?
+
+  lda led_colors + 2,x
+0x47e9: bd 14 41         lda 0x4114,x                             cycles: ?
+
+  sta LED_RED + 2
+0x47ec: 8d 16 80         sta 0x8016                               cycles: ?
+
+  rep #0x20
+0x47ef: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x47f1: 60               rts                                      cycles: ?
+
+
+spi0:                    ; 8 bit A
+  sta SPI_TX_0
+0x47f2: 8d 01 80         sta 0x8001                               cycles: ?
+
+spi0_again:              ; the same byte one more time
+  lda.b #SPI_START
+0x47f5: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_0
+0x47f7: 8d 03 80         sta 0x8003                               cycles: ?
+
+spi0_wait:
+  lda SPI_CTL_0
+0x47fa: ad 03 80         lda 0x8003                               cycles: ?
+
+  lsr
+0x47fd: 4a               lsr                                      cycles: ?
+
+  bcs spi0_wait
+0x47fe: b0 fa            bcs 0x47fa (offset=-6)                   cycles: ?
+
+  rts
+0x4800: 60               rts                                      cycles: ?
+
+
+window:                  ; the next dots go to this rectangle. 8 bit A
+  lda.b #LCD_RES
+0x4801: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_IO
+0x4803: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  lda.b #0x15
+0x4806: a9 15            lda #0x0015                              cycles: ?
+
+  jsr spi0
+0x4808: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  lda LEFT
+0x480b: a5 54            lda 0x54                                 cycles: ?
+
+  jsr spi0
+0x480d: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  lda RIGHT
+0x4810: a5 55            lda 0x55                                 cycles: ?
+
+  jsr spi0
+0x4812: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  lda.b #0x75
+0x4815: a9 75            lda #0x0075                              cycles: ?
+
+  jsr spi0
+0x4817: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  lda TOP
+0x481a: a5 56            lda 0x56                                 cycles: ?
+
+  jsr spi0
+0x481c: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  lda BOTTOM
+0x481f: a5 57            lda 0x57                                 cycles: ?
+
+  jsr spi0
+0x4821: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  lda.b #LCD_RES | LCD_DC
+0x4824: a9 03            lda #0x0003                              cycles: ?
+
+  sta SPI_IO
+0x4826: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  rts
+0x4829: 60               rts                                      cycles: ?
+
+
+fill:                    ; the rectangle in one color. 8 bit A
+  jsr window
+0x482a: 20 01 48         jsr 0x4801                               cycles: ?
+
+  lda BOTTOM
+0x482d: a5 57            lda 0x57                                 cycles: ?
+
+  sec
+0x482f: 38               sec                                      cycles: ?
+
+  sbc TOP
+0x4830: e5 56            sbc 0x56                                 cycles: ?
+
+  inc
+0x4832: 1a               inc                                      cycles: ?
+
+  sta COUNT
+0x4833: 85 5c            sta 0x5c                                 cycles: ?
+
+fill_line:
+  lda RIGHT
+0x4835: a5 55            lda 0x55                                 cycles: ?
+
+  sec
+0x4837: 38               sec                                      cycles: ?
+
+  sbc LEFT
+0x4838: e5 54            sbc 0x54                                 cycles: ?
+
+  inc
+0x483a: 1a               inc                                      cycles: ?
+
+  sta COUNT + 1
+0x483b: 85 5d            sta 0x5d                                 cycles: ?
+
+fill_dot:
+  lda COLOR
+0x483d: a5 58            lda 0x58                                 cycles: ?
+
+  jsr spi0
+0x483f: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  dec COUNT + 1
+0x4842: c6 5d            dec 0x5d                                 cycles: ?
+
+  bne fill_dot
+0x4844: d0 f7            bne 0x483d (offset=-9)                   cycles: ?
+
+  dec COUNT
+0x4846: c6 5c            dec 0x5c                                 cycles: ?
+
+  bne fill_line
+0x4848: d0 eb            bne 0x4835 (offset=-21)                  cycles: ?
+
+  rts
+0x484a: 60               rts                                      cycles: ?
+
+
+;; Name and blocks of the task A: bright if it is the task that runs.
+draw_name:
+  tax
+0x484b: aa               tax                                      cycles: ?
+
+  lda dim,x
+0x484c: bd fa 40         lda 0x40fa,x                             cycles: ?
+
+  cpx K_NOW
+0x484f: e4 30            cpx 0x30                                 cycles: ?
+
+  bne draw_dim
+0x4851: d0 03            bne 0x4856 (offset=3)                    cycles: ?
+
+  lda bright,x
+0x4853: bd ee 40         lda 0x40ee,x                             cycles: ?
+
+draw_dim:
+  sta COLOR
+0x4856: 85 58            sta 0x58                                 cycles: ?
+
+  sep #0x20
+0x4858: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #1
+0x485a: a9 01            lda #0x0001                              cycles: ?
+
+  sta LEFT
+0x485c: 85 54            sta 0x54                                 cycles: ?
+
+  lda.b #60
+0x485e: a9 3c            lda #0x003c                              cycles: ?
+
+  sta RIGHT
+0x4860: 85 55            sta 0x55                                 cycles: ?
+
+  lda name_top,x
+0x4862: bd d6 40         lda 0x40d6,x                             cycles: ?
+
+  sta TOP
+0x4865: 85 56            sta 0x56                                 cycles: ?
+
+  clc
+0x4867: 18               clc                                      cycles: ?
+
+  adc.b #13
+0x4868: 69 0d            adc #0x000d                              cycles: ?
+
+  sta BOTTOM
+0x486a: 85 57            sta 0x57                                 cycles: ?
+
+  jsr window
+0x486c: 20 01 48         jsr 0x4801                               cycles: ?
+
+  rep #0x20
+0x486f: c2 20            rep #0x20                                cycles: ?
+
+  phx
+0x4871: da               phx                                      cycles: ?
+
+  ldy names,x
+0x4872: bc ca 40         ldy 0x40ca,x                             cycles: ?
+
+  ldx.l #7
+0x4875: a2 07 00 00 00   ldx #0x0007                              cycles: ?
+
+name_row:
+  lda.l #2               ; each dot of the font is 2 x 2 dots
+0x487a: a9 02 00 00 00   lda #0x0002                              cycles: ?
+
+  sta TWICE
+0x487f: 85 64            sta 0x64                                 cycles: ?
+
+name_line:
+  lda.w 0,y
+0x4881: b9 00 00         lda 0x0000,y                             cycles: ?
+
+  sta BITS
+0x4884: 85 60            sta 0x60                                 cycles: ?
+
+  lda.l #30
+0x4886: a9 1e 00 00 00   lda #0x001e                              cycles: ?
+
+  sta COUNT
+0x488b: 85 5c            sta 0x5c                                 cycles: ?
+
+name_dot:
+  lda.l #0
+0x488d: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  asl BITS               ; 32 bits
+0x4892: 06 60            asl 0x60                                 cycles: ?
+
+  bcc name_dark
+0x4894: 90 02            bcc 0x4898 (offset=2)                    cycles: ?
+
+  lda COLOR
+0x4896: a5 58            lda 0x58                                 cycles: ?
+
+name_dark:
+  sep #0x20
+0x4898: e2 20            sep #0x20                                cycles: ?
+
+  jsr spi0
+0x489a: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  jsr spi0_again
+0x489d: 20 f5 47         jsr 0x47f5                               cycles: ?
+
+  rep #0x20
+0x48a0: c2 20            rep #0x20                                cycles: ?
+
+  dec COUNT
+0x48a2: c6 5c            dec 0x5c                                 cycles: ?
+
+  bne name_dot
+0x48a4: d0 e7            bne 0x488d (offset=-25)                  cycles: ?
+
+  dec TWICE
+0x48a6: c6 64            dec 0x64                                 cycles: ?
+
+  bne name_line
+0x48a8: d0 d7            bne 0x4881 (offset=-41)                  cycles: ?
+
+  iny
+0x48aa: c8               iny                                      cycles: ?
+
+  iny
+0x48ab: c8               iny                                      cycles: ?
+
+  iny
+0x48ac: c8               iny                                      cycles: ?
+
+  iny
+0x48ad: c8               iny                                      cycles: ?
+
+  dex
+0x48ae: ca               dex                                      cycles: ?
+
+  bne name_row
+0x48af: d0 c9            bne 0x487a (offset=-55)                  cycles: ?
+
+  plx
+0x48b1: fa               plx                                      cycles: ?
+
+  lda blocks,x
+0x48b2: bd 06 41         lda 0x4106,x                             cycles: ?
+
+  sta TWICE
+0x48b5: 85 64            sta 0x64                                 cycles: ?
+
+  sep #0x20
+0x48b7: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #64
+0x48b9: a9 40            lda #0x0040                              cycles: ?
+
+  sta LEFT
+0x48bb: 85 54            sta 0x54                                 cycles: ?
+
+draw_block:
+  lda LEFT
+0x48bd: a5 54            lda 0x54                                 cycles: ?
+
+  clc
+0x48bf: 18               clc                                      cycles: ?
+
+  adc.b #6
+0x48c0: 69 06            adc #0x0006                              cycles: ?
+
+  sta RIGHT
+0x48c2: 85 55            sta 0x55                                 cycles: ?
+
+  jsr fill
+0x48c4: 20 2a 48         jsr 0x482a                               cycles: ?
+
+  lda RIGHT
+0x48c7: a5 55            lda 0x55                                 cycles: ?
+
+  inc
+0x48c9: 1a               inc                                      cycles: ?
+
+  inc
+0x48ca: 1a               inc                                      cycles: ?
+
+  sta LEFT
+0x48cb: 85 54            sta 0x54                                 cycles: ?
+
+  dec TWICE
+0x48cd: c6 64            dec 0x64                                 cycles: ?
+
+  bne draw_block
+0x48cf: d0 ec            bne 0x48bd (offset=-20)                  cycles: ?
+
+  rep #0x20
+0x48d1: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x48d3: 60               rts                                      cycles: ?
+
+
+draw_bar:                ; 2 x 3 dots for each number of the task
+  ldx K_NOW
+0x48d4: a6 30            ldx 0x30                                 cycles: ?
+
+  sep #0x20
+0x48d6: e2 20            sep #0x20                                cycles: ?
+
+  lda K_N,x
+0x48d8: b5 24            lda 0x24,x                               cycles: ?
+
+  asl
+0x48da: 0a               asl                                      cycles: ?
+
+  sta RIGHT
+0x48db: 85 55            sta 0x55                                 cycles: ?
+
+  dec
+0x48dd: 3a               dec                                      cycles: ?
+
+  sta LEFT
+0x48de: 85 54            sta 0x54                                 cycles: ?
+
+  lda bar_top,x
+0x48e0: bd e2 40         lda 0x40e2,x                             cycles: ?
+
+  sta TOP
+0x48e3: 85 56            sta 0x56                                 cycles: ?
+
+  inc
+0x48e5: 1a               inc                                      cycles: ?
+
+  inc
+0x48e6: 1a               inc                                      cycles: ?
+
+  sta BOTTOM
+0x48e7: 85 57            sta 0x57                                 cycles: ?
+
+  lda bright,x
+0x48e9: bd ee 40         lda 0x40ee,x                             cycles: ?
+
+  sta COLOR
+0x48ec: 85 58            sta 0x58                                 cycles: ?
+
+  jsr fill
+0x48ee: 20 2a 48         jsr 0x482a                               cycles: ?
+
+  rep #0x20
+0x48f1: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x48f3: 60               rts                                      cycles: ?
+
+
+clear_bars:
+  ldx.l #8
+0x48f4: a2 08 00 00 00   ldx #0x0008                              cycles: ?
+
+clear_bar:
+  sep #0x20
+0x48f9: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #1
+0x48fb: a9 01            lda #0x0001                              cycles: ?
+
+  sta LEFT
+0x48fd: 85 54            sta 0x54                                 cycles: ?
+
+  lda.b #94
+0x48ff: a9 5e            lda #0x005e                              cycles: ?
+
+  sta RIGHT
+0x4901: 85 55            sta 0x55                                 cycles: ?
+
+  lda bar_top,x
+0x4903: bd e2 40         lda 0x40e2,x                             cycles: ?
+
+  sta TOP
+0x4906: 85 56            sta 0x56                                 cycles: ?
+
+  inc
+0x4908: 1a               inc                                      cycles: ?
+
+  inc
+0x4909: 1a               inc                                      cycles: ?
+
+  sta BOTTOM
+0x490a: 85 57            sta 0x57                                 cycles: ?
+
+  lda.b #0x24            ; dark gray
+0x490c: a9 24            lda #0x0024                              cycles: ?
+
+  sta COLOR
+0x490e: 85 58            sta 0x58                                 cycles: ?
+
+  jsr fill
+0x4910: 20 2a 48         jsr 0x482a                               cycles: ?
+
+  rep #0x20
+0x4913: c2 20            rep #0x20                                cycles: ?
+
+  dex
+0x4915: ca               dex                                      cycles: ?
+
+  dex
+0x4916: ca               dex                                      cycles: ?
+
+  dex
+0x4917: ca               dex                                      cycles: ?
+
+  dex
+0x4918: ca               dex                                      cycles: ?
+
+  bpl clear_bar
+0x4919: 10 de            bpl 0x48f9 (offset=-34)                  cycles: ?
+
+  rts
+0x491b: 60               rts                                      cycles: ?
+
+
+;; ---- Start: after a reset the CPU is a 6502 ----
+start:
+  sec
+0x491c: 38               sec                                      cycles: ?
+
+  clv
+0x491d: b8               clv                                      cycles: ?
+
+  XFE                    ; 65832 mode
+  rep #0x30
+0x4920: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x02ff          ; a stack for the start
+0x4922: a2 ff 02 00 00   ldx #0x02ff                              cycles: ?
+
+  txs
+0x4927: 9a               txs                                      cycles: ?
+
+  lda.l #KERNEL
+0x4928: a9 00 02 00 00   lda #0x0200                              cycles: ?
+
+  tcd
+0x492d: 5b               tcd                                      cycles: ?
+
+  ldx.l #0x07fc
+0x492e: a2 fc 07 00 00   ldx #0x07fc                              cycles: ?
+
+clear_ram:               ; the pages of the kernel and of the tasks, not this stack
+  cpx.l #0x02e0
+0x4933: e0 e0 02 00 00   cpx #0x02e0                              cycles: ?
+
+  bcc clear_it
+0x4938: 90 07            bcc 0x4941 (offset=7)                    cycles: ?
+
+  cpx.l #0x0300
+0x493a: e0 00 03 00 00   cpx #0x0300                              cycles: ?
+
+  bcc clear_next
+0x493f: 90 03            bcc 0x4944 (offset=3)                    cycles: ?
+
+clear_it:
+  stz.w 0,x
+0x4941: 9e 00 00         stz 0x0000,x                             cycles: ?
+
+clear_next:
+  dex
+0x4944: ca               dex                                      cycles: ?
+
+  dex
+0x4945: ca               dex                                      cycles: ?
+
+  dex
+0x4946: ca               dex                                      cycles: ?
+
+  dex
+0x4947: ca               dex                                      cycles: ?
+
+  bpl clear_ram
+0x4948: 10 e9            bpl 0x4933 (offset=-23)                  cycles: ?
+
+
+  ;; The first frame of each task, as if the kernel had saved it. 32 bit MVN: 1 byte.
+  lda.l #SIZE_6502 - 1
+0x494a: a9 12 00 00 00   lda #0x0012                              cycles: ?
+
+  ldx.l #frame_6502
+0x494f: a2 03 40 00 00   ldx #0x4003                              cycles: ?
+
+  ldy.l #0x0200 - SIZE_6502
+0x4954: a0 ed 01 00 00   ldy #0x01ed                              cycles: ?
+
+  .db 0x54
+  lda.l #SIZE_65816 - 1
+0x495a: a9 13 00 00 00   lda #0x0013                              cycles: ?
+
+  ldx.l #frame_65816
+0x495f: a2 16 40 00 00   ldx #0x4016                              cycles: ?
+
+  ldy.l #0x0400 - SIZE_65816
+0x4964: a0 ec 03 00 00   ldy #0x03ec                              cycles: ?
+
+  .db 0x54
+  lda.l #SIZE_65816 - 1
+0x496a: a9 13 00 00 00   lda #0x0013                              cycles: ?
+
+  ldx.l #frame_65832
+0x496f: a2 2a 40 00 00   ldx #0x402a                              cycles: ?
+
+  ldy.l #0x0500 - SIZE_65816
+0x4974: a0 ec 04 00 00   ldy #0x04ec                              cycles: ?
+
+  .db 0x54
+  lda.l #0x01ff - SIZE_6502
+0x497a: a9 ec 01 00 00   lda #0x01ec                              cycles: ?
+
+  sta K_SP
+0x497f: 85 00            sta 0x00                                 cycles: ?
+
+  lda.l #0x03ff - SIZE_65816
+0x4981: a9 eb 03 00 00   lda #0x03eb                              cycles: ?
+
+  sta K_SP + 4
+0x4986: 85 04            sta 0x04                                 cycles: ?
+
+  lda.l #0x04ff - SIZE_65816
+0x4988: a9 eb 04 00 00   lda #0x04eb                              cycles: ?
+
+  sta K_SP + 8
+0x498d: 85 08            sta 0x08                                 cycles: ?
+
+
+  sep #0x20
+0x498f: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #LCD_CS          ; reset of the color LCD
+0x4991: a9 04            lda #0x0004                              cycles: ?
+
+  sta SPI_IO
+0x4993: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #300
+0x4996: a2 2c 01 00 00   ldx #0x012c                              cycles: ?
+
+reset_wait:
+  dex
+0x499b: ca               dex                                      cycles: ?
+
+  bne reset_wait
+0x499c: d0 fd            bne 0x499b (offset=-3)                   cycles: ?
+
+  lda.b #LCD_RES         ; commands
+0x499e: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_IO
+0x49a0: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #0
+0x49a3: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+lcd_next:
+  lda lcd_commands,x
+0x49a8: bd 1e 41         lda 0x411e,x                             cycles: ?
+
+  jsr spi0
+0x49ab: 20 f2 47         jsr 0x47f2                               cycles: ?
+
+  inx
+0x49ae: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_commands_end - lcd_commands
+0x49af: e0 25 00 00 00   cpx #0x0025                              cycles: ?
+
+  bne lcd_next
+0x49b4: d0 f2            bne 0x49a8 (offset=-14)                  cycles: ?
+
+  stz LEFT               ; all black
+0x49b6: 64 54            stz 0x54                                 cycles: ?
+
+  stz TOP
+0x49b8: 64 56            stz 0x56                                 cycles: ?
+
+  stz COLOR
+0x49ba: 64 58            stz 0x58                                 cycles: ?
+
+  lda.b #95
+0x49bc: a9 5f            lda #0x005f                              cycles: ?
+
+  sta RIGHT
+0x49be: 85 55            sta 0x55                                 cycles: ?
+
+  lda.b #63
+0x49c0: a9 3f            lda #0x003f                              cycles: ?
+
+  sta BOTTOM
+0x49c2: 85 57            sta 0x57                                 cycles: ?
+
+  jsr fill
+0x49c4: 20 2a 48         jsr 0x482a                               cycles: ?
+
+  stz SPI_CS_1           ; the text LCD: a bar and "-" clear it
+0x49c7: 9c 11 80         stz 0x8011                               cycles: ?
+
+  lda.b #0x7c
+0x49ca: a9 7c            lda #0x007c                              cycles: ?
+
+  jsr spi1
+0x49cc: 20 99 47         jsr 0x4799                               cycles: ?
+
+  lda.b #0x2d
+0x49cf: a9 2d            lda #0x002d                              cycles: ?
+
+  jsr spi1
+0x49d1: 20 99 47         jsr 0x4799                               cycles: ?
+
+  lda.b #1
+0x49d4: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_CS_1
+0x49d6: 8d 11 80         sta 0x8011                               cycles: ?
+
+  rep #0x20
+0x49d9: c2 20            rep #0x20                                cycles: ?
+
+
+  lda.l #0
+0x49db: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  jsr draw_name
+0x49e0: 20 4b 48         jsr 0x484b                               cycles: ?
+
+  lda.l #4
+0x49e3: a9 04 00 00 00   lda #0x0004                              cycles: ?
+
+  jsr draw_name
+0x49e8: 20 4b 48         jsr 0x484b                               cycles: ?
+
+  lda.l #8
+0x49eb: a9 08 00 00 00   lda #0x0008                              cycles: ?
+
+  jsr draw_name
+0x49f0: 20 4b 48         jsr 0x484b                               cycles: ?
+
+  jsr clear_bars
+0x49f3: 20 f4 48         jsr 0x48f4                               cycles: ?
+
+  jsr show_led
+0x49f6: 20 d9 47         jsr 0x47d9                               cycles: ?
+
+  jsr clear_screen
+0x49f9: 20 a8 47         jsr 0x47a8                               cycles: ?
+
+  jsr send_screen
+0x49fc: 20 79 47         jsr 0x4779                               cycles: ?
+
+  jmp leave              ; the first task
+0x49ff: 4c b4 45         jmp 0x45b4                               cycles: ?
+
+
+nothing:                 ; S2 (NMI) and BRK. RTI runs in the mode of the interrupt
+  rti
+0x4a02: 40               rti                                      cycles: ?
+
+
+;; COP, BRK, 0, NMI, 0, IRQ for each mode
+.org 0xffd4              ; 65832
+  .dw cop_entry, nothing, 0, nothing, 0, irq_entry
+.org 0xffe4              ; 65816
+  .dw cop_entry, nothing, 0, nothing, 0, irq_entry
+.org 0xfff4              ; 6502 emulation: IRQ and BRK have one vector
+  .dw cop_entry, 0, 0, nothing, 0, irq_entry
+data sections:
+4003: 65 00 00 a7 00 00 00 5c 00 00 00 96 3c 02 65 75  e......\....<.eu
+4013: 30 fb 43 81 00 03 65 81 00 00 3c 5a 00 00 a5 c3  0.C...e...<Z....
+4023: 81 65 44 00 70 44 00 83 00 04 ad 2b 83 65 ab 5c  .eD.pD.....+.e.\
+4033: 26 83 a5 5a 96 c3 05 00 bc 44 00 65 00 00 00 81  &..Z.....D.e....
+4043: 00 03 00 83 00 04 00 02 65 71 00 81 65 40 00 00  ........eq..e@..
+4053: 00 01 00 ff ff 71 00 ff ff 71 00 00 00 71 00 00  .....q...q...q..
+4063: 00 00 00 00 03 00 00 00 04 00 00 d9 45 f4 45 98  ............E.E.
+4073: 45 0e 46 00 1c e7 33 00 a2 08 42 00 82 c9 83 00  E.F...3...B.....
+4083: 84 2a f0 00 88 2c 88 00 90 28 8a 00 3e c7 71 30  .*...,...(..>.q0
+4093: 08 e7 33 40 98 08 42 80 88 c8 83 f0 08 27 f0 88  ..3@..B......'..
+40a3: 88 28 88 88 88 28 8a 70 1c c7 71 70 3e e7 33 88  .(...(.p..qp>.3.
+40b3: 84 08 42 08 88 c8 83 10 04 27 f0 20 82 28 88 40  ..B......'. .(.@
+40c3: a2 28 8a f8 1c c7 71 76 40 00 00 92 40 00 00 ae  .(....qv@...@...
+40d3: 40 00 00 02 00 00 00 17 00 00 00 2c 00 00 00 12  @..........,....
+40e3: 00 00 00 27 00 00 00 3c 00 00 00 f0 00 00 00 1c  ...'...<........
+40f3: 00 00 00 1f 00 00 00 44 00 00 00 08 00 00 00 09  .......D........
+4103: 00 00 00 01 00 00 00 02 00 00 00 04 00 00 00 10  ................
+4113: 04 00 00 00 10 00 00 00 08 10 00 ae a0 32 a1 00  .............2..
+4123: a2 00 a4 a8 3f ad 8e b0 0b b1 31 b3 f0 8a 64 8b  ....?.....1...d.
+4133: 78 8c 64 bb 3a be 3e 87 06 81 91 82 50 83 7d af  x.d.:.>.....P...
+4143: 20 43 50 55 20 20 41 44 43 20 20 20 53 31 3a 20   CPU  ADC   S1: 
+4153: 30 30 30 30 20 36 35 30 32 20 20 34 20 20 20 20  0000 6502  4    
+4163: 20 20 20 20 20 20 20 20 20 36 35 38 31 36 20 32           65816 2
+4173: 20 20 20 20 20 20 20 20 20 20 20 20 20 36 35 38               658
+4183: 33 32 20 31 20 20 20 20 20 20 20 20 20 20 20 20  32 1            
+4193: 94 02 00 00 a8 02 00 00 bc 02 00 00 9e 02 00 00  ................
+41a3: b2 02 00 00 c6 02 00 00 0c 4f 6e 65 20 63 68 69  .........One chi
+41b3: 70 2c 20 74 68 72 65 65 20 43 50 55 73 3a 20 74  p, three CPUs: t
+41c3: 68 65 20 57 36 35 43 38 33 32 20 69 73 20 61 20  he W65C832 is a 
+41d3: 36 35 30 32 2c 20 61 20 36 35 38 31 36 20 61 6e  6502, a 65816 an
+41e3: 64 20 61 20 36 35 38 33 32 2e 0d 0a 4f 6e 65 20  d a 65832...One 
+41f3: 6b 65 72 6e 65 6c 20 73 65 72 76 65 73 20 61 6c  kernel serves al
+4203: 6c 20 74 68 72 65 65 2e 20 53 31 20 73 74 6f 70  l three. S1 stop
+4213: 73 20 61 20 74 61 73 6b 2c 20 74 68 65 20 6e 65  s a task, the ne
+4223: 78 74 20 6f 6e 65 20 67 6f 65 73 20 6f 6e 2e 0d  xt one goes on..
+4233: 0a 00 36 35 30 32 20 20 20 45 31 36 3d 31 20 45  ..6502   E16=1 E
+4243: 38 3d 31 20 20 41 20 3d 20 20 38 20 62 69 74 73  8=1  A =  8 bits
+4253: 20 20 34 20 78 20 41 44 43 20 20 46 28 34 37 29    4 x ADC  F(47)
+4263: 20 3d 20 00 36 35 38 31 36 20 20 45 31 36 3d 31   = .65816  E16=1
+4273: 20 45 38 3d 30 20 20 41 20 3d 20 31 36 20 62 69   E8=0  A = 16 bi
+4283: 74 73 20 20 32 20 78 20 41 44 43 20 20 46 28 34  ts  2 x ADC  F(4
+4293: 37 29 20 3d 20 00 36 35 38 33 32 20 20 45 31 36  7) = .65832  E16
+42a3: 3d 30 20 45 38 3d 31 20 20 41 20 3d 20 33 32 20  =0 E8=1  A = 32 
+42b3: 62 69 74 73 20 20 31 20 78 20 41 44 43 20 20 46  bits  1 x ADC  F
+42c3: 28 34 37 29 20 3d 20 00 35 42 00 00 67 42 00 00  (47) = .5B..gB..
+42d3: 99 42 00 00 20 3d 20 30 78 00 0d 0a 00 33 20 43  .B.. = 0x....3 C
+42e3: 50 55 73 2c 20 74 68 65 20 73 61 6d 65 20 6e 75  PUs, the same nu
+42f3: 6d 62 65 72 2e 20 53 31 20 63 61 6d 65 20 00 20  mber. S1 came . 
+4303: 74 69 6d 65 73 2c 20 61 6e 64 20 6e 6f 74 68 69  times, and nothi
+4313: 6e 67 20 69 73 20 6c 6f 73 74 2e 0d 0a 00 45 52  ng is lost....ER
+4323: 52 4f 52 3a 20 61 20 6e 75 6d 62 65 72 20 6f 72  ROR: a number or
+4333: 20 61 20 72 65 67 69 73 74 65 72 20 69 73 20 6e   a register is n
+4343: 6f 74 20 72 69 67 68 74 2e 0d 0a 00 53 31 3a 20  ot right....S1: 
+4353: 49 52 51 20 69 6e 20 36 35 30 32 20 6d 6f 64 65  IRQ in 6502 mode
+4363: 2e 20 00 53 31 3a 20 49 52 51 20 69 6e 20 36 35  . .S1: IRQ in 65
+4373: 38 31 36 20 6d 6f 64 65 2e 20 00 53 31 3a 20 49  816 mode. .S1: I
+4383: 52 51 20 69 6e 20 36 35 38 33 32 20 6d 6f 64 65  RQ in 65832 mode
+4393: 2e 20 00 4f 43 00 00 66 43 00 00 7e 43 00 00 54  . .OC..fC...C..T
+43a3: 68 69 73 20 74 61 73 6b 20 77 61 69 74 73 2c 20  his task waits, 
+43b3: 74 68 65 20 6e 65 78 74 20 43 50 55 20 67 6f 65  the next CPU goe
+43c3: 73 20 6f 6e 2e 0d 0a 00 54 68 65 20 6f 74 68 65  s on....The othe
+43d3: 72 20 74 77 6f 20 61 72 65 20 64 6f 6e 65 2c 20  r two are done, 
+43e3: 73 6f 20 74 68 69 73 20 74 61 73 6b 20 67 6f 65  so this task goe
+43f3: 73 20 6f 6e 2e 0d 0a 00                          s on....
+4406: 02 00                                            ..
+4419: 02 01                                            ..
+4428: 02 02                                            ..
+4458: 02 03                                            ..
+4470: 02 00                                            ..
+447f: 02 01                                            ..
+4490: 02 02                                            ..
+44ab: 02 03                                            ..
+44bc: 02 00                                            ..
+44c9: 02 01                                            ..
+44de: 02 02                                            ..
+44ef: 02 03                                            ..
+44fe: 42 fb                                            B.
+450d: 42 fb                                            B.
+45bf: 42 fb                                            B.
+47b7: 54                                               T
+491e: 42 fb                                            B.
+4959: 54                                               T
+4969: 54                                               T
+4979: 54                                               T
+ffd4: 0b 45 02 4a 00 00 02 4a 00 00 fc 44              .E.J...J...D
+ffe4: 0b 45 02 4a 00 00 02 4a 00 00 fc 44              .E.J...J...D
+fff4: 0b 45 00 00 00 00 02 4a 00 00 fc 44              .E.....J...D
+

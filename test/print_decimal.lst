@@ -1,0 +1,202 @@
+;; Prints unsigned 32 bit numbers in decimal on the serial port, one in each line. It divides by 10
+;; with the multiplier of the FPGA (the define MULTIPLIER), see divide.inc. It runs from memory
+;; location 0x4000, for example from the ROM.
+.65832
+
+.include "test/divide.inc"
+
+UART_TX    equ 0x800b
+UART_CTL   equ 0x800d
+
+;; RAM.
+NUMBER     equ 0x10
+QUOTIENT   equ 0x14
+
+.org 0x4000
+  jmp start
+0x4000: 4c 17 40         jmp 0x4017                               cycles: ?
+
+
+;; The table is before its use. If not, naken_asm counts the lda that reads it 1 byte short.
+numbers:
+  .dc32 0
+  .dc32 7
+  .dc32 10
+  .dc32 1234567890
+  .dc32 0xffffffff
+numbers_end:
+
+start:
+  clc
+0x4017: 18               clc                                      cycles: ?
+
+  xce
+0x4018: fb               xce                                      cycles: ?
+
+  sec
+0x4019: 38               sec                                      cycles: ?
+
+  clv
+0x401a: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: 65832 mode
+  rep #0x30              ; A, X and Y have 32 bits
+0x401d: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0
+0x401f: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+next:
+  lda numbers,x
+0x4024: bd 03 40         lda 0x4003,x                             cycles: ?
+
+  jsr print_decimal
+0x4027: 20 38 40         jsr 0x4038                               cycles: ?
+
+  inx
+0x402a: e8               inx                                      cycles: ?
+
+  inx
+0x402b: e8               inx                                      cycles: ?
+
+  inx
+0x402c: e8               inx                                      cycles: ?
+
+  inx
+0x402d: e8               inx                                      cycles: ?
+
+  cpx.l #numbers_end - numbers
+0x402e: e0 14 00 00 00   cpx #0x0014                              cycles: ?
+
+  bne next
+0x4033: d0 ef            bne 0x4024 (offset=-17)                  cycles: ?
+
+forever:
+  jmp forever
+0x4035: 4c 35 40         jmp 0x4035                               cycles: ?
+
+
+;; Prints A and a new line. The digits come out last first, so they wait on the stack.
+;; Changes A and Y.
+print_decimal:
+  ldy.l #0
+0x4038: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+split:
+  sta NUMBER
+0x403d: 85 10            sta 0x10                                 cycles: ?
+
+  divide_short(0xcccccccd, 3)0x403f: 8d 20 80         sta 0x8020                               cycles: ?
+
+0x4042: a9 cd cc cc cc   lda #0xcccd                              cycles: ?
+
+0x4047: 8d 24 80         sta 0x8024                               cycles: ?
+
+0x404a: ad 2c 80         lda 0x802c                               cycles: ?
+
+0x404d: 4a               lsr                                      cycles: ?
+
+0x404e: 4a 4a            lsr                                      cycles: ?
+
+          ; A = NUMBER / 10
+  sta QUOTIENT
+0x4050: 85 14            sta 0x14                                 cycles: ?
+
+  remainder(NUMBER, 10)0x4052: 8d 20 80         sta 0x8020                               cycles: ?
+
+0x4055: a9 0a 00 00 00   lda #0x000a                              cycles: ?
+
+0x405a: 8d 24 80         sta 0x8024                               cycles: ?
+
+0x405d: a5 10            lda 0x10                                 cycles: ?
+
+0x405f: 38               sec                                      cycles: ?
+
+0x4060: ed 28 80         sbc 0x8028                               cycles: ?
+
+
+  sep #0x20
+0x4063: e2 20            sep #0x20                                cycles: ?
+
+  pha
+0x4065: 48               pha                                      cycles: ?
+
+  rep #0x20
+0x4066: c2 20            rep #0x20                                cycles: ?
+
+  iny
+0x4068: c8               iny                                      cycles: ?
+
+  lda QUOTIENT
+0x4069: a5 14            lda 0x14                                 cycles: ?
+
+  bne split
+0x406b: d0 d0            bne 0x403d (offset=-48)                  cycles: ?
+
+  sep #0x20
+0x406d: e2 20            sep #0x20                                cycles: ?
+
+digits:
+  pla
+0x406f: 68               pla                                      cycles: ?
+
+  ora.b #'0'
+0x4070: 09 30            ora #0x0130                              cycles: ?
+
+  jsr send
+0x4072: 20 85 40         jsr 0x4085                               cycles: ?
+
+  dey
+0x4075: 88               dey                                      cycles: ?
+
+  bne digits
+0x4076: d0 f7            bne 0x406f (offset=-9)                   cycles: ?
+
+  lda.b #0x0d
+0x4078: a9 0d            lda #0x010d                              cycles: ?
+
+  jsr send
+0x407a: 20 85 40         jsr 0x4085                               cycles: ?
+
+  lda.b #0x0a
+0x407d: a9 0a            lda #0x010a                              cycles: ?
+
+  jsr send
+0x407f: 20 85 40         jsr 0x4085                               cycles: ?
+
+  rep #0x20
+0x4082: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x4084: 60               rts                                      cycles: ?
+
+
+;; Sends the byte in A. A has 8 bits.
+send:
+  pha
+0x4085: 48               pha                                      cycles: ?
+
+wait:
+  lda UART_CTL
+0x4086: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #1
+0x4089: 29 01            and #0x0001                              cycles: ?
+
+  bne wait
+0x408b: d0 f9            bne 0x4086 (offset=-7)                   cycles: ?
+
+  pla
+0x408d: 68               pla                                      cycles: ?
+
+  sta UART_TX
+0x408e: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  rts
+0x4091: 60               rts                                      cycles: ?
+
+data sections:
+4003: 00 00 00 00 07 00 00 00 0a 00 00 00 d2 02 96 49  ...............I
+4013: ff ff ff ff                                      ....
+401b: 42 fb                                            B.
+

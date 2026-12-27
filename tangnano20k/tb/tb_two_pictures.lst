@@ -1,0 +1,155 @@
+;; One picture after the other on the color LCD of the monitor design, each in one color, as fast
+;; as it can. For run_lcd_tb.py. The remap value 0xf2 selects the mode with two pictures: no
+;; screen may have pixels of two pictures. See "Pictures without tearing" in
+;; docs/hdmi-monitor.md.
+
+.65832
+
+SPI_TX    equ 0x8001
+SPI_CTL   equ 0x8003
+SPI_RX    equ 0x8004
+SPI_DIV   equ 0x8005
+PORT1     equ 0x800a
+
+LCD_RES   equ 1
+LCD_DC    equ 2
+LCD_CS    equ 4
+
+color     equ 0x10
+
+.org 0x4000
+start:
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce                    ; 65816
+0x4001: fb               xce                                      cycles: ?
+
+  sep #0x20              ; A has 8 bits
+0x4002: e2 20            sep #0x20                                cycles: ?
+
+  rep #0x10              ; X and Y have 16 bits
+0x4004: c2 10            rep #0x10                                cycles: ?
+
+  ldx.w #0x01ff
+0x4006: a2 ff 01         ldx #0x01ff                              cycles: ?
+
+  txs
+0x4009: 9a               txs                                      cycles: ?
+
+  stz SPI_DIV            ; the fastest SPI clock
+0x400a: 9c 05 80         stz 0x8005                               cycles: ?
+
+  stz PORT1              ; reset of the LCD
+0x400d: 9c 0a 80         stz 0x800a                               cycles: ?
+
+  stz color
+0x4010: 64 10            stz 0x10                                 cycles: ?
+
+
+  lda.b #LCD_RES
+0x4012: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1              ; D/C = 0 and CS = 0: commands
+0x4014: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  lda.b #0xa0
+0x4017: a9 a0            lda #0x01a0                              cycles: ?
+
+  jsr send
+0x4019: 20 4a 40         jsr 0x404a                               cycles: ?
+
+  lda.b #0xf2
+0x401c: a9 f2            lda #0x01f2                              cycles: ?
+
+  jsr send
+0x401e: 20 4a 40         jsr 0x404a                               cycles: ?
+
+
+picture:
+  inc color
+0x4021: e6 10            inc 0x10                                 cycles: ?
+
+  lda.b #LCD_RES | LCD_DC
+0x4023: a9 03            lda #0x0003                              cycles: ?
+
+  sta PORT1              ; D/C = 1 and CS = 0: pixels
+0x4025: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.w #6144
+0x4028: a2 00 18         ldx #0x1800                              cycles: ?
+
+pixel:
+  lda color
+0x402b: a5 10            lda 0x10                                 cycles: ?
+
+  jsr send
+0x402d: 20 4a 40         jsr 0x404a                               cycles: ?
+
+  dex
+0x4030: ca               dex                                      cycles: ?
+
+  bne pixel
+0x4031: d0 f8            bne 0x402b (offset=-8)                   cycles: ?
+
+  jsr show
+0x4033: 20 38 40         jsr 0x4038                               cycles: ?
+
+  bra picture
+0x4036: 80 e9            bra 0x4021 (offset=-23)                  cycles: ?
+
+
+;; The picture is complete. Wait until it is on the screen.
+show:
+  lda.b #LCD_RES | LCD_CS
+0x4038: a9 05            lda #0x0005                              cycles: ?
+
+  sta PORT1              ; CS = 1: the LCD does not take the next bytes
+0x403a: 8d 0a 80         sta 0x800a                               cycles: ?
+
+show_wait:
+  lda.b #0
+0x403d: a9 00            lda #0x0100                              cycles: ?
+
+  jsr send
+0x403f: 20 4a 40         jsr 0x404a                               cycles: ?
+
+  lda SPI_RX
+0x4042: ad 04 80         lda 0x8004                               cycles: ?
+
+  cmp.b #0xff
+0x4045: c9 ff            cmp #0x00ff                              cycles: ?
+
+  bne show_wait          ; a bit is 0: the picture still waits
+0x4047: d0 f4            bne 0x403d (offset=-12)                  cycles: ?
+
+  rts
+0x4049: 60               rts                                      cycles: ?
+
+
+;; Send A, and wait for the end of the byte.
+send:
+  sta SPI_TX
+0x404a: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda.b #2
+0x404d: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL
+0x404f: 8d 03 80         sta 0x8003                               cycles: ?
+
+send_wait:
+  lda SPI_CTL
+0x4052: ad 03 80         lda 0x8003                               cycles: ?
+
+  and.b #1
+0x4055: 29 01            and #0x0001                              cycles: ?
+
+  bne send_wait
+0x4057: d0 f9            bne 0x4052 (offset=-7)                   cycles: ?
+
+  rts
+0x4059: 60               rts                                      cycles: ?
+
+data sections:
+

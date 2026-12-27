@@ -24,6 +24,7 @@ The board tools need pyserial. [../../docs/testing.md](../../docs/testing.md#boa
 | [`layout.py`](layout.py) | Draws the screens of the monitor and makes the table of the painter. `build.py` runs it |
 | [`disasm_table.py`](disasm_table.py) | Makes the block RAM table of the disassembler from `formal/optable.txt` |
 | [`make_vectors.py`](make_vectors.py) | Makes test vectors that SingleStepTests does not have: 65832 modes, decimal, block moves |
+| [`assemble.py`](assemble.py) | Writes the `.hex` and `.lst` file next to each `.asm` of the project. `--check` finds missing and old ones |
 | [`klaus_images.py`](klaus_images.py) | Assembles the Klaus Dormann suites for `cputest`. `board.py` imports it |
 
 ## This folder

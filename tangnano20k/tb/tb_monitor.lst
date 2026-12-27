@@ -1,0 +1,245 @@
+;; The program of tb_monitor.v: all 13 modes with different values in the registers, and
+;; the edges of the memory windows. At the end WAI, then a read of an SD card that is not
+;; there.
+.65832
+.org 0x4000
+  ldx.b #0xff
+0x4000: a2 ff            ldx #0x00ff                              cycles: ?
+
+  txs
+0x4002: 9a               txs                                      cycles: ?
+
+  lda.b #0xfe
+0x4003: a9 fe            lda #0x00fe                              cycles: ?
+
+  clc
+0x4005: 18               clc                                      cycles: ?
+
+  adc.b #0x03            ; 6502: C = 1
+0x4006: 69 03            adc #0x0003                              cycles: ?
+
+  tay
+0x4008: a8               tay                                      cycles: ?
+
+  pea 0x7fd8             ; the window goes from the program into I/O
+0x4009: f4 d8 7f         pea 0x7fd8                               cycles: ?
+
+  pld
+0x400c: 2b               pld                                      cycles: ?
+
+  pea 0x0200
+0x400d: f4 00 02         pea 0x0200                               cycles: ?
+
+  pld
+0x4010: 2b               pld                                      cycles: ?
+
+  sta 0x2205             ; the same byte as 0x0205
+0x4011: 8d 05 22         sta 0x2205                               cycles: ?
+
+  inc 0x2205
+0x4014: ee 05 22         inc 0x2205                               cycles: ?
+
+  clc
+0x4017: 18               clc                                      cycles: ?
+
+  xce                    ; 65816, M = 1, X = 1
+0x4018: fb               xce                                      cycles: ?
+
+  ldx.b #0x81
+0x4019: a2 81            ldx #0x0081                              cycles: ?
+
+  rep #0x20              ; M = 0, X = 1
+0x401b: c2 20            rep #0x20                                cycles: ?
+
+  lda.w #0xfedc
+0x401d: a9 dc fe         lda #0xfedc                              cycles: ?
+
+  tay
+0x4020: a8               tay                                      cycles: ?
+
+  rep #0x10              ; M = 0, X = 0
+0x4021: c2 10            rep #0x10                                cycles: ?
+
+  ldx.w #0x3ffb
+0x4023: a2 fb 3f         ldx #0x3ffb                              cycles: ?
+
+  txs                    ; the stack window goes from the RAM into the program
+0x4026: 9a               txs                                      cycles: ?
+
+  ldy.w #0x8765
+0x4027: a0 65 87         ldy #0x8765                              cycles: ?
+
+  sty 0x3ffe
+0x402a: 8c fe 3f         sty 0x3ffe                               cycles: ?
+
+  sep #0x20              ; M = 1, X = 0
+0x402d: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #0x5a
+0x402f: a9 5a            lda #0x005a                              cycles: ?
+
+  ldy.w #0x01e0
+0x4031: a0 e0 01         ldy #0x01e0                              cycles: ?
+
+  tyx
+0x4034: bb               tyx                                      cycles: ?
+
+  txs
+0x4035: 9a               txs                                      cycles: ?
+
+  pea 0xbff0             ; the window goes from I/O into the program
+0x4036: f4 f0 bf         pea 0xbff0                               cycles: ?
+
+  pld
+0x4039: 2b               pld                                      cycles: ?
+
+  pea 0xffe8             ; and over the end of the bank
+0x403a: f4 e8 ff         pea 0xffe8                               cycles: ?
+
+  pld
+0x403d: 2b               pld                                      cycles: ?
+
+  pea 0x0200
+0x403e: f4 00 02         pea 0x0200                               cycles: ?
+
+  pld
+0x4041: 2b               pld                                      cycles: ?
+
+  sec
+0x4042: 38               sec                                      cycles: ?
+
+  clv
+0x4043: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; 65832, E8 = 1, M = 1, X = 0
+  ldx.l #0xfedcba98
+0x4046: a2 98 ba dc fe   ldx #0xba98                              cycles: ?
+
+  rep #0x20              ; M = 0, X = 0
+0x404b: c2 20            rep #0x20                                cycles: ?
+
+  lda.l #0x89abcdef
+0x404d: a9 ef cd ab 89   lda #0xcdef                              cycles: ?
+
+  sta 0x10
+0x4052: 85 10            sta 0x10                                 cycles: ?
+
+  stx 0x18
+0x4054: 86 18            stx 0x18                                 cycles: ?
+
+  pha
+0x4056: 48               pha                                      cycles: ?
+
+  sep #0x10              ; M = 0, X = 1: X loses its upper digits
+0x4057: e2 10            sep #0x10                                cycles: ?
+
+  ldy.b #0x77
+0x4059: a0 77            ldy #0x0077                              cycles: ?
+
+  sep #0x20              ; M = 1, X = 1
+0x405b: e2 20            sep #0x20                                cycles: ?
+
+  dec 0x10
+0x405d: c6 10            dec 0x10                                 cycles: ?
+
+  rep #0x20
+0x405f: c2 20            rep #0x20                                cycles: ?
+
+  sed
+0x4061: f8               sed                                      cycles: ?
+
+  lda.l #0x99999999
+0x4062: a9 99 99 99 99   lda #0x9999                              cycles: ?
+
+  sec
+0x4067: 38               sec                                      cycles: ?
+
+  adc.l #0x00000000      ; 0, C = 1
+0x4068: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  cld
+0x406d: d8               cld                                      cycles: ?
+
+  clc
+0x406e: 18               clc                                      cycles: ?
+
+  xce                    ; E8 = 0, M = 0, X = 1
+0x406f: fb               xce                                      cycles: ?
+
+  lda.w #0x7fff
+0x4070: a9 ff 7f         lda #0x7fff                              cycles: ?
+
+  inc
+0x4073: 1a               inc                                      cycles: ?
+
+  rep #0x10              ; M = 0, X = 0
+0x4074: c2 10            rep #0x10                                cycles: ?
+
+  ldx.l #0x00010000
+0x4076: a2 00 00 01 00   ldx #0x0000                              cycles: ?
+
+  dex
+0x407b: ca               dex                                      cycles: ?
+
+  sep #0x20              ; M = 1, X = 0
+0x407c: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #0x00
+0x407e: a9 00            lda #0x0000                              cycles: ?
+
+  sep #0x10              ; M = 1, X = 1
+0x4080: e2 10            sep #0x10                                cycles: ?
+
+  sep #0xcf
+0x4082: e2 cf            sep #0xcf                                cycles: ?
+
+  rep #0xcf
+0x4084: c2 cf            rep #0xcf                                cycles: ?
+
+  pea 0x1122             ; DBR = 22, then 11
+0x4086: f4 22 11         pea 0x1122                               cycles: ?
+
+  plb
+0x4089: ab               plb                                      cycles: ?
+
+  plb
+0x408a: ab               plb                                      cycles: ?
+
+  phk
+0x408b: 4b               phk                                      cycles: ?
+
+  plb
+0x408c: ab               plb                                      cycles: ?
+
+  wai
+0x408d: cb               wai                                      cycles: ?
+
+  nop
+0x408e: ea               nop                                      cycles: ?
+
+  sei
+0x408f: 78               sei                                      cycles: ?
+
+  .db 0xaf, 0x00, 0x00, 0x01     ; lda.l 0x010000: no SD card
+  nop
+0x4094: ea               nop                                      cycles: ?
+
+
+irq_handler:
+nmi_handler:
+  rti
+0x4095: 40               rti                                      cycles: ?
+
+.org 0xffd4
+  .dw 0, 0, 0, nmi_handler, 0, irq_handler
+.org 0xffe4
+  .dw 0, 0, 0, nmi_handler, 0, irq_handler
+.org 0xfff4
+  .dw 0, 0, 0, nmi_handler, 0, irq_handler
+data sections:
+4044: 42 fb                                            B.
+4090: af 00 00 01                                      ....
+ffd4: 00 00 00 00 00 00 95 40 00 00 95 40              .......@...@
+ffe4: 00 00 00 00 00 00 95 40 00 00 95 40              .......@...@
+fff4: 00 00 00 00 00 00 95 40 00 00 95 40              .......@...@
+

@@ -1,0 +1,178 @@
+;; One short piece of code next to the interrupt lines of the CPU test build
+;; (tools/board.py irq). The PC writes it to OP.
+;;
+;; The PC sets MODE   0 6502, 1 65816, 2 65832 with E8 = 1, 3 65832 with E8 = 0
+;;            DELAY  clocks from a write to 0xbffd to the interrupt
+;;            VALUE  A before OP (as many bytes as A has in this mode)
+;;            OP     the code under test, 8 bytes, with M = X = 0, C = 0, I = 0
+;; and reads IRQS, NMIS (interrupts taken) and DONE (1: the CPU went on after OP).
+
+.65832
+
+.org 0x0400
+  jmp start
+0x0400: 4c 24 04         jmp 0x0424                               cycles: ?
+
+MODE:   .db 0
+DELAY:  .dw 0
+VALUE:  .db 0, 0, 0, 0
+IRQS:   .db 0
+NMIS:   .db 0
+DONE:   .db 0
+OP:     .db 0xea, 0xea, 0xea, 0xea, 0xea, 0xea, 0xea, 0xea
+  nop
+0x0415: ea               nop                                      cycles: ?
+
+  nop
+0x0416: ea               nop                                      cycles: ?
+
+  sei
+0x0417: 78               sei                                      cycles: ?
+
+  sep #0x41            ; back to 6502 mode: V and C become E16 and E8
+0x0418: e2 41            sep #0x41                                cycles: ?
+
+  .db 0x42, 0xfb       ; xfe
+  lda.b #1
+0x041c: a9 01            lda #0x0001                              cycles: ?
+
+  sta DONE
+0x041e: 8d 0c 04         sta 0x040c                               cycles: ?
+
+end:
+  jmp end
+0x0421: 4c 21 04         jmp 0x0421                               cycles: ?
+
+
+start:
+  ldx.b #0xff
+0x0424: a2 ff            ldx #0x00ff                              cycles: ?
+
+  txs
+0x0426: 9a               txs                                      cycles: ?
+
+  lda DELAY
+0x0427: ad 04 04         lda 0x0404                               cycles: ?
+
+  sta 0xbffe
+0x042a: 8d fe bf         sta 0xbffe                               cycles: ?
+
+  lda DELAY + 1
+0x042d: ad 05 04         lda 0x0405                               cycles: ?
+
+  sta 0xbfff
+0x0430: 8d ff bf         sta 0xbfff                               cycles: ?
+
+  lda MODE
+0x0433: ad 03 04         lda 0x0403                               cycles: ?
+
+  beq go
+0x0436: f0 11            beq 0x0449 (offset=17)                   cycles: ?
+
+  clc
+0x0438: 18               clc                                      cycles: ?
+
+  xce                  ; 65816
+0x0439: fb               xce                                      cycles: ?
+
+  cmp.b #1
+0x043a: c9 01            cmp #0x0001                              cycles: ?
+
+  beq go
+0x043c: f0 0b            beq 0x0449 (offset=11)                   cycles: ?
+
+  cmp.b #3             ; C = 1 for mode 3
+0x043e: c9 03            cmp #0x0003                              cycles: ?
+
+  bcs e8_0
+0x0440: b0 03            bcs 0x0445 (offset=3)                    cycles: ?
+
+  sec
+0x0442: 38               sec                                      cycles: ?
+
+  bra to_65832
+0x0443: 80 01            bra 0x0446 (offset=1)                    cycles: ?
+
+e8_0:
+  clc
+0x0445: 18               clc                                      cycles: ?
+
+to_65832:
+  clv
+0x0446: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb       ; xfe: E16 = 0, E8 = C
+go:
+  rep #0x31            ; M = X = 0, C = 0
+0x0449: c2 31            rep #0x31                                cycles: ?
+
+  lda VALUE
+0x044b: ad 06 04         lda 0x0406                               cycles: ?
+
+  cli
+0x044e: 58               cli                                      cycles: ?
+
+  nop
+0x044f: ea               nop                                      cycles: ?
+
+  jmp OP
+0x0450: 4c 0d 04         jmp 0x040d                               cycles: ?
+
+
+;; Both work in every mode and change no register.
+irq:
+  php
+0x0453: 08               php                                      cycles: ?
+
+  sep #0x20
+0x0454: e2 20            sep #0x20                                cycles: ?
+
+  stz 0xbffc           ; interrupt lines off
+0x0456: 9c fc bf         stz 0xbffc                               cycles: ?
+
+  inc IRQS
+0x0459: ee 0a 04         inc 0x040a                               cycles: ?
+
+  plp
+0x045c: 28               plp                                      cycles: ?
+
+  rti
+0x045d: 40               rti                                      cycles: ?
+
+nmi:
+  php
+0x045e: 08               php                                      cycles: ?
+
+  sep #0x20
+0x045f: e2 20            sep #0x20                                cycles: ?
+
+  stz 0xbffc
+0x0461: 9c fc bf         stz 0xbffc                               cycles: ?
+
+  inc NMIS
+0x0464: ee 0b 04         inc 0x040b                               cycles: ?
+
+  plp
+0x0467: 28               plp                                      cycles: ?
+
+  rti
+0x0468: 40               rti                                      cycles: ?
+
+wrong:
+  jmp wrong
+0x0469: 4c 69 04         jmp 0x0469                               cycles: ?
+
+
+.org 0xffd0
+  .dw wrong, wrong, wrong, wrong, wrong, nmi, wrong, irq    ; 65832
+  .dw wrong, wrong, wrong, wrong, wrong, nmi, wrong, irq    ; 65816
+  .dw wrong, wrong, wrong, wrong, wrong, nmi, wrong, irq    ; 6502
+data sections:
+0403: 00 00 00 00 00 00 00 00 00 00 ea ea ea ea ea ea  ................
+0413: ea ea                                            ..
+041a: 42 fb                                            B.
+0447: 42 fb                                            B.
+ffd0: 69 04 69 04 69 04 69 04 69 04 5e 04 69 04 53 04  i.i.i.i.i.^.i.S.
+ffe0: 69 04 69 04 69 04 69 04 69 04 5e 04 69 04 53 04  i.i.i.i.i.^.i.S.
+fff0: 69 04 69 04 69 04 69 04 69 04 5e 04 69 04 53 04  i.i.i.i.i.^.i.S.
+

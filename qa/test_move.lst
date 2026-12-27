@@ -1,0 +1,853 @@
+;; NOTE: This test requires an SD card connected and loaded with the
+;; sd_card.bin binary.
+
+.65832
+
+.include "test_macros.inc"
+.include "registers.inc"
+
+.org 0x4000
+start:
+  ; Set 65C816 mode.
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+
+  ; Set 65C832 mode.
+  clc
+0x4002: 18               clc                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+
+  ; Set A to 8-bit.
+  sep #0x20
+0x4006: e2 20            sep #0x20                                cycles: ?
+
+
+  ; Set X/Y to 32 bit.
+  rep #0x10
+0x4008: c2 10            rep #0x10                                cycles: ?
+
+
+  lda.b #0x01
+0x400a: a9 01            lda #0x0001                              cycles: ?
+
+  pha
+0x400c: 48               pha                                      cycles: ?
+
+  plb
+0x400d: ab               plb                                      cycles: ?
+
+  ; Full address with dbr is 01_0000. Should be on SD card.
+  ; A direct page operand (lda 0x0000 assembles as A5 00) is D + dp in
+  ; bank 0, not in the DBR bank, so force absolute (AD 00 00), which uses
+  ; DBR = 01.
+  lda !0x0000
+0x400e: ad 00 00         lda 0x0000                               cycles: ?
+
+  cmp.b #0x50
+0x4011: c9 50            cmp #0x0050                              cycles: ?
+
+  CHECK_EQUAL
+0x4013: f0 03            beq 0x4018 (offset=3)                    cycles: ?
+
+0x4015: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; Test 1: 16 bit mvn.
+  ;; Move 2 bytes from SD card (upper memory) to lower.
+  SET_M16_X16_FULL
+0x4018: e2 40            sep #0x40                                cycles: ?
+
+0x401a: 18               clc                                      cycles: ?
+
+0x401d: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #1
+0x401f: a9 01 00         lda #0x0001                              cycles: ?
+
+  ldx.w #0x1000
+0x4022: a2 00 10         ldx #0x1000                              cycles: ?
+
+  ldy.w #0x0000
+0x4025: a0 00 00         ldy #0x0000                              cycles: ?
+
+  mvn 0x01, 0x00
+0x4028: 54 00 01         mvn 0x01,0x00                            cycles: ?
+
+  SET_M8_X32_FULL
+0x402b: 18               clc                                      cycles: ?
+
+0x402c: b8               clv                                      cycles: ?
+
+0x402f: e2 20            sep #0x20                                cycles: ?
+
+0x4031: c2 10            rep #0x10                                cycles: ?
+
+
+  cmp.b #0xff
+0x4033: c9 ff            cmp #0x00ff                              cycles: ?
+
+  CHECK_EQUAL
+0x4035: f0 03            beq 0x403a (offset=3)                    cycles: ?
+
+0x4037: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpx.l #0x1002
+0x403a: e0 02 10 00 00   cpx #0x1002                              cycles: ?
+
+  CHECK_EQUAL
+0x403f: f0 03            beq 0x4044 (offset=3)                    cycles: ?
+
+0x4041: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpy.l #0x0002
+0x4044: c0 02 00 00 00   cpy #0x0002                              cycles: ?
+
+  CHECK_EQUAL
+0x4049: f0 03            beq 0x404e (offset=3)                    cycles: ?
+
+0x404b: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  phb
+0x404e: 8b               phb                                      cycles: ?
+
+  pla
+0x404f: 68               pla                                      cycles: ?
+
+  cmp.b #0x00
+0x4050: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x4052: f0 03            beq 0x4057 (offset=3)                    cycles: ?
+
+0x4054: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0
+0x4057: a5 00            lda 0x00                                 cycles: ?
+
+  cmp.b #0x50
+0x4059: c9 50            cmp #0x0050                              cycles: ?
+
+  CHECK_EQUAL
+0x405b: f0 03            beq 0x4060 (offset=3)                    cycles: ?
+
+0x405d: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 1
+0x4060: a5 01            lda 0x01                                 cycles: ?
+
+  cmp.b #0x41
+0x4062: c9 41            cmp #0x0041                              cycles: ?
+
+  CHECK_EQUAL
+0x4064: f0 03            beq 0x4069 (offset=3)                    cycles: ?
+
+0x4066: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 2
+0x4069: a5 02            lda 0x02                                 cycles: ?
+
+  cmp.b #0x00
+0x406b: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x406d: f0 03            beq 0x4072 (offset=3)                    cycles: ?
+
+0x406f: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; Test 2: 16 bit mvp.
+  ;; Move 2 bytes from SD card (upper memory) to lower.
+  SET_M16_X16_FULL
+0x4072: e2 40            sep #0x40                                cycles: ?
+
+0x4074: 18               clc                                      cycles: ?
+
+0x4077: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #1
+0x4079: a9 01 00         lda #0x0001                              cycles: ?
+
+  ldx.w #0x100b
+0x407c: a2 0b 10         ldx #0x100b                              cycles: ?
+
+  ldy.w #0x0006
+0x407f: a0 06 00         ldy #0x0006                              cycles: ?
+
+  mvp 0x01, 0x00
+0x4082: 44 00 01         mvp 0x01,0x00                            cycles: ?
+
+  SET_M8_X32_FULL
+0x4085: 18               clc                                      cycles: ?
+
+0x4086: b8               clv                                      cycles: ?
+
+0x4089: e2 20            sep #0x20                                cycles: ?
+
+0x408b: c2 10            rep #0x10                                cycles: ?
+
+
+  cmp.b #0xff
+0x408d: c9 ff            cmp #0x00ff                              cycles: ?
+
+  CHECK_EQUAL
+0x408f: f0 03            beq 0x4094 (offset=3)                    cycles: ?
+
+0x4091: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpx.l #0x1009
+0x4094: e0 09 10 00 00   cpx #0x1009                              cycles: ?
+
+  CHECK_EQUAL
+0x4099: f0 03            beq 0x409e (offset=3)                    cycles: ?
+
+0x409b: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpy.l #0x0004
+0x409e: c0 04 00 00 00   cpy #0x0004                              cycles: ?
+
+  CHECK_EQUAL
+0x40a3: f0 03            beq 0x40a8 (offset=3)                    cycles: ?
+
+0x40a5: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  phb
+0x40a8: 8b               phb                                      cycles: ?
+
+  pla
+0x40a9: 68               pla                                      cycles: ?
+
+  cmp.b #0x00
+0x40aa: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x40ac: f0 03            beq 0x40b1 (offset=3)                    cycles: ?
+
+0x40ae: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x6
+0x40b1: a5 06            lda 0x06                                 cycles: ?
+
+  cmp.b #0x31
+0x40b3: c9 31            cmp #0x0031                              cycles: ?
+
+  CHECK_EQUAL
+0x40b5: f0 03            beq 0x40ba (offset=3)                    cycles: ?
+
+0x40b7: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x5
+0x40ba: a5 05            lda 0x05                                 cycles: ?
+
+  cmp.b #0x30
+0x40bc: c9 30            cmp #0x0030                              cycles: ?
+
+  CHECK_EQUAL
+0x40be: f0 03            beq 0x40c3 (offset=3)                    cycles: ?
+
+0x40c0: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x4
+0x40c3: a5 04            lda 0x04                                 cycles: ?
+
+  cmp.b #0x00
+0x40c5: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x40c7: f0 03            beq 0x40cc (offset=3)                    cycles: ?
+
+0x40c9: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; Test 3: 32 bit mvn.
+  ;; Set dbr to 01 to prove it's not used in 32 bit mode.
+  lda.b #0x02
+0x40cc: a9 02            lda #0x0002                              cycles: ?
+
+  pha
+0x40ce: 48               pha                                      cycles: ?
+
+  plb
+0x40cf: ab               plb                                      cycles: ?
+
+
+  SET_M32_X32_FULL
+0x40d0: 38               sec                                      cycles: ?
+
+0x40d1: b8               clv                                      cycles: ?
+
+0x40d4: c2 30            rep #0x30                                cycles: ?
+
+  lda.l #1
+0x40d6: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  ldx.l #0x11900
+0x40db: a2 00 19 01 00   ldx #0x1900                              cycles: ?
+
+  ldy.l #0x00010
+0x40e0: a0 10 00 00 00   ldy #0x0010                              cycles: ?
+
+  ;; Assembler doesn't support mvp/mvn with no operands yet.
+  ;mvn
+  .db 0x54
+
+  cmp.l #0xffff_ffff
+0x40e6: c9 ff ff ff ff   cmp #0xffff                              cycles: ?
+
+  CHECK_EQUAL
+0x40eb: f0 03            beq 0x40f0 (offset=3)                    cycles: ?
+
+0x40ed: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpx.l #0x11902
+0x40f0: e0 02 19 01 00   cpx #0x1902                              cycles: ?
+
+  CHECK_EQUAL
+0x40f5: f0 03            beq 0x40fa (offset=3)                    cycles: ?
+
+0x40f7: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpy.l #0x00012
+0x40fa: c0 12 00 00 00   cpy #0x0012                              cycles: ?
+
+  CHECK_EQUAL
+0x40ff: f0 03            beq 0x4104 (offset=3)                    cycles: ?
+
+0x4101: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  SET_M8_X32_FULL
+0x4104: 18               clc                                      cycles: ?
+
+0x4105: b8               clv                                      cycles: ?
+
+0x4108: e2 20            sep #0x20                                cycles: ?
+
+0x410a: c2 10            rep #0x10                                cycles: ?
+
+
+  ;; Check dbr didn't change from mvn.
+  phb
+0x410c: 8b               phb                                      cycles: ?
+
+  pla
+0x410d: 68               pla                                      cycles: ?
+
+  cmp.b #0x02
+0x410e: c9 02            cmp #0x0002                              cycles: ?
+
+  CHECK_EQUAL
+0x4110: f0 03            beq 0x4115 (offset=3)                    cycles: ?
+
+0x4112: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; Set dbr back to 0.
+  lda.b #0x00
+0x4115: a9 00            lda #0x0000                              cycles: ?
+
+  pha
+0x4117: 48               pha                                      cycles: ?
+
+  plb
+0x4118: ab               plb                                      cycles: ?
+
+
+  lda 0x10
+0x4119: a5 10            lda 0x10                                 cycles: ?
+
+  cmp.b #0x36
+0x411b: c9 36            cmp #0x0036                              cycles: ?
+
+  CHECK_EQUAL
+0x411d: f0 03            beq 0x4122 (offset=3)                    cycles: ?
+
+0x411f: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x11
+0x4122: a5 11            lda 0x11                                 cycles: ?
+
+  cmp.b #0x37
+0x4124: c9 37            cmp #0x0037                              cycles: ?
+
+  CHECK_EQUAL
+0x4126: f0 03            beq 0x412b (offset=3)                    cycles: ?
+
+0x4128: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x12
+0x412b: a5 12            lda 0x12                                 cycles: ?
+
+  cmp.b #0x00
+0x412d: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x412f: f0 03            beq 0x4134 (offset=3)                    cycles: ?
+
+0x4131: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; Test 4: 8 bit mvn.
+  ;; Move 2 bytes from SD card (upper memory) to lower.
+  SET_M32_X32_FULL
+0x4134: 38               sec                                      cycles: ?
+
+0x4135: b8               clv                                      cycles: ?
+
+0x4138: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0
+0x413a: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  lda.l #1
+0x413f: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  SET_M8_X8
+0x4144: e2 30            sep #0x30                                cycles: ?
+
+  ldx.b #0x000a
+0x4146: a2 0a            ldx #0x000a                              cycles: ?
+
+  ldy.b #0x0030
+0x4148: a0 30            ldy #0x0030                              cycles: ?
+
+  mvn 0x01, 0x00
+0x414a: 54 00 01         mvn 0x01,0x00                            cycles: ?
+
+  SET_M8_X32_FULL
+0x414d: 18               clc                                      cycles: ?
+
+0x414e: b8               clv                                      cycles: ?
+
+0x4151: e2 20            sep #0x20                                cycles: ?
+
+0x4153: c2 10            rep #0x10                                cycles: ?
+
+
+  cmp.b #0xff
+0x4155: c9 ff            cmp #0x00ff                              cycles: ?
+
+  CHECK_EQUAL
+0x4157: f0 03            beq 0x415c (offset=3)                    cycles: ?
+
+0x4159: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpx.l #0x000c
+0x415c: e0 0c 00 00 00   cpx #0x000c                              cycles: ?
+
+  CHECK_EQUAL
+0x4161: f0 03            beq 0x4166 (offset=3)                    cycles: ?
+
+0x4163: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpy.l #0x0032
+0x4166: c0 32 00 00 00   cpy #0x0032                              cycles: ?
+
+  CHECK_EQUAL
+0x416b: f0 03            beq 0x4170 (offset=3)                    cycles: ?
+
+0x416d: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  phb
+0x4170: 8b               phb                                      cycles: ?
+
+  pla
+0x4171: 68               pla                                      cycles: ?
+
+  cmp.b #0x00
+0x4172: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x4174: f0 03            beq 0x4179 (offset=3)                    cycles: ?
+
+0x4176: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x30
+0x4179: a5 30            lda 0x30                                 cycles: ?
+
+  cmp.b #0x30
+0x417b: c9 30            cmp #0x0030                              cycles: ?
+
+  CHECK_EQUAL
+0x417d: f0 03            beq 0x4182 (offset=3)                    cycles: ?
+
+0x417f: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x31
+0x4182: a5 31            lda 0x31                                 cycles: ?
+
+  cmp.b #0x31
+0x4184: c9 31            cmp #0x0031                              cycles: ?
+
+  CHECK_EQUAL
+0x4186: f0 03            beq 0x418b (offset=3)                    cycles: ?
+
+0x4188: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x32
+0x418b: a5 32            lda 0x32                                 cycles: ?
+
+  cmp.b #0x00
+0x418d: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x418f: f0 03            beq 0x4194 (offset=3)                    cycles: ?
+
+0x4191: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; The object code is opcode, DESTINATION bank, SOURCE bank (W65C816S
+  ;; datasheet 3.5.9), the syntax "mvn src,dst". Tests 1, 2 and 4 use the
+  ;; assembler (they need a naken_asm that emits that order); tests 5 and 6
+  ;; pin the bytes themselves; test 7 checks the bytes naken_asm emits.
+
+  ;; Test 5: 16 bit mvn as raw WDC bytes 54 00 01 (dst 00, src 01).
+  SET_M16_X16_FULL
+0x4194: e2 40            sep #0x40                                cycles: ?
+
+0x4196: 18               clc                                      cycles: ?
+
+0x4199: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #1
+0x419b: a9 01 00         lda #0x0001                              cycles: ?
+
+  ldx.w #0x1000
+0x419e: a2 00 10         ldx #0x1000                              cycles: ?
+
+  ldy.w #0x0040
+0x41a1: a0 40 00         ldy #0x0040                              cycles: ?
+
+  .db 0x54, 0x00, 0x01
+  SET_M8_X32_FULL
+0x41a7: 18               clc                                      cycles: ?
+
+0x41a8: b8               clv                                      cycles: ?
+
+0x41ab: e2 20            sep #0x20                                cycles: ?
+
+0x41ad: c2 10            rep #0x10                                cycles: ?
+
+
+  cmp.b #0xff
+0x41af: c9 ff            cmp #0x00ff                              cycles: ?
+
+  CHECK_EQUAL
+0x41b1: f0 03            beq 0x41b6 (offset=3)                    cycles: ?
+
+0x41b3: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpx.l #0x1002
+0x41b6: e0 02 10 00 00   cpx #0x1002                              cycles: ?
+
+  CHECK_EQUAL
+0x41bb: f0 03            beq 0x41c0 (offset=3)                    cycles: ?
+
+0x41bd: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpy.l #0x0042
+0x41c0: c0 42 00 00 00   cpy #0x0042                              cycles: ?
+
+  CHECK_EQUAL
+0x41c5: f0 03            beq 0x41ca (offset=3)                    cycles: ?
+
+0x41c7: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  phb
+0x41ca: 8b               phb                                      cycles: ?
+
+  pla
+0x41cb: 68               pla                                      cycles: ?
+
+  cmp.b #0x00
+0x41cc: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x41ce: f0 03            beq 0x41d3 (offset=3)                    cycles: ?
+
+0x41d0: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x40
+0x41d3: a5 40            lda 0x40                                 cycles: ?
+
+  cmp.b #0x50
+0x41d5: c9 50            cmp #0x0050                              cycles: ?
+
+  CHECK_EQUAL
+0x41d7: f0 03            beq 0x41dc (offset=3)                    cycles: ?
+
+0x41d9: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x41
+0x41dc: a5 41            lda 0x41                                 cycles: ?
+
+  cmp.b #0x41
+0x41de: c9 41            cmp #0x0041                              cycles: ?
+
+  CHECK_EQUAL
+0x41e0: f0 03            beq 0x41e5 (offset=3)                    cycles: ?
+
+0x41e2: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; Test 6: 8 bit mvp as raw WDC bytes 44 00 01 (dst 00, src 01).
+  SET_M32_X32_FULL
+0x41e5: 38               sec                                      cycles: ?
+
+0x41e6: b8               clv                                      cycles: ?
+
+0x41e9: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0
+0x41eb: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #0
+0x41f0: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+  lda.l #1
+0x41f5: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  SET_M8_X8
+0x41fa: e2 30            sep #0x30                                cycles: ?
+
+  ldx.b #0x0b
+0x41fc: a2 0b            ldx #0x000b                              cycles: ?
+
+  ldy.b #0x56
+0x41fe: a0 56            ldy #0x4456                              cycles: ?
+
+  .db 0x44, 0x00, 0x01
+  SET_M8_X32_FULL
+0x4203: 18               clc                                      cycles: ?
+
+0x4204: b8               clv                                      cycles: ?
+
+0x4207: e2 20            sep #0x20                                cycles: ?
+
+0x4209: c2 10            rep #0x10                                cycles: ?
+
+
+  cmp.b #0xff
+0x420b: c9 ff            cmp #0x00ff                              cycles: ?
+
+  CHECK_EQUAL
+0x420d: f0 03            beq 0x4212 (offset=3)                    cycles: ?
+
+0x420f: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpx.l #0x0009
+0x4212: e0 09 00 00 00   cpx #0x0009                              cycles: ?
+
+  CHECK_EQUAL
+0x4217: f0 03            beq 0x421c (offset=3)                    cycles: ?
+
+0x4219: 20 85 42         jsr 0x4285                               cycles: ?
+
+  cpy.l #0x0054
+0x421c: c0 54 00 00 00   cpy #0x0054                              cycles: ?
+
+  CHECK_EQUAL
+0x4221: f0 03            beq 0x4226 (offset=3)                    cycles: ?
+
+0x4223: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  phb
+0x4226: 8b               phb                                      cycles: ?
+
+  pla
+0x4227: 68               pla                                      cycles: ?
+
+  cmp.b #0x00
+0x4228: c9 00            cmp #0x0000                              cycles: ?
+
+  CHECK_EQUAL
+0x422a: f0 03            beq 0x422f (offset=3)                    cycles: ?
+
+0x422c: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; source 01:000b/000a = SD block 128 "PAGE 128--" bytes 11 and 10
+  lda 0x56
+0x422f: a5 56            lda 0x56                                 cycles: ?
+
+  cmp.b #0x31
+0x4231: c9 31            cmp #0x0031                              cycles: ?
+
+  CHECK_EQUAL
+0x4233: f0 03            beq 0x4238 (offset=3)                    cycles: ?
+
+0x4235: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  lda 0x55
+0x4238: a5 55            lda 0x55                                 cycles: ?
+
+  cmp.b #0x30
+0x423a: c9 30            cmp #0x0030                              cycles: ?
+
+  CHECK_EQUAL
+0x423c: f0 03            beq 0x4241 (offset=3)                    cycles: ?
+
+0x423e: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+  ;; Test 7: the assembler emits "mvn 0x12, 0x34" (src 12, dst 34) as 54 34 12.
+  lda mvn_bytes + 1
+0x4241: ad 94 42         lda 0x4294                               cycles: ?
+
+  cmp.b #0x34
+0x4244: c9 34            cmp #0x0034                              cycles: ?
+
+  CHECK_EQUAL
+0x4246: f0 03            beq 0x424b (offset=3)                    cycles: ?
+
+0x4248: 20 85 42         jsr 0x4285                               cycles: ?
+
+  lda mvn_bytes + 2
+0x424b: ad 95 42         lda 0x4295                               cycles: ?
+
+  cmp.b #0x12
+0x424e: c9 12            cmp #0x0012                              cycles: ?
+
+  CHECK_EQUAL
+0x4250: f0 03            beq 0x4255 (offset=3)                    cycles: ?
+
+0x4252: 20 85 42         jsr 0x4285                               cycles: ?
+
+  lda mvp_bytes + 1
+0x4255: ad 97 42         lda 0x4297                               cycles: ?
+
+  cmp.b #0x34
+0x4258: c9 34            cmp #0x0034                              cycles: ?
+
+  CHECK_EQUAL
+0x425a: f0 03            beq 0x425f (offset=3)                    cycles: ?
+
+0x425c: 20 85 42         jsr 0x4285                               cycles: ?
+
+  lda mvp_bytes + 2
+0x425f: ad 98 42         lda 0x4298                               cycles: ?
+
+  cmp.b #0x12
+0x4262: c9 12            cmp #0x0012                              cycles: ?
+
+  CHECK_EQUAL
+0x4264: f0 03            beq 0x4269 (offset=3)                    cycles: ?
+
+0x4266: 20 85 42         jsr 0x4285                               cycles: ?
+
+
+loop:
+  ;; LED on.
+  lda.b #0x01
+0x4269: a9 01            lda #0x0001                              cycles: ?
+
+  sta 0x8008
+0x426b: 8d 08 80         sta 0x8008                               cycles: ?
+
+  jsr delay
+0x426e: 20 7c 42         jsr 0x427c                               cycles: ?
+
+  ;; LED off.
+  lda.b #0x00
+0x4271: a9 00            lda #0x0000                              cycles: ?
+
+  sta 0x8008
+0x4273: 8d 08 80         sta 0x8008                               cycles: ?
+
+  jsr delay
+0x4276: 20 7c 42         jsr 0x427c                               cycles: ?
+
+  jmp loop
+0x4279: 4c 69 42         jmp 0x4269                               cycles: ?
+
+
+delay:
+  ldx.l #0x0002_0000
+0x427c: a2 00 00 02 00   ldx #0x0000                              cycles: ?
+
+delay_loop:
+  dex
+0x4281: ca               dex                                      cycles: ?
+
+  bne delay_loop
+0x4282: d0 fd            bne 0x4281 (offset=-3)                   cycles: ?
+
+  rts
+0x4284: 60               rts                                      cycles: ?
+
+
+error:
+  lda.b #0x01
+0x4285: a9 01            lda #0x0001                              cycles: ?
+
+  sta 0x8008
+0x4287: 8d 08 80         sta 0x8008                               cycles: ?
+
+  SET_M16_X16_FULL
+0x428a: e2 40            sep #0x40                                cycles: ?
+
+0x428c: 18               clc                                      cycles: ?
+
+0x428f: c2 30            rep #0x30                                cycles: ?
+
+  pla
+0x4291: 68               pla                                      cycles: ?
+
+  brk
+0x4292: 00               brk                                      cycles: ?
+
+
+;; Test 7: never executed, only read as data.
+mvn_bytes:
+  mvn 0x12, 0x34
+0x4293: 54 34 12         mvn 0x12,0x34                            cycles: ?
+
+mvp_bytes:
+  mvp 0x12, 0x34
+0x4296: 44 34 12         mvp 0x12,0x34                            cycles: ?
+
+data sections:
+4004: 42 fb                                            B.
+401b: 42 fb                                            B.
+402d: 42 fb                                            B.
+4075: 42 fb                                            B.
+4087: 42 fb                                            B.
+40d2: 42 fb                                            B.
+40e5: 54                                               T
+4106: 42 fb                                            B.
+4136: 42 fb                                            B.
+414f: 42 fb                                            B.
+4197: 42 fb                                            B.
+41a4: 54 00 01                                         T..
+41a9: 42 fb                                            B.
+41e7: 42 fb                                            B.
+4200: 44 00 01                                         D..
+4205: 42 fb                                            B.
+428d: 42 fb                                            B.
+

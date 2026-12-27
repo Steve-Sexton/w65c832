@@ -1,0 +1,4489 @@
+;; SHA-256 of a typed line, for the monitor design. Key T of tools/monitor.py types the line.
+;;
+;; SHA-256 works with words of 32 bits, so each word fits in A.
+;;
+;;   Rotate by 8, 16, 24  A word is in memory two times, one after the other. A load that starts
+;;                        1, 2 or 3 bytes later gets the word with this rotation.
+;;   Sliding window       The 8 working words, the 16 words of the message schedule and the
+;;                        temporary words are all in the direct page. After each round D goes down
+;;                        by 4. So each word gets its new name with no copy.
+;;   Line stored backward SHA-256 wants the first byte of a word at the top. The first letter of
+;;                        the line has the highest address, so no byte must be swapped.
+;;
+;; The CPU gets a new hash after each key. The code of a block has no branch that depends on the text.
+;;
+;; S1 (IRQ): the next letter in the last place of the line. S2 (NMI): compare 8, 16 and 32 bit A.
+;;
+;; Memory:
+;;   0x0010  variables. D is 0 outside of begin_block, rounds and end_block
+;;   0x01ff  stack
+;;   0x0200  counters of the handlers, results of 32 bytes
+;;   0x0300  the sliding window, up to 0x046f
+;;   0x0600  the line, 3 blocks of 64 bytes, from high to low
+;;   0x0700  a copy of the last line, for S1
+;;   0xc000  this program. 0xff00: addresses for check.py
+
+.65832
+
+SPI_TX_0  equ 0x8001
+SPI_CTL_0 equ 0x8003
+SPI_DIV_0 equ 0x8005
+PORT1     equ 0x800a     ; color LCD: bit 0 reset (0 = reset), bit 1 D/C, bit 2 CS (0 = on)
+UART_TX   equ 0x800b
+UART_RX   equ 0x800c
+UART_CTL  equ 0x800d
+SPI_TX_1  equ 0x800e
+SPI_CTL_1 equ 0x8010
+SPI_CS_1  equ 0x8011
+SPI_DIV_1 equ 0x8012
+
+;; Variables, 32 bits each, direct page.
+POS     equ 0x10         ; address of the next letter = TOP - length
+DIRTY   equ 0x14         ; 1: the line changed, and its hash is not calculated yet
+FRESH   equ 0x18         ; 1: no key since the last result
+KEY     equ 0x1c         ; the last key
+SEEN1   equ 0x20         ; presses of S1 that are done
+SEEN2   equ 0x24
+TABLE   equ 0x28         ; 1: the comparison is the last text. 2: there is no result yet
+BLOCKS  equ 0x2c         ; of the line that has its hash in HASH
+LENGTH  equ 0x30         ; of this line
+CHANGED equ 0x34         ; bits
+LAST    equ 0x38         ; POS of the last line that was not empty
+BLOCK   equ 0x3c         ; lowest address of the present block
+LOW     equ 0x40         ; lowest address of the last block
+CLOCKS  equ 0x44         ; clocks for one block, measured
+NUM     equ 0x48
+BCD     equ 0x4c
+WIDTH   equ 0x50         ; of a number. Places without a digit are spaces
+DOT     equ 0x54         ; digits after the point
+LCD     equ 0x58         ; 1: putc sends to the text LCD
+BITS    equ 0x5c
+ON      equ 0x60         ; color of a bit with 1, and the start bit of the SPI port
+OFF     equ 0x64
+LINE_Y  equ 0x68
+COUNT   equ 0x6c
+WORK    equ 0x70         ; turns of wait_end after a job
+EMPTY   equ 0x74         ; and after an empty job
+BAD     equ 0x78         ; not 0: somebody stopped the CPU. It does not find each stop: see The clock
+STATE1  equ 0x7c         ; presses at the start of a measurement
+STATE2  equ 0x80
+LANES   equ 0x84         ; clocks of the 3 lanes, 12 bytes
+
+;; The words of one round, for the comparison
+R_H     equ 0xa0
+R_S1    equ 0xa4
+R_CH    equ 0xa8
+R_K     equ 0xac
+R_W     equ 0xb0
+R_D     equ 0xb4
+R_S0    equ 0xb8
+R_MAJ   equ 0xbc
+R_T1    equ 0xc0
+R_E     equ 0xc4
+R_A     equ 0xc8
+
+PRESS1  equ 0x0200       ; only the handlers write these two
+PRESS2  equ 0x0204
+LIMIT   equ 0x0208       ; 4 x the number of the round where rounds stops
+JOB     equ 0x020c       ; address of the work to measure
+HASH    equ 0x0220       ; the result, 8 words
+BEFORE  equ 0x0240       ; the hash of the picture before
+PRINTED equ 0x0260       ; the last printed result
+DIFF    equ 0x0280       ; 1 for each bit that changed
+
+LINE    equ 0x0600
+TOP     equ 0x06bf       ; the first letter
+COPY    equ 0x0700
+MAXIMUM equ 183          ; 3 blocks - 9 bytes
+
+;; The sliding window: addresses in the direct page. START is D in round 0.
+START   equ 0x0400
+A_      equ 0            ; a new A comes at D - 4 and D goes down by 4
+B_      equ 4
+C_      equ 8
+D_      equ 12           ; D + T1 stays here. It is E of the next round
+E_      equ 16
+F_      equ 20
+G_      equ 24
+H_      equ 28           ; not necessary after T1: T1 goes here
+T       equ 32           ; a word two times, 8 bytes
+AB      equ 40           ; A xor B. In the next round it is BC
+BC      equ 44           ; B xor C
+U       equ 40           ; the same place, before AB is written
+W       equ 108          ; W of this round. W of the round before is 4 higher
+FIRST_W equ 0x0430       ; W 15 in round 0. W 0 is 60 higher
+
+CLOCK_TURN equ 23        ; clocks of one turn of the loop in wait_end
+
+.macro XFE
+  .db 0x42, 0xfb
+.endm
+
+.macro ROL1              ; rotate A left by 1. Carry is 0 after it
+  asl
+  adc.l #0
+.endm
+
+.macro ROR1              ; rotate A right by 1. Changes Y
+  tay
+  lsr                    ; carry = bit 0
+  tya
+  ror
+.endm
+
+.macro PRINT(text)       ; A and X have 32 bits
+  ldx.l #text
+  jsr print_text
+.endm
+
+.org 0xc000
+  jmp begin
+0xc000: 4c e1 ce         jmp 0xcee1                               cycles: ?
+
+
+;; Tables and data are before the code that reads them (docs/naken-asm.md).
+K:                       ; 64 constants of the standard
+  .dc32 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
+  .dc32 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174
+  .dc32 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da
+  .dc32 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967
+  .dc32 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85
+  .dc32 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070
+  .dc32 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
+  .dc32 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+first_hash:              ; the start value of the standard
+  .dc32 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+abc_hash:                ; the result for abc in the examples of the standard
+  .dc32 0xba7816bf, 0x8f01cfea, 0x414140de, 0x5dae2223, 0xb00361a3, 0x96177a9c, 0xb410ff61, 0xf20015ad
+round_words:             ; any 8 words for the comparison
+  .dc32 0x5be0cd19, 0x3587272b, 0x1f85c98c, 0x428a2f98, 0x61626380, 0xa54ff53a, 0xce20b47e, 0x3a6fe667
+
+colors:                  ; RRRGGGBB for each word, and the start bit of the SPI port in bits 23:16
+  .dc32 0x000200e0, 0x000200f0, 0x000200fc, 0x0002001c, 0x0002001f, 0x0002004b, 0x0002008b, 0x000200eb
+COLOR_OFF  equ 0x00020025
+COLOR_GAP  equ 0x00020000
+COLOR_NEW  equ 0x000200ff
+COLOR_SAME equ 0x00020000
+
+lcd_setup:               ; one byte for each pixel (remap 0x32)
+  .db 0xae, 0xa0, 0x32, 0xa1, 0x00, 0xa2, 0x00, 0xa4, 0xa8, 0x3f, 0xad, 0x8e, 0xb0, 0x0b
+  .db 0xb1, 0x31, 0xb3, 0xf0, 0x8a, 0x64, 0x8b, 0x78, 0x8c, 0x64, 0xbb, 0x3a, 0xbe, 0x3e
+  .db 0x87, 0x06, 0x81, 0x91, 0x82, 0x50, 0x83, 0x7d, 0xaf
+lcd_window:
+  .db 0x15, 0, 95, 0x75, 0, 63
+lcd_window_end:
+
+intro_text:
+  .db 13, 10, "SHA-256: a text gives 256 bits. Change one letter: about half of them change."
+  .db 13, 10, "W65C832: a 6502 with 32 bit registers. Each word of SHA-256 fits in A.", 0
+PROMPT_SIZE equ 21
+new_line:
+  .db 13, 10, 0
+length_text:
+  .db 13, 10, "Length ", 0
+blocks_text:
+  .db ", blocks of 64 bytes: ", 0
+block_text:
+  .db ". One block: ", 0
+time_text:
+  .db " clocks, ", 0
+ms_text:
+  .db " ms at 27 MHz", 13, 10, 0
+changed_text:
+  .db " of 256 bits are different from the result before", 0
+abc_good_text:
+  .db "The standard, FIPS 180-4, has the same result for abc", 0
+abc_wrong_text:
+  .db "WRONG: the standard, FIPS 180-4, has another result for abc", 0
+prompt_text:
+  .db 13, 10, "Type a line (key T): ", 0
+table_text:
+  .db 13, "The 7 additions of one round, with 3 sizes of A:", 0
+text_8:
+  .db 13, 10, " 8 bit A: ", 0
+text_16:
+  .db 13, 10, "16 bit A: ", 0
+text_32:
+  .db 13, 10, "32 bit A: ", 0
+clocks_text:
+  .db " clocks, speed ", 0
+times_text:
+  .db " x", 0
+lcd_clear:
+  .db "|-", 0
+lcd_1:
+  .db "SHA-256 of your lineLength ", 0
+lcd_2:
+  .db ", blocks ", 0
+lcd_3:
+  .db "Bits changed ", 0
+lcd_4:
+  .db "/256S1 letter S2 compare", 0
+lcd_full:
+  .db "/256Line is full. ENTER ", 0
+
+abc_text:
+  .db "abc", 0
+
+lanes_table:
+  .dw add_8, empty_8, add_16, empty_16, add_32, empty_32
+lanes_texts:
+  .dw text_8, text_16, text_32
+
+;; ---- SHA-256 of one block. A, X and Y have 32 bits ----
+
+;; Get the block at BLOCK and the hash until now into the window. X = 4 x number of the round.
+begin_block:
+  ldx BLOCK
+0xc439: a6 3c            ldx 0x3c                                 cycles: ?
+
+  ldy.l #FIRST_W
+0xc43b: a0 30 04 00 00   ldy #0x0430                              cycles: ?
+
+  lda.l #63
+0xc440: a9 3f 00 00 00   lda #0x003f                              cycles: ?
+
+  .db 0x54               ; mvn with 32 bit X and Y. No byte swap: see the first lines
+  ldx.l #HASH
+0xc446: a2 20 02 00 00   ldx #0x0220                              cycles: ?
+
+  ldy.l #START
+0xc44b: a0 00 04 00 00   ldy #0x0400                              cycles: ?
+
+  lda.l #31
+0xc450: a9 1f 00 00 00   lda #0x001f                              cycles: ?
+
+  .db 0x54
+  lda HASH+4             ; BC of round 0
+0xc456: ad 24 02         lda 0x0224                               cycles: ?
+
+  eor HASH+8
+0xc459: 4d 28 02         eor 0x0228                               cycles: ?
+
+  sta START+BC
+0xc45c: 8d 2c 04         sta 0x042c                               cycles: ?
+
+  lda.l #START
+0xc45f: a9 00 04 00 00   lda #0x0400                              cycles: ?
+
+  tcd
+0xc464: 5b               tcd                                      cycles: ?
+
+  ldx.l #0
+0xc465: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  rts
+0xc46a: 60               rts                                      cycles: ?
+
+
+;; Rounds from X / 4 until LIMIT / 4.
+rounds:
+  cpx.l #64
+0xc46b: e0 40 00 00 00   cpx #0x0040                              cycles: ?
+
+  bcs schedule
+0xc470: b0 03            bcs 0xc475 (offset=3)                    cycles: ?
+
+  jmp round
+0xc472: 4c d9 c4         jmp 0xc4d9                               cycles: ?
+
+schedule:
+  ;; W = W16 + s0(W15) + W7 + s1(W2), with W16 = W of 16 rounds before.
+  ;; s0 = rotate right by 7 and 18, shift right by 3
+  lda W+60
+0xc475: a5 a8            lda 0xa8                                 cycles: ?
+
+  sta T
+0xc477: 85 20            sta 0x20                                 cycles: ?
+
+  sta T+4
+0xc479: 85 24            sta 0x24                                 cycles: ?
+
+  lda T+3                ; rotated right by 24
+0xc47b: a5 23            lda 0x23                                 cycles: ?
+
+  ROL1
+0xc47d: 0a               asl                                      cycles: ?
+
+0xc47e: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  ROL1
+0xc483: 0a               asl                                      cycles: ?
+
+0xc484: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  ROL1
+0xc489: 0a               asl                                      cycles: ?
+
+0xc48a: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  ROL1
+0xc48f: 0a               asl                                      cycles: ?
+
+0xc490: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  ROL1
+0xc495: 0a               asl                                      cycles: ?
+
+0xc496: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  eor T+1                ; by 8
+0xc49b: 45 21            eor 0x21                                 cycles: ?
+
+  ROL1 0xc49d: 0a               asl                                      cycles: ?
+
+0xc49e: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+                  ; 24 - 6 = 18, 8 - 1 = 7
+  sta U
+0xc4a3: 85 28            sta 0x28                                 cycles: ?
+
+  lda W+60
+0xc4a5: a5 a8            lda 0xa8                                 cycles: ?
+
+  lsr
+0xc4a7: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc4a8: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc4a9: 4a               lsr                                      cycles: ?
+
+  eor U
+0xc4aa: 45 28            eor 0x28                                 cycles: ?
+
+  clc
+0xc4ac: 18               clc                                      cycles: ?
+
+  adc W+64
+0xc4ad: 65 ac            adc 0xac                                 cycles: ?
+
+  clc
+0xc4af: 18               clc                                      cycles: ?
+
+  adc W+28
+0xc4b0: 65 88            adc 0x88                                 cycles: ?
+
+  sta W
+0xc4b2: 85 6c            sta 0x6c                                 cycles: ?
+
+  ;; s1 = rotate right by 17 and 19, shift right by 10
+  lda W+8
+0xc4b4: a5 74            lda 0x74                                 cycles: ?
+
+  sta T
+0xc4b6: 85 20            sta 0x20                                 cycles: ?
+
+  sta T+4
+0xc4b8: 85 24            sta 0x24                                 cycles: ?
+
+  lda T+2                ; by 16
+0xc4ba: a5 22            lda 0x22                                 cycles: ?
+
+  ROR1
+0xc4bc: a8               tay                                      cycles: ?
+
+0xc4bd: 4a               lsr                                      cycles: ?
+
+0xc4be: 98               tya                                      cycles: ?
+
+0xc4bf: 6a               ror                                      cycles: ?
+
+  ROR1
+0xc4c0: a8               tay                                      cycles: ?
+
+0xc4c1: 4a               lsr                                      cycles: ?
+
+0xc4c2: 98               tya                                      cycles: ?
+
+0xc4c3: 6a               ror                                      cycles: ?
+
+  eor T+2
+0xc4c4: 45 22            eor 0x22                                 cycles: ?
+
+  ROR1 0xc4c6: a8               tay                                      cycles: ?
+
+0xc4c7: 4a               lsr                                      cycles: ?
+
+0xc4c8: 98               tya                                      cycles: ?
+
+0xc4c9: 6a               ror                                      cycles: ?
+
+                  ; 16 + 3 = 19, 16 + 1 = 17
+  sta U
+0xc4ca: 85 28            sta 0x28                                 cycles: ?
+
+  stz T+4
+0xc4cc: 64 24            stz 0x24                                 cycles: ?
+
+  lda T+1                ; shifted right by 8, because 0 is above it now
+0xc4ce: a5 21            lda 0x21                                 cycles: ?
+
+  lsr
+0xc4d0: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc4d1: 4a               lsr                                      cycles: ?
+
+  eor U
+0xc4d2: 45 28            eor 0x28                                 cycles: ?
+
+  clc
+0xc4d4: 18               clc                                      cycles: ?
+
+  adc W
+0xc4d5: 65 6c            adc 0x6c                                 cycles: ?
+
+  sta W
+0xc4d7: 85 6c            sta 0x6c                                 cycles: ?
+
+
+round:
+  ;; T1 = H + S1(E) + ch(E, F, G) + K + W. S1 = rotate right by 6, 11 and 25
+  lda E_
+0xc4d9: a5 10            lda 0x10                                 cycles: ?
+
+  sta T
+0xc4db: 85 20            sta 0x20                                 cycles: ?
+
+  sta T+4
+0xc4dd: 85 24            sta 0x24                                 cycles: ?
+
+  ROR1
+0xc4df: a8               tay                                      cycles: ?
+
+0xc4e0: 4a               lsr                                      cycles: ?
+
+0xc4e1: 98               tya                                      cycles: ?
+
+0xc4e2: 6a               ror                                      cycles: ?
+
+  ROR1
+0xc4e3: a8               tay                                      cycles: ?
+
+0xc4e4: 4a               lsr                                      cycles: ?
+
+0xc4e5: 98               tya                                      cycles: ?
+
+0xc4e6: 6a               ror                                      cycles: ?
+
+  ROR1
+0xc4e7: a8               tay                                      cycles: ?
+
+0xc4e8: 4a               lsr                                      cycles: ?
+
+0xc4e9: 98               tya                                      cycles: ?
+
+0xc4ea: 6a               ror                                      cycles: ?
+
+  eor T+1                ; by 8
+0xc4eb: 45 21            eor 0x21                                 cycles: ?
+
+  ROR1
+0xc4ed: a8               tay                                      cycles: ?
+
+0xc4ee: 4a               lsr                                      cycles: ?
+
+0xc4ef: 98               tya                                      cycles: ?
+
+0xc4f0: 6a               ror                                      cycles: ?
+
+  ROR1
+0xc4f1: a8               tay                                      cycles: ?
+
+0xc4f2: 4a               lsr                                      cycles: ?
+
+0xc4f3: 98               tya                                      cycles: ?
+
+0xc4f4: 6a               ror                                      cycles: ?
+
+  eor T+3                ; by 24
+0xc4f5: 45 23            eor 0x23                                 cycles: ?
+
+  ROR1 0xc4f7: a8               tay                                      cycles: ?
+
+0xc4f8: 4a               lsr                                      cycles: ?
+
+0xc4f9: 98               tya                                      cycles: ?
+
+0xc4fa: 6a               ror                                      cycles: ?
+
+                  ; 0 + 6 = 6, 8 + 3 = 11, 24 + 1 = 25
+  clc
+0xc4fb: 18               clc                                      cycles: ?
+
+  adc H_
+0xc4fc: 65 1c            adc 0x1c                                 cycles: ?
+
+  clc
+0xc4fe: 18               clc                                      cycles: ?
+
+  adc K,x
+0xc4ff: 7d 03 c0         adc 0xc003,x                             cycles: ?
+
+  clc
+0xc502: 18               clc                                      cycles: ?
+
+  adc W
+0xc503: 65 6c            adc 0x6c                                 cycles: ?
+
+  sta H_
+0xc505: 85 1c            sta 0x1c                                 cycles: ?
+
+  lda F_
+0xc507: a5 14            lda 0x14                                 cycles: ?
+
+  eor G_
+0xc509: 45 18            eor 0x18                                 cycles: ?
+
+  and E_
+0xc50b: 25 10            and 0x10                                 cycles: ?
+
+  eor G_
+0xc50d: 45 18            eor 0x18                                 cycles: ?
+
+  clc
+0xc50f: 18               clc                                      cycles: ?
+
+  adc H_
+0xc510: 65 1c            adc 0x1c                                 cycles: ?
+
+  sta H_
+0xc512: 85 1c            sta 0x1c                                 cycles: ?
+
+  ;; D = D + T1
+  clc
+0xc514: 18               clc                                      cycles: ?
+
+  adc D_
+0xc515: 65 0c            adc 0x0c                                 cycles: ?
+
+  sta D_
+0xc517: 85 0c            sta 0x0c                                 cycles: ?
+
+  ;; A = T1 + S0(A) + maj(A, B, C). S0 = rotate right by 2, 13 and 22
+  lda A_
+0xc519: a5 00            lda 0x00                                 cycles: ?
+
+  sta T
+0xc51b: 85 20            sta 0x20                                 cycles: ?
+
+  sta T+4
+0xc51d: 85 24            sta 0x24                                 cycles: ?
+
+  lda T+1                ; by 8
+0xc51f: a5 21            lda 0x21                                 cycles: ?
+
+  ROL1
+0xc521: 0a               asl                                      cycles: ?
+
+0xc522: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  ROL1
+0xc527: 0a               asl                                      cycles: ?
+
+0xc528: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  ROL1
+0xc52d: 0a               asl                                      cycles: ?
+
+0xc52e: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  eor T+2                ; by 16
+0xc533: 45 22            eor 0x22                                 cycles: ?
+
+  ROL1
+0xc535: 0a               asl                                      cycles: ?
+
+0xc536: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  eor T+3                ; by 24
+0xc53b: 45 23            eor 0x23                                 cycles: ?
+
+  ROL1
+0xc53d: 0a               asl                                      cycles: ?
+
+0xc53e: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  ROL1 0xc543: 0a               asl                                      cycles: ?
+
+0xc544: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+                  ; 8 - 6 = 2, 16 - 3 = 13, 24 - 2 = 22
+  adc H_
+0xc549: 65 1c            adc 0x1c                                 cycles: ?
+
+  sta H_
+0xc54b: 85 1c            sta 0x1c                                 cycles: ?
+
+  lda A_
+0xc54d: a5 00            lda 0x00                                 cycles: ?
+
+  eor B_
+0xc54f: 45 04            eor 0x04                                 cycles: ?
+
+  sta AB
+0xc551: 85 28            sta 0x28                                 cycles: ?
+
+  and BC
+0xc553: 25 2c            and 0x2c                                 cycles: ?
+
+  eor B_                 ; maj = ((A xor B) and (B xor C)) xor B
+0xc555: 45 04            eor 0x04                                 cycles: ?
+
+  clc
+0xc557: 18               clc                                      cycles: ?
+
+  adc H_
+0xc558: 65 1c            adc 0x1c                                 cycles: ?
+
+  tay
+0xc55a: a8               tay                                      cycles: ?
+
+  ;; The window moves: A gets the name B, B gets the name C, and so on. So do all W.
+  tdc
+0xc55b: 7b               tdc                                      cycles: ?
+
+  sec
+0xc55c: 38               sec                                      cycles: ?
+
+  sbc.l #4
+0xc55d: e9 04 00 00 00   sbc #0x0004                              cycles: ?
+
+  tcd
+0xc562: 5b               tcd                                      cycles: ?
+
+  sty A_
+0xc563: 84 00            sty 0x00                                 cycles: ?
+
+  inx
+0xc565: e8               inx                                      cycles: ?
+
+  inx
+0xc566: e8               inx                                      cycles: ?
+
+  inx
+0xc567: e8               inx                                      cycles: ?
+
+  inx
+0xc568: e8               inx                                      cycles: ?
+
+  cpx LIMIT
+0xc569: ec 08 02         cpx 0x0208                               cycles: ?
+
+  beq rounds_end
+0xc56c: f0 03            beq 0xc571 (offset=3)                    cycles: ?
+
+  jmp rounds
+0xc56e: 4c 6b c4         jmp 0xc46b                               cycles: ?
+
+rounds_end:
+  jmp rounds_done        ; as long as "jmp rounds", so rounds in parts take the same clocks
+0xc571: 4c 74 c5         jmp 0xc574                               cycles: ?
+
+rounds_done:
+  rts
+0xc574: 60               rts                                      cycles: ?
+
+
+;; Add the working words to the hash.
+end_block:
+  lda.l #0
+0xc575: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  tcd
+0xc57a: 5b               tcd                                      cycles: ?
+
+  ldx.l #28
+0xc57b: a2 1c 00 00 00   ldx #0x001c                              cycles: ?
+
+add_word:
+  lda HASH,x
+0xc580: bd 20 02         lda 0x0220,x                             cycles: ?
+
+  clc
+0xc583: 18               clc                                      cycles: ?
+
+  adc START-256,x
+0xc584: 7d 00 03         adc 0x0300,x                             cycles: ?
+
+  sta HASH,x
+0xc587: 9d 20 02         sta 0x0220,x                             cycles: ?
+
+  dex
+0xc58a: ca               dex                                      cycles: ?
+
+  dex
+0xc58b: ca               dex                                      cycles: ?
+
+  dex
+0xc58c: ca               dex                                      cycles: ?
+
+  dex
+0xc58d: ca               dex                                      cycles: ?
+
+  bpl add_word
+0xc58e: 10 f0            bpl 0xc580 (offset=-16)                  cycles: ?
+
+  rts
+0xc590: 60               rts                                      cycles: ?
+
+
+one_block:
+  jsr begin_block
+0xc591: 20 39 c4         jsr 0xc439                               cycles: ?
+
+  jsr rounds
+0xc594: 20 6b c4         jsr 0xc46b                               cycles: ?
+
+  jsr end_block
+0xc597: 20 75 c5         jsr 0xc575                               cycles: ?
+
+one_block_end:
+  rts
+0xc59a: 60               rts                                      cycles: ?
+
+
+;; HASH = SHA-256 of the line.
+hash_line:
+  lda.l #TOP
+0xc59b: a9 bf 06 00 00   lda #0x06bf                              cycles: ?
+
+  sec
+0xc5a0: 38               sec                                      cycles: ?
+
+  sbc POS
+0xc5a1: e5 10            sbc 0x10                                 cycles: ?
+
+  sta LENGTH
+0xc5a3: 85 30            sta 0x30                                 cycles: ?
+
+  clc
+0xc5a5: 18               clc                                      cycles: ?
+
+  adc.l #72              ; 1 byte 0x80, 8 bytes of length, and round up
+0xc5a6: 69 48 00 00 00   adc #0x0048                              cycles: ?
+
+  lsr
+0xc5ab: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc5ac: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc5ad: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc5ae: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc5af: 4a               lsr                                      cycles: ?
+
+  lsr
+0xc5b0: 4a               lsr                                      cycles: ?
+
+  sta BLOCKS
+0xc5b1: 85 2c            sta 0x2c                                 cycles: ?
+
+  tax
+0xc5b3: aa               tax                                      cycles: ?
+
+  lda.l #TOP+1
+0xc5b4: a9 c0 06 00 00   lda #0x06c0                              cycles: ?
+
+find_low:
+  sec
+0xc5b9: 38               sec                                      cycles: ?
+
+  sbc.l #64
+0xc5ba: e9 40 00 00 00   sbc #0x0040                              cycles: ?
+
+  dex
+0xc5bf: ca               dex                                      cycles: ?
+
+  bne find_low
+0xc5c0: d0 f7            bne 0xc5b9 (offset=-9)                   cycles: ?
+
+  sta LOW
+0xc5c2: 85 40            sta 0x40                                 cycles: ?
+
+
+  ldx POS
+0xc5c4: a6 10            ldx 0x10                                 cycles: ?
+
+  sep #0x20
+0xc5c6: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #0x80            ; the end mark
+0xc5c8: a9 80            lda #0x0080                              cycles: ?
+
+  sta 0,x
+0xc5ca: 95 00            sta 0x00,x                               cycles: ?
+
+clear_rest:
+  dex
+0xc5cc: ca               dex                                      cycles: ?
+
+  stz 0,x
+0xc5cd: 74 00            stz 0x00,x                               cycles: ?
+
+  cpx LOW
+0xc5cf: e4 40            cpx 0x40                                 cycles: ?
+
+  bne clear_rest
+0xc5d1: d0 f9            bne 0xc5cc (offset=-7)                   cycles: ?
+
+  rep #0x20
+0xc5d3: c2 20            rep #0x20                                cycles: ?
+
+  lda LENGTH
+0xc5d5: a5 30            lda 0x30                                 cycles: ?
+
+  asl
+0xc5d7: 0a               asl                                      cycles: ?
+
+  asl
+0xc5d8: 0a               asl                                      cycles: ?
+
+  asl
+0xc5d9: 0a               asl                                      cycles: ?
+
+  sta 0,x                ; the length in bits, in the last word
+0xc5da: 95 00            sta 0x00,x                               cycles: ?
+
+
+  jsr start_hash
+0xc5dc: 20 f6 c5         jsr 0xc5f6                               cycles: ?
+
+  lda.l #TOP-63
+0xc5df: a9 80 06 00 00   lda #0x0680                              cycles: ?
+
+next_block:
+  sta BLOCK
+0xc5e4: 85 3c            sta 0x3c                                 cycles: ?
+
+  jsr one_block
+0xc5e6: 20 91 c5         jsr 0xc591                               cycles: ?
+
+  lda BLOCK
+0xc5e9: a5 3c            lda 0x3c                                 cycles: ?
+
+  sec
+0xc5eb: 38               sec                                      cycles: ?
+
+  sbc.l #64
+0xc5ec: e9 40 00 00 00   sbc #0x0040                              cycles: ?
+
+  cmp LOW
+0xc5f1: c5 40            cmp 0x40                                 cycles: ?
+
+  bcs next_block
+0xc5f3: b0 ef            bcs 0xc5e4 (offset=-17)                  cycles: ?
+
+  rts
+0xc5f5: 60               rts                                      cycles: ?
+
+
+start_hash:
+  lda.l #256
+0xc5f6: a9 00 01 00 00   lda #0x0100                              cycles: ?
+
+  sta LIMIT
+0xc5fb: 8d 08 02         sta 0x0208                               cycles: ?
+
+  ldx.l #first_hash
+0xc5fe: a2 03 c1 00 00   ldx #0xc103                              cycles: ?
+
+  ldy.l #HASH
+0xc603: a0 20 02 00 00   ldy #0x0220                              cycles: ?
+
+copy_32:                 ; 32 bytes from X to Y
+  lda.l #31
+0xc608: a9 1f 00 00 00   lda #0x001f                              cycles: ?
+
+  .db 0x54
+  rts
+0xc60e: 60               rts                                      cycles: ?
+
+
+;; DIFF = HASH xor the 32 bytes at X. A = number of bits that are different.
+compare:
+  stz COUNT
+0xc60f: 64 6c            stz 0x6c                                 cycles: ?
+
+  ldy.l #0
+0xc611: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+compare_word:
+  lda HASH,y
+0xc616: b9 20 02         lda 0x0220,y                             cycles: ?
+
+  eor 0,x
+0xc619: 55 00            eor 0x00,x                               cycles: ?
+
+  sta DIFF,y
+0xc61b: 99 80 02         sta 0x0280,y                             cycles: ?
+
+compare_bit:
+  asl
+0xc61e: 0a               asl                                      cycles: ?
+
+  bcc no_bit
+0xc61f: 90 02            bcc 0xc623 (offset=2)                    cycles: ?
+
+  inc COUNT
+0xc621: e6 6c            inc 0x6c                                 cycles: ?
+
+no_bit:
+  cmp.l #0
+0xc623: c9 00 00 00 00   cmp #0x0000                              cycles: ?
+
+  bne compare_bit
+0xc628: d0 f4            bne 0xc61e (offset=-12)                  cycles: ?
+
+  inx
+0xc62a: e8               inx                                      cycles: ?
+
+  inx
+0xc62b: e8               inx                                      cycles: ?
+
+  inx
+0xc62c: e8               inx                                      cycles: ?
+
+  inx
+0xc62d: e8               inx                                      cycles: ?
+
+  iny
+0xc62e: c8               iny                                      cycles: ?
+
+  iny
+0xc62f: c8               iny                                      cycles: ?
+
+  iny
+0xc630: c8               iny                                      cycles: ?
+
+  iny
+0xc631: c8               iny                                      cycles: ?
+
+  cpy.l #32
+0xc632: c0 20 00 00 00   cpy #0x0020                              cycles: ?
+
+  bne compare_word
+0xc637: d0 dd            bne 0xc616 (offset=-35)                  cycles: ?
+
+  lda COUNT
+0xc639: a5 6c            lda 0x6c                                 cycles: ?
+
+  rts
+0xc63b: 60               rts                                      cycles: ?
+
+
+;; ---- The clock ----
+;; The design has no timer. But a transfer on SPI port 1 with the largest divider has a fixed end:
+;; 19 x 256 clocks after the end of the transfer before. (Chip select is off, so the text LCD does
+;; not see it.) time_job waits for an end, does the job, and counts the turns of a loop until the
+;; next end. More work gives fewer turns. An empty job gives the turns for no work.
+;;
+;; One turn is 23 clocks. That is not exact enough. So each job is measured 23 times. All waits use
+;; the same loop, and each time the end comes at another one of its 23 clocks. Then the turns after
+;; 23 empty jobs minus the turns after 23 jobs are the clocks of the job. check.py compares them
+;; with the counter of the monitor.
+;;
+;; Do not stop the CPU in a measurement. The end of the transfer still comes, and then turns are
+;; missing. The program finds the stop only if fewer than 2 turns are left, and measures again.
+;; After a shorter stop the clocks are wrong.
+
+;; Wait for the end of a transfer, start the next one. X = turns. A has 8 bits.
+wait_end:
+  ldx.l #0
+0xc63c: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #0
+0xc641: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+wait_turn:
+  inx
+0xc646: e8               inx                                      cycles: ?
+
+  lda.w SPI_CTL_1,y      ; the index makes a turn 1 clock longer: 23, a prime number
+0xc647: b9 10 80         lda 0x8010,y                             cycles: ?
+
+  bne wait_turn
+0xc64a: d0 fa            bne 0xc646 (offset=-6)                   cycles: ?
+
+  lda.b #2
+0xc64c: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_1
+0xc64e: 8d 10 80         sta 0x8010                               cycles: ?
+
+  rts
+0xc651: 60               rts                                      cycles: ?
+
+
+;; Do the job at JOB, A = its turns. X stays, so rounds can go on. D can have each value.
+time_job:
+  phx
+0xc652: da               phx                                      cycles: ?
+
+  sep #0x20
+0xc653: e2 20            sep #0x20                                cycles: ?
+
+  jsr wait_end
+0xc655: 20 3c c6         jsr 0xc63c                               cycles: ?
+
+  rep #0x20
+0xc658: c2 20            rep #0x20                                cycles: ?
+
+  plx
+0xc65a: fa               plx                                      cycles: ?
+
+  pea time_back-1
+0xc65b: f4 60 c6         pea 0xc660                               cycles: ?
+
+  jmp (JOB)
+0xc65e: 6c 0c 02         jmp (0x020c)                             cycles: ?
+
+time_back:
+  phx
+0xc661: da               phx                                      cycles: ?
+
+  sep #0x20
+0xc662: e2 20            sep #0x20                                cycles: ?
+
+  jsr wait_end
+0xc664: 20 3c c6         jsr 0xc63c                               cycles: ?
+
+  rep #0x20
+0xc667: c2 20            rep #0x20                                cycles: ?
+
+  txa
+0xc669: 8a               txa                                      cycles: ?
+
+  plx
+0xc66a: fa               plx                                      cycles: ?
+
+  cmp.l #2               ; the end came before the loop: somebody stopped the CPU for a long time
+0xc66b: c9 02 00 00 00   cmp #0x0002                              cycles: ?
+
+  bcs nothing
+0xc670: b0 03            bcs 0xc675 (offset=3)                    cycles: ?
+
+  inc.w BAD
+0xc672: ee 78 00         inc 0x0078                               cycles: ?
+
+nothing:
+  rts
+0xc675: 60               rts                                      cycles: ?
+
+
+measure_start:
+  stz WORK
+0xc676: 64 70            stz 0x70                                 cycles: ?
+
+  stz EMPTY
+0xc678: 64 74            stz 0x74                                 cycles: ?
+
+  stz BAD
+0xc67a: 64 78            stz 0x78                                 cycles: ?
+
+  lda PRESS1
+0xc67c: ad 00 02         lda 0x0200                               cycles: ?
+
+  sta STATE1
+0xc67f: 85 7c            sta 0x7c                                 cycles: ?
+
+  lda PRESS2
+0xc681: ad 04 02         lda 0x0204                               cycles: ?
+
+  sta STATE2
+0xc684: 85 80            sta 0x80                                 cycles: ?
+
+  lda.l #CLOCK_TURN
+0xc686: a9 17 00 00 00   lda #0x0017                              cycles: ?
+
+  sta COUNT
+0xc68b: 85 6c            sta 0x6c                                 cycles: ?
+
+  sep #0x20
+0xc68d: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #7
+0xc68f: a9 07            lda #0x0007                              cycles: ?
+
+  sta SPI_DIV_1
+0xc691: 8d 12 80         sta 0x8012                               cycles: ?
+
+  lda.b #2
+0xc694: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_1
+0xc696: 8d 10 80         sta 0x8010                               cycles: ?
+
+  rep #0x20
+0xc699: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0xc69b: 60               rts                                      cycles: ?
+
+
+;; Z = 1: no button was pressed in the measurement, and BAD is 0.
+measure_end:
+  sep #0x20
+0xc69c: e2 20            sep #0x20                                cycles: ?
+
+measure_wait:
+  lda SPI_CTL_1
+0xc69e: ad 10 80         lda 0x8010                               cycles: ?
+
+  bne measure_wait
+0xc6a1: d0 fb            bne 0xc69e (offset=-5)                   cycles: ?
+
+  stz SPI_DIV_1
+0xc6a3: 9c 12 80         stz 0x8012                               cycles: ?
+
+  rep #0x20
+0xc6a6: c2 20            rep #0x20                                cycles: ?
+
+  lda PRESS1
+0xc6a8: ad 00 02         lda 0x0200                               cycles: ?
+
+  eor STATE1
+0xc6ab: 45 7c            eor 0x7c                                 cycles: ?
+
+  sta NUM
+0xc6ad: 85 48            sta 0x48                                 cycles: ?
+
+  lda PRESS2
+0xc6af: ad 04 02         lda 0x0204                               cycles: ?
+
+  eor STATE2
+0xc6b2: 45 80            eor 0x80                                 cycles: ?
+
+  ora NUM
+0xc6b4: 05 48            ora 0x48                                 cycles: ?
+
+  ora BAD
+0xc6b6: 05 78            ora 0x78                                 cycles: ?
+
+  rts
+0xc6b8: 60               rts                                      cycles: ?
+
+
+;; The jobs of one block. one_block also needs 3 JSR and RTS.
+job_begin:
+  jsr begin_block
+0xc6b9: 20 39 c4         jsr 0xc439                               cycles: ?
+
+  rts
+0xc6bc: 60               rts                                      cycles: ?
+
+job_end:
+  jsr end_block
+0xc6bd: 20 75 c5         jsr 0xc575                               cycles: ?
+
+  rts
+0xc6c0: 60               rts                                      cycles: ?
+
+job_call:
+  jsr nothing
+0xc6c1: 20 75 c6         jsr 0xc675                               cycles: ?
+
+  rts
+0xc6c4: 60               rts                                      cycles: ?
+
+JOBS    equ 35           ; these 3, and 2 rounds 32 times
+
+.macro MEASURE(job)      ; D can have each value, so the variables have 16 bit addresses
+  lda.l #job
+  sta JOB
+  jsr time_job
+  clc
+  adc.w WORK
+  sta.w WORK
+.endm
+
+;; CLOCKS = clocks of one_block. Uses HASH and the first block of the line.
+measure_block:
+  jsr start_hash
+0xc6c5: 20 f6 c5         jsr 0xc5f6                               cycles: ?
+
+  lda.l #TOP-63
+0xc6c8: a9 80 06 00 00   lda #0x0680                              cycles: ?
+
+  sta BLOCK
+0xc6cd: 85 3c            sta 0x3c                                 cycles: ?
+
+  jsr measure_start
+0xc6cf: 20 76 c6         jsr 0xc676                               cycles: ?
+
+measure_pass:
+  MEASURE(job_begin)0xc6d2: a9 b9 c6 00 00   lda #0xc6b9                              cycles: ?
+
+0xc6d7: 8d 0c 02         sta 0x020c                               cycles: ?
+
+0xc6da: 20 52 c6         jsr 0xc652                               cycles: ?
+
+0xc6dd: 18               clc                                      cycles: ?
+
+0xc6de: 6d 70 00         adc 0x0070                               cycles: ?
+
+0xc6e1: 8d 70 00         sta 0x0070                               cycles: ?
+
+
+  lda.l #8
+0xc6e4: a9 08 00 00 00   lda #0x0008                              cycles: ?
+
+measure_rounds:
+  sta LIMIT
+0xc6e9: 8d 08 02         sta 0x0208                               cycles: ?
+
+  MEASURE(rounds)0xc6ec: a9 6b c4 00 00   lda #0xc46b                              cycles: ?
+
+0xc6f1: 8d 0c 02         sta 0x020c                               cycles: ?
+
+0xc6f4: 20 52 c6         jsr 0xc652                               cycles: ?
+
+0xc6f7: 18               clc                                      cycles: ?
+
+0xc6f8: 6d 70 00         adc 0x0070                               cycles: ?
+
+0xc6fb: 8d 70 00         sta 0x0070                               cycles: ?
+
+
+  lda LIMIT
+0xc6fe: ad 08 02         lda 0x0208                               cycles: ?
+
+  clc
+0xc701: 18               clc                                      cycles: ?
+
+  adc.l #8
+0xc702: 69 08 00 00 00   adc #0x0008                              cycles: ?
+
+  cmp.l #264
+0xc707: c9 08 01 00 00   cmp #0x0108                              cycles: ?
+
+  bne measure_rounds
+0xc70c: d0 db            bne 0xc6e9 (offset=-37)                  cycles: ?
+
+  MEASURE(job_end)0xc70e: a9 bd c6 00 00   lda #0xc6bd                              cycles: ?
+
+0xc713: 8d 0c 02         sta 0x020c                               cycles: ?
+
+0xc716: 20 52 c6         jsr 0xc652                               cycles: ?
+
+0xc719: 18               clc                                      cycles: ?
+
+0xc71a: 6d 70 00         adc 0x0070                               cycles: ?
+
+0xc71d: 8d 70 00         sta 0x0070                               cycles: ?
+
+
+  MEASURE(job_call)0xc720: a9 c1 c6 00 00   lda #0xc6c1                              cycles: ?
+
+0xc725: 8d 0c 02         sta 0x020c                               cycles: ?
+
+0xc728: 20 52 c6         jsr 0xc652                               cycles: ?
+
+0xc72b: 18               clc                                      cycles: ?
+
+0xc72c: 6d 70 00         adc 0x0070                               cycles: ?
+
+0xc72f: 8d 70 00         sta 0x0070                               cycles: ?
+
+
+  dec COUNT
+0xc732: c6 6c            dec 0x6c                                 cycles: ?
+
+  beq passes_done
+0xc734: f0 03            beq 0xc739 (offset=3)                    cycles: ?
+
+  jmp measure_pass
+0xc736: 4c d2 c6         jmp 0xc6d2                               cycles: ?
+
+passes_done:
+  lda.l #nothing
+0xc739: a9 75 c6 00 00   lda #0xc675                              cycles: ?
+
+  sta JOB
+0xc73e: 8d 0c 02         sta 0x020c                               cycles: ?
+
+  lda.l #CLOCK_TURN
+0xc741: a9 17 00 00 00   lda #0x0017                              cycles: ?
+
+  sta COUNT
+0xc746: 85 6c            sta 0x6c                                 cycles: ?
+
+measure_empty:
+  jsr time_job
+0xc748: 20 52 c6         jsr 0xc652                               cycles: ?
+
+  clc
+0xc74b: 18               clc                                      cycles: ?
+
+  adc EMPTY
+0xc74c: 65 74            adc 0x74                                 cycles: ?
+
+  sta EMPTY
+0xc74e: 85 74            sta 0x74                                 cycles: ?
+
+  dec COUNT
+0xc750: c6 6c            dec 0x6c                                 cycles: ?
+
+  bne measure_empty
+0xc752: d0 f4            bne 0xc748 (offset=-12)                  cycles: ?
+
+  jsr measure_end
+0xc754: 20 9c c6         jsr 0xc69c                               cycles: ?
+
+  beq measure_good
+0xc757: f0 03            beq 0xc75c (offset=3)                    cycles: ?
+
+  jmp measure_block
+0xc759: 4c c5 c6         jmp 0xc6c5                               cycles: ?
+
+measure_good:
+  ldx.l #JOBS            ; CLOCKS = JOBS x EMPTY - WORK
+0xc75c: a2 23 00 00 00   ldx #0x0023                              cycles: ?
+
+  lda.l #0
+0xc761: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+add_empty:
+  clc
+0xc766: 18               clc                                      cycles: ?
+
+  adc EMPTY
+0xc767: 65 74            adc 0x74                                 cycles: ?
+
+  dex
+0xc769: ca               dex                                      cycles: ?
+
+  bne add_empty
+0xc76a: d0 fa            bne 0xc766 (offset=-6)                   cycles: ?
+
+  sec
+0xc76c: 38               sec                                      cycles: ?
+
+  sbc WORK
+0xc76d: e5 70            sbc 0x70                                 cycles: ?
+
+  sta CLOCKS
+0xc76f: 85 44            sta 0x44                                 cycles: ?
+
+  rts
+0xc771: 60               rts                                      cycles: ?
+
+
+;; ---- Compare 8, 16 and 32 bit A: the 7 additions of one round ----
+;; T1 = H + S1 + ch + K + W, E = D + T1, A = T1 + S0 + maj
+
+;; The 8 and 16 bit code is as fast as we could make it, because slow code gives a false result.
+;; It adds the low halves of all 5 words of T1 first, and then the high halves. So the sum stays in A.
+;; Each carry out of the low half must go into the high half:
+;;   The first 3 carries  The place in the code is the counter. There are 4 copies of the code for
+;;                        the high half, for 0 to 3 carries. SEC before an ADC adds one of them.
+;;   The last carry       It stays in the C flag until the first ADC of the high half.
+;; CLC is only where C can be 1. X and Y keep parts of T1, because TXA is faster than a load.
+;; The clocks depend a little on the words, because they decide the number of carries.
+
+;; 8 bits: A has one byte of a half and B the other one. XBA changes their places.
+;; One more word:
+.macro MORE_8(p)
+  xba
+  adc p
+  xba
+  adc p+1
+.endm
+
+;; The last word and the store
+.macro LAST_8(p, sum)
+  xba
+  adc p
+  sta sum
+  xba
+  adc p+1
+  sta sum+1
+.endm
+
+;; The last word of the low half of T1. X = its byte 0, Y = its byte 1
+.macro LOW_END_8
+  xba
+  adc R_W
+  sta R_T1
+  tax
+  xba
+  adc R_W+1
+  sta R_T1+1
+  tay
+.endm
+
+;; The high half of T1: each of c1, c2, c3 is SEC for a carry or CLC for no carry
+.macro HIGH_8(c1, c2, c3)
+  lda R_H+2
+  adc R_S1+2
+  xba
+  lda R_H+3
+  adc R_S1+3
+  c1
+  MORE_8(R_CH+2)
+  c2
+  MORE_8(R_K+2)
+  c3
+  LAST_8(R_W+2, R_T1+2)
+.endm
+
+add_8:
+  sep #0x20
+0xc772: e2 20            sep #0x20                                cycles: ?
+
+  clc
+0xc774: 18               clc                                      cycles: ?
+
+  lda R_H
+0xc775: a5 a0            lda 0xa0                                 cycles: ?
+
+  adc R_S1
+0xc777: 65 a4            adc 0xa4                                 cycles: ?
+
+  xba
+0xc779: eb               xba                                      cycles: ?
+
+  lda R_H+1
+0xc77a: a5 a1            lda 0xa1                                 cycles: ?
+
+  adc R_S1+1
+0xc77c: 65 a5            adc 0xa5                                 cycles: ?
+
+  bcc h_1_0              ; h_n_c: n additions are done, c of them gave a carry
+0xc77e: 90 44            bcc 0xc7c4 (offset=68)                   cycles: ?
+
+  clc
+0xc780: 18               clc                                      cycles: ?
+
+  MORE_8(R_CH)0xc781: eb               xba                                      cycles: ?
+
+0xc782: 65 a8            adc 0xa8                                 cycles: ?
+
+0xc784: eb               xba                                      cycles: ?
+
+0xc785: 65 a9            adc 0xa9                                 cycles: ?
+
+
+  bcc h_2_1
+0xc787: 90 44            bcc 0xc7cd (offset=68)                   cycles: ?
+
+  clc
+0xc789: 18               clc                                      cycles: ?
+
+  MORE_8(R_K)0xc78a: eb               xba                                      cycles: ?
+
+0xc78b: 65 ac            adc 0xac                                 cycles: ?
+
+0xc78d: eb               xba                                      cycles: ?
+
+0xc78e: 65 ad            adc 0xad                                 cycles: ?
+
+
+  bcc h_3_2
+0xc790: 90 44            bcc 0xc7d6 (offset=68)                   cycles: ?
+
+  clc
+0xc792: 18               clc                                      cycles: ?
+
+  LOW_END_8
+0xc793: eb               xba                                      cycles: ?
+
+0xc794: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc796: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc798: aa               tax                                      cycles: ?
+
+0xc799: eb               xba                                      cycles: ?
+
+0xc79a: 65 b1            adc 0xb1                                 cycles: ?
+
+0xc79c: 85 c1            sta 0xc1                                 cycles: ?
+
+0xc79e: a8               tay                                      cycles: ?
+
+  HIGH_8(sec, sec, sec)0xc79f: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc7a1: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc7a3: eb               xba                                      cycles: ?
+
+0xc7a4: a5 a3            lda 0xa3                                 cycles: ?
+
+0xc7a6: 65 a7            adc 0xa7                                 cycles: ?
+
+0xc7a8: 38               sec                                      cycles: ?
+
+0xc7a9: eb               xba                                      cycles: ?
+
+0xc7aa: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc7ac: eb               xba                                      cycles: ?
+
+0xc7ad: 65 ab            adc 0xab                                 cycles: ?
+
+0xc7af: 38               sec                                      cycles: ?
+
+0xc7b0: eb               xba                                      cycles: ?
+
+0xc7b1: 65 ae            adc 0xae                                 cycles: ?
+
+0xc7b3: eb               xba                                      cycles: ?
+
+0xc7b4: 65 af            adc 0xaf                                 cycles: ?
+
+0xc7b6: 38               sec                                      cycles: ?
+
+0xc7b7: eb               xba                                      cycles: ?
+
+0xc7b8: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc7ba: 85 c2            sta 0xc2                                 cycles: ?
+
+0xc7bc: eb               xba                                      cycles: ?
+
+0xc7bd: 65 b3            adc 0xb3                                 cycles: ?
+
+0xc7bf: 85 c3            sta 0xc3                                 cycles: ?
+
+
+  jmp h_sum              ; too far for BRA
+0xc7c1: 4c 6d c8         jmp 0xc86d                               cycles: ?
+
+h_1_0:
+  MORE_8(R_CH)0xc7c4: eb               xba                                      cycles: ?
+
+0xc7c5: 65 a8            adc 0xa8                                 cycles: ?
+
+0xc7c7: eb               xba                                      cycles: ?
+
+0xc7c8: 65 a9            adc 0xa9                                 cycles: ?
+
+
+  bcc h_2_0
+0xc7ca: 90 6a            bcc 0xc836 (offset=106)                  cycles: ?
+
+  clc
+0xc7cc: 18               clc                                      cycles: ?
+
+h_2_1:
+  MORE_8(R_K)0xc7cd: eb               xba                                      cycles: ?
+
+0xc7ce: 65 ac            adc 0xac                                 cycles: ?
+
+0xc7d0: eb               xba                                      cycles: ?
+
+0xc7d1: 65 ad            adc 0xad                                 cycles: ?
+
+
+  bcc h_3_1
+0xc7d3: 90 6a            bcc 0xc83f (offset=106)                  cycles: ?
+
+  clc
+0xc7d5: 18               clc                                      cycles: ?
+
+h_3_2:
+  LOW_END_8
+0xc7d6: eb               xba                                      cycles: ?
+
+0xc7d7: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc7d9: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc7db: aa               tax                                      cycles: ?
+
+0xc7dc: eb               xba                                      cycles: ?
+
+0xc7dd: 65 b1            adc 0xb1                                 cycles: ?
+
+0xc7df: 85 c1            sta 0xc1                                 cycles: ?
+
+0xc7e1: a8               tay                                      cycles: ?
+
+  HIGH_8(sec, sec, clc)0xc7e2: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc7e4: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc7e6: eb               xba                                      cycles: ?
+
+0xc7e7: a5 a3            lda 0xa3                                 cycles: ?
+
+0xc7e9: 65 a7            adc 0xa7                                 cycles: ?
+
+0xc7eb: 38               sec                                      cycles: ?
+
+0xc7ec: eb               xba                                      cycles: ?
+
+0xc7ed: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc7ef: eb               xba                                      cycles: ?
+
+0xc7f0: 65 ab            adc 0xab                                 cycles: ?
+
+0xc7f2: 38               sec                                      cycles: ?
+
+0xc7f3: eb               xba                                      cycles: ?
+
+0xc7f4: 65 ae            adc 0xae                                 cycles: ?
+
+0xc7f6: eb               xba                                      cycles: ?
+
+0xc7f7: 65 af            adc 0xaf                                 cycles: ?
+
+0xc7f9: 18               clc                                      cycles: ?
+
+0xc7fa: eb               xba                                      cycles: ?
+
+0xc7fb: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc7fd: 85 c2            sta 0xc2                                 cycles: ?
+
+0xc7ff: eb               xba                                      cycles: ?
+
+0xc800: 65 b3            adc 0xb3                                 cycles: ?
+
+0xc802: 85 c3            sta 0xc3                                 cycles: ?
+
+
+  bra h_sum
+0xc804: 80 67            bra 0xc86d (offset=103)                  cycles: ?
+
+h_3_0:
+  LOW_END_8
+0xc806: eb               xba                                      cycles: ?
+
+0xc807: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc809: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc80b: aa               tax                                      cycles: ?
+
+0xc80c: eb               xba                                      cycles: ?
+
+0xc80d: 65 b1            adc 0xb1                                 cycles: ?
+
+0xc80f: 85 c1            sta 0xc1                                 cycles: ?
+
+0xc811: a8               tay                                      cycles: ?
+
+  HIGH_8(clc, clc, clc)0xc812: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc814: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc816: eb               xba                                      cycles: ?
+
+0xc817: a5 a3            lda 0xa3                                 cycles: ?
+
+0xc819: 65 a7            adc 0xa7                                 cycles: ?
+
+0xc81b: 18               clc                                      cycles: ?
+
+0xc81c: eb               xba                                      cycles: ?
+
+0xc81d: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc81f: eb               xba                                      cycles: ?
+
+0xc820: 65 ab            adc 0xab                                 cycles: ?
+
+0xc822: 18               clc                                      cycles: ?
+
+0xc823: eb               xba                                      cycles: ?
+
+0xc824: 65 ae            adc 0xae                                 cycles: ?
+
+0xc826: eb               xba                                      cycles: ?
+
+0xc827: 65 af            adc 0xaf                                 cycles: ?
+
+0xc829: 18               clc                                      cycles: ?
+
+0xc82a: eb               xba                                      cycles: ?
+
+0xc82b: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc82d: 85 c2            sta 0xc2                                 cycles: ?
+
+0xc82f: eb               xba                                      cycles: ?
+
+0xc830: 65 b3            adc 0xb3                                 cycles: ?
+
+0xc832: 85 c3            sta 0xc3                                 cycles: ?
+
+
+  bra h_sum
+0xc834: 80 37            bra 0xc86d (offset=55)                   cycles: ?
+
+h_2_0:
+  MORE_8(R_K)0xc836: eb               xba                                      cycles: ?
+
+0xc837: 65 ac            adc 0xac                                 cycles: ?
+
+0xc839: eb               xba                                      cycles: ?
+
+0xc83a: 65 ad            adc 0xad                                 cycles: ?
+
+
+  bcc h_3_0
+0xc83c: 90 c8            bcc 0xc806 (offset=-56)                  cycles: ?
+
+  clc
+0xc83e: 18               clc                                      cycles: ?
+
+h_3_1:
+  LOW_END_8
+0xc83f: eb               xba                                      cycles: ?
+
+0xc840: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc842: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc844: aa               tax                                      cycles: ?
+
+0xc845: eb               xba                                      cycles: ?
+
+0xc846: 65 b1            adc 0xb1                                 cycles: ?
+
+0xc848: 85 c1            sta 0xc1                                 cycles: ?
+
+0xc84a: a8               tay                                      cycles: ?
+
+  HIGH_8(sec, clc, clc)0xc84b: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc84d: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc84f: eb               xba                                      cycles: ?
+
+0xc850: a5 a3            lda 0xa3                                 cycles: ?
+
+0xc852: 65 a7            adc 0xa7                                 cycles: ?
+
+0xc854: 38               sec                                      cycles: ?
+
+0xc855: eb               xba                                      cycles: ?
+
+0xc856: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc858: eb               xba                                      cycles: ?
+
+0xc859: 65 ab            adc 0xab                                 cycles: ?
+
+0xc85b: 18               clc                                      cycles: ?
+
+0xc85c: eb               xba                                      cycles: ?
+
+0xc85d: 65 ae            adc 0xae                                 cycles: ?
+
+0xc85f: eb               xba                                      cycles: ?
+
+0xc860: 65 af            adc 0xaf                                 cycles: ?
+
+0xc862: 18               clc                                      cycles: ?
+
+0xc863: eb               xba                                      cycles: ?
+
+0xc864: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc866: 85 c2            sta 0xc2                                 cycles: ?
+
+0xc868: eb               xba                                      cycles: ?
+
+0xc869: 65 b3            adc 0xb3                                 cycles: ?
+
+0xc86b: 85 c3            sta 0xc3                                 cycles: ?
+
+
+h_sum:                   ; E = D + T1. B has byte 2 of T1
+  txa
+0xc86d: 8a               txa                                      cycles: ?
+
+  clc
+0xc86e: 18               clc                                      cycles: ?
+
+  adc R_D
+0xc86f: 65 b4            adc 0xb4                                 cycles: ?
+
+  sta R_E
+0xc871: 85 c4            sta 0xc4                                 cycles: ?
+
+  tya
+0xc873: 98               tya                                      cycles: ?
+
+  adc R_D+1
+0xc874: 65 b5            adc 0xb5                                 cycles: ?
+
+  sta R_E+1
+0xc876: 85 c5            sta 0xc5                                 cycles: ?
+
+  xba
+0xc878: eb               xba                                      cycles: ?
+
+  adc R_D+2
+0xc879: 65 b6            adc 0xb6                                 cycles: ?
+
+  sta R_E+2
+0xc87b: 85 c6            sta 0xc6                                 cycles: ?
+
+  lda R_T1+3
+0xc87d: a5 c3            lda 0xc3                                 cycles: ?
+
+  adc R_D+3
+0xc87f: 65 b7            adc 0xb7                                 cycles: ?
+
+  sta R_E+3
+0xc881: 85 c7            sta 0xc7                                 cycles: ?
+
+  txa                    ; A = T1 + S0 + maj
+0xc883: 8a               txa                                      cycles: ?
+
+  clc
+0xc884: 18               clc                                      cycles: ?
+
+  adc R_S0
+0xc885: 65 b8            adc 0xb8                                 cycles: ?
+
+  xba
+0xc887: eb               xba                                      cycles: ?
+
+  tya
+0xc888: 98               tya                                      cycles: ?
+
+  adc R_S0+1
+0xc889: 65 b9            adc 0xb9                                 cycles: ?
+
+  bcc h_a_0
+0xc88b: 90 22            bcc 0xc8af (offset=34)                   cycles: ?
+
+  clc
+0xc88d: 18               clc                                      cycles: ?
+
+  LAST_8(R_MAJ, R_A)0xc88e: eb               xba                                      cycles: ?
+
+0xc88f: 65 bc            adc 0xbc                                 cycles: ?
+
+0xc891: 85 c8            sta 0xc8                                 cycles: ?
+
+0xc893: eb               xba                                      cycles: ?
+
+0xc894: 65 bd            adc 0xbd                                 cycles: ?
+
+0xc896: 85 c9            sta 0xc9                                 cycles: ?
+
+
+  lda R_T1+2
+0xc898: a5 c2            lda 0xc2                                 cycles: ?
+
+  adc R_S0+2
+0xc89a: 65 ba            adc 0xba                                 cycles: ?
+
+  xba
+0xc89c: eb               xba                                      cycles: ?
+
+  lda R_T1+3
+0xc89d: a5 c3            lda 0xc3                                 cycles: ?
+
+  adc R_S0+3
+0xc89f: 65 bb            adc 0xbb                                 cycles: ?
+
+  sec
+0xc8a1: 38               sec                                      cycles: ?
+
+  LAST_8(R_MAJ+2, R_A+2)0xc8a2: eb               xba                                      cycles: ?
+
+0xc8a3: 65 be            adc 0xbe                                 cycles: ?
+
+0xc8a5: 85 ca            sta 0xca                                 cycles: ?
+
+0xc8a7: eb               xba                                      cycles: ?
+
+0xc8a8: 65 bf            adc 0xbf                                 cycles: ?
+
+0xc8aa: 85 cb            sta 0xcb                                 cycles: ?
+
+
+  rep #0x20
+0xc8ac: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0xc8ae: 60               rts                                      cycles: ?
+
+h_a_0:
+  LAST_8(R_MAJ, R_A)0xc8af: eb               xba                                      cycles: ?
+
+0xc8b0: 65 bc            adc 0xbc                                 cycles: ?
+
+0xc8b2: 85 c8            sta 0xc8                                 cycles: ?
+
+0xc8b4: eb               xba                                      cycles: ?
+
+0xc8b5: 65 bd            adc 0xbd                                 cycles: ?
+
+0xc8b7: 85 c9            sta 0xc9                                 cycles: ?
+
+
+  lda R_T1+2
+0xc8b9: a5 c2            lda 0xc2                                 cycles: ?
+
+  adc R_S0+2
+0xc8bb: 65 ba            adc 0xba                                 cycles: ?
+
+  xba
+0xc8bd: eb               xba                                      cycles: ?
+
+  lda R_T1+3
+0xc8be: a5 c3            lda 0xc3                                 cycles: ?
+
+  adc R_S0+3
+0xc8c0: 65 bb            adc 0xbb                                 cycles: ?
+
+  clc
+0xc8c2: 18               clc                                      cycles: ?
+
+  LAST_8(R_MAJ+2, R_A+2)0xc8c3: eb               xba                                      cycles: ?
+
+0xc8c4: 65 be            adc 0xbe                                 cycles: ?
+
+0xc8c6: 85 ca            sta 0xca                                 cycles: ?
+
+0xc8c8: eb               xba                                      cycles: ?
+
+0xc8c9: 65 bf            adc 0xbf                                 cycles: ?
+
+0xc8cb: 85 cb            sta 0xcb                                 cycles: ?
+
+
+  rep #0x20
+0xc8cd: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0xc8cf: 60               rts                                      cycles: ?
+
+
+empty_8:
+  sep #0x20
+0xc8d0: e2 20            sep #0x20                                cycles: ?
+
+  rep #0x20
+0xc8d2: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0xc8d4: 60               rts                                      cycles: ?
+
+
+;; The low half of T1 ends in X, the high half in A.
+.macro HIGH_16(c1, c2, c3)
+  adc R_W
+  sta R_T1
+  tax
+  lda R_H+2
+  adc R_S1+2
+  c1
+  adc R_CH+2
+  c2
+  adc R_K+2
+  c3
+  adc R_W+2
+  sta R_T1+2
+.endm
+
+add_16:
+  clc
+0xc8d5: 18               clc                                      cycles: ?
+
+  clv
+0xc8d6: b8               clv                                      cycles: ?
+
+  XFE                    ; E8 = 0: A has 16 bits
+  clc
+0xc8d9: 18               clc                                      cycles: ?
+
+  lda R_H
+0xc8da: a5 a0            lda 0xa0                                 cycles: ?
+
+  adc R_S1
+0xc8dc: 65 a4            adc 0xa4                                 cycles: ?
+
+  bcc w_1_0
+0xc8de: 90 21            bcc 0xc901 (offset=33)                   cycles: ?
+
+  clc
+0xc8e0: 18               clc                                      cycles: ?
+
+  adc R_CH
+0xc8e1: 65 a8            adc 0xa8                                 cycles: ?
+
+  bcc w_2_1
+0xc8e3: 90 21            bcc 0xc906 (offset=33)                   cycles: ?
+
+  clc
+0xc8e5: 18               clc                                      cycles: ?
+
+  adc R_K
+0xc8e6: 65 ac            adc 0xac                                 cycles: ?
+
+  bcc w_3_2
+0xc8e8: 90 21            bcc 0xc90b (offset=33)                   cycles: ?
+
+  clc
+0xc8ea: 18               clc                                      cycles: ?
+
+  HIGH_16(sec, sec, sec)0xc8eb: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc8ed: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc8ef: aa               tax                                      cycles: ?
+
+0xc8f0: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc8f2: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc8f4: 38               sec                                      cycles: ?
+
+0xc8f5: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc8f7: 38               sec                                      cycles: ?
+
+0xc8f8: 65 ae            adc 0xae                                 cycles: ?
+
+0xc8fa: 38               sec                                      cycles: ?
+
+0xc8fb: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc8fd: 85 c2            sta 0xc2                                 cycles: ?
+
+
+  bra w_sum
+0xc8ff: 80 4f            bra 0xc950 (offset=79)                   cycles: ?
+
+w_1_0:
+  adc R_CH
+0xc901: 65 a8            adc 0xa8                                 cycles: ?
+
+  bcc w_2_0
+0xc903: 90 32            bcc 0xc937 (offset=50)                   cycles: ?
+
+  clc
+0xc905: 18               clc                                      cycles: ?
+
+w_2_1:
+  adc R_K
+0xc906: 65 ac            adc 0xac                                 cycles: ?
+
+  bcc w_3_1
+0xc908: 90 32            bcc 0xc93c (offset=50)                   cycles: ?
+
+  clc
+0xc90a: 18               clc                                      cycles: ?
+
+w_3_2:
+  HIGH_16(sec, sec, clc)0xc90b: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc90d: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc90f: aa               tax                                      cycles: ?
+
+0xc910: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc912: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc914: 38               sec                                      cycles: ?
+
+0xc915: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc917: 38               sec                                      cycles: ?
+
+0xc918: 65 ae            adc 0xae                                 cycles: ?
+
+0xc91a: 18               clc                                      cycles: ?
+
+0xc91b: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc91d: 85 c2            sta 0xc2                                 cycles: ?
+
+
+  bra w_sum
+0xc91f: 80 2f            bra 0xc950 (offset=47)                   cycles: ?
+
+w_3_0:
+  HIGH_16(clc, clc, clc)0xc921: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc923: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc925: aa               tax                                      cycles: ?
+
+0xc926: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc928: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc92a: 18               clc                                      cycles: ?
+
+0xc92b: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc92d: 18               clc                                      cycles: ?
+
+0xc92e: 65 ae            adc 0xae                                 cycles: ?
+
+0xc930: 18               clc                                      cycles: ?
+
+0xc931: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc933: 85 c2            sta 0xc2                                 cycles: ?
+
+
+  bra w_sum
+0xc935: 80 19            bra 0xc950 (offset=25)                   cycles: ?
+
+w_2_0:
+  adc R_K
+0xc937: 65 ac            adc 0xac                                 cycles: ?
+
+  bcc w_3_0
+0xc939: 90 e6            bcc 0xc921 (offset=-26)                  cycles: ?
+
+  clc
+0xc93b: 18               clc                                      cycles: ?
+
+w_3_1:
+  HIGH_16(sec, clc, clc)0xc93c: 65 b0            adc 0xb0                                 cycles: ?
+
+0xc93e: 85 c0            sta 0xc0                                 cycles: ?
+
+0xc940: aa               tax                                      cycles: ?
+
+0xc941: a5 a2            lda 0xa2                                 cycles: ?
+
+0xc943: 65 a6            adc 0xa6                                 cycles: ?
+
+0xc945: 38               sec                                      cycles: ?
+
+0xc946: 65 aa            adc 0xaa                                 cycles: ?
+
+0xc948: 18               clc                                      cycles: ?
+
+0xc949: 65 ae            adc 0xae                                 cycles: ?
+
+0xc94b: 18               clc                                      cycles: ?
+
+0xc94c: 65 b2            adc 0xb2                                 cycles: ?
+
+0xc94e: 85 c2            sta 0xc2                                 cycles: ?
+
+
+w_sum:                   ; E = D + T1
+  tay
+0xc950: a8               tay                                      cycles: ?
+
+  txa
+0xc951: 8a               txa                                      cycles: ?
+
+  clc
+0xc952: 18               clc                                      cycles: ?
+
+  adc R_D
+0xc953: 65 b4            adc 0xb4                                 cycles: ?
+
+  sta R_E
+0xc955: 85 c4            sta 0xc4                                 cycles: ?
+
+  tya
+0xc957: 98               tya                                      cycles: ?
+
+  adc R_D+2
+0xc958: 65 b6            adc 0xb6                                 cycles: ?
+
+  sta R_E+2
+0xc95a: 85 c6            sta 0xc6                                 cycles: ?
+
+  txa                    ; A = T1 + S0 + maj
+0xc95c: 8a               txa                                      cycles: ?
+
+  clc
+0xc95d: 18               clc                                      cycles: ?
+
+  adc R_S0
+0xc95e: 65 b8            adc 0xb8                                 cycles: ?
+
+  bcc w_a_0
+0xc960: 90 12            bcc 0xc974 (offset=18)                   cycles: ?
+
+  clc
+0xc962: 18               clc                                      cycles: ?
+
+  adc R_MAJ
+0xc963: 65 bc            adc 0xbc                                 cycles: ?
+
+  sta R_A
+0xc965: 85 c8            sta 0xc8                                 cycles: ?
+
+  tya
+0xc967: 98               tya                                      cycles: ?
+
+  adc R_S0+2
+0xc968: 65 ba            adc 0xba                                 cycles: ?
+
+  sec
+0xc96a: 38               sec                                      cycles: ?
+
+  adc R_MAJ+2
+0xc96b: 65 be            adc 0xbe                                 cycles: ?
+
+  sta R_A+2
+0xc96d: 85 ca            sta 0xca                                 cycles: ?
+
+  sec
+0xc96f: 38               sec                                      cycles: ?
+
+  clv
+0xc970: b8               clv                                      cycles: ?
+
+  XFE
+  rts
+0xc973: 60               rts                                      cycles: ?
+
+w_a_0:
+  adc R_MAJ
+0xc974: 65 bc            adc 0xbc                                 cycles: ?
+
+  sta R_A
+0xc976: 85 c8            sta 0xc8                                 cycles: ?
+
+  tya
+0xc978: 98               tya                                      cycles: ?
+
+  adc R_S0+2
+0xc979: 65 ba            adc 0xba                                 cycles: ?
+
+  clc
+0xc97b: 18               clc                                      cycles: ?
+
+  adc R_MAJ+2
+0xc97c: 65 be            adc 0xbe                                 cycles: ?
+
+  sta R_A+2
+0xc97e: 85 ca            sta 0xca                                 cycles: ?
+
+  sec
+0xc980: 38               sec                                      cycles: ?
+
+  clv
+0xc981: b8               clv                                      cycles: ?
+
+  XFE
+  rts
+0xc984: 60               rts                                      cycles: ?
+
+
+empty_16:
+  clc
+0xc985: 18               clc                                      cycles: ?
+
+  clv
+0xc986: b8               clv                                      cycles: ?
+
+  XFE
+  sec
+0xc989: 38               sec                                      cycles: ?
+
+  clv
+0xc98a: b8               clv                                      cycles: ?
+
+  XFE
+  rts
+0xc98d: 60               rts                                      cycles: ?
+
+
+add_32:                  ; each sum stays in A
+  lda R_H
+0xc98e: a5 a0            lda 0xa0                                 cycles: ?
+
+  clc
+0xc990: 18               clc                                      cycles: ?
+
+  adc R_S1
+0xc991: 65 a4            adc 0xa4                                 cycles: ?
+
+  clc
+0xc993: 18               clc                                      cycles: ?
+
+  adc R_CH
+0xc994: 65 a8            adc 0xa8                                 cycles: ?
+
+  clc
+0xc996: 18               clc                                      cycles: ?
+
+  adc R_K
+0xc997: 65 ac            adc 0xac                                 cycles: ?
+
+  clc
+0xc999: 18               clc                                      cycles: ?
+
+  adc R_W
+0xc99a: 65 b0            adc 0xb0                                 cycles: ?
+
+  sta R_T1
+0xc99c: 85 c0            sta 0xc0                                 cycles: ?
+
+  tay
+0xc99e: a8               tay                                      cycles: ?
+
+  clc
+0xc99f: 18               clc                                      cycles: ?
+
+  adc R_D
+0xc9a0: 65 b4            adc 0xb4                                 cycles: ?
+
+  sta R_E
+0xc9a2: 85 c4            sta 0xc4                                 cycles: ?
+
+  tya
+0xc9a4: 98               tya                                      cycles: ?
+
+  clc
+0xc9a5: 18               clc                                      cycles: ?
+
+  adc R_S0
+0xc9a6: 65 b8            adc 0xb8                                 cycles: ?
+
+  clc
+0xc9a8: 18               clc                                      cycles: ?
+
+  adc R_MAJ
+0xc9a9: 65 bc            adc 0xbc                                 cycles: ?
+
+  sta R_A
+0xc9ab: 85 c8            sta 0xc8                                 cycles: ?
+
+empty_32:
+  rts
+0xc9ad: 60               rts                                      cycles: ?
+
+
+compare_lanes:
+  ldx.l #round_words
+0xc9ae: a2 43 c1 00 00   ldx #0xc143                              cycles: ?
+
+  ldy.l #R_H
+0xc9b3: a0 a0 00 00 00   ldy #0x00a0                              cycles: ?
+
+  jsr copy_32
+0xc9b8: 20 08 c6         jsr 0xc608                               cycles: ?
+
+  ldx.l #0
+0xc9bb: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+lane:
+  jsr measure_start
+0xc9c0: 20 76 c6         jsr 0xc676                               cycles: ?
+
+lane_work:
+  lda lanes_table,x
+0xc9c3: bd 27 c4         lda 0xc427,x                             cycles: ?
+
+  and.l #0xffff
+0xc9c6: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  sta JOB
+0xc9cb: 8d 0c 02         sta 0x020c                               cycles: ?
+
+  phx                    ; the jobs change X
+0xc9ce: da               phx                                      cycles: ?
+
+  jsr time_job
+0xc9cf: 20 52 c6         jsr 0xc652                               cycles: ?
+
+  plx
+0xc9d2: fa               plx                                      cycles: ?
+
+  clc
+0xc9d3: 18               clc                                      cycles: ?
+
+  adc WORK
+0xc9d4: 65 70            adc 0x70                                 cycles: ?
+
+  sta WORK
+0xc9d6: 85 70            sta 0x70                                 cycles: ?
+
+  dec COUNT
+0xc9d8: c6 6c            dec 0x6c                                 cycles: ?
+
+  bne lane_work
+0xc9da: d0 e7            bne 0xc9c3 (offset=-25)                  cycles: ?
+
+  lda.l #CLOCK_TURN
+0xc9dc: a9 17 00 00 00   lda #0x0017                              cycles: ?
+
+  sta COUNT
+0xc9e1: 85 6c            sta 0x6c                                 cycles: ?
+
+lane_empty:
+  lda lanes_table+2,x
+0xc9e3: bd 29 c4         lda 0xc429,x                             cycles: ?
+
+  and.l #0xffff
+0xc9e6: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  sta JOB
+0xc9eb: 8d 0c 02         sta 0x020c                               cycles: ?
+
+  jsr time_job
+0xc9ee: 20 52 c6         jsr 0xc652                               cycles: ?
+
+  clc
+0xc9f1: 18               clc                                      cycles: ?
+
+  adc EMPTY
+0xc9f2: 65 74            adc 0x74                                 cycles: ?
+
+  sta EMPTY
+0xc9f4: 85 74            sta 0x74                                 cycles: ?
+
+  dec COUNT
+0xc9f6: c6 6c            dec 0x6c                                 cycles: ?
+
+  bne lane_empty
+0xc9f8: d0 e9            bne 0xc9e3 (offset=-23)                  cycles: ?
+
+  jsr measure_end
+0xc9fa: 20 9c c6         jsr 0xc69c                               cycles: ?
+
+  bne lane
+0xc9fd: d0 c1            bne 0xc9c0 (offset=-63)                  cycles: ?
+
+  lda EMPTY
+0xc9ff: a5 74            lda 0x74                                 cycles: ?
+
+  sec
+0xca01: 38               sec                                      cycles: ?
+
+  sbc WORK
+0xca02: e5 70            sbc 0x70                                 cycles: ?
+
+  sta LANES,x
+0xca04: 95 84            sta 0x84,x                               cycles: ?
+
+  inx
+0xca06: e8               inx                                      cycles: ?
+
+  inx
+0xca07: e8               inx                                      cycles: ?
+
+  inx
+0xca08: e8               inx                                      cycles: ?
+
+  inx
+0xca09: e8               inx                                      cycles: ?
+
+  cpx.l #12
+0xca0a: e0 0c 00 00 00   cpx #0x000c                              cycles: ?
+
+  bne lane
+0xca0f: d0 af            bne 0xc9c0 (offset=-81)                  cycles: ?
+
+  rts
+0xca11: 60               rts                                      cycles: ?
+
+
+;; Print the table. Its first line writes over the line "Type a line".
+print_lanes:
+  lda.l #1
+0xca12: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta TABLE
+0xca17: 85 28            sta 0x28                                 cycles: ?
+
+  jsr compare_lanes
+0xca19: 20 ae c9         jsr 0xc9ae                               cycles: ?
+
+  PRINT(table_text)0xca1c: a2 4e c3 00 00   ldx #0xc34e                              cycles: ?
+
+0xca21: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  ldx.l #0
+0xca24: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+print_lane:
+  phx
+0xca29: da               phx                                      cycles: ?
+
+  txa
+0xca2a: 8a               txa                                      cycles: ?
+
+  lsr
+0xca2b: 4a               lsr                                      cycles: ?
+
+  tax
+0xca2c: aa               tax                                      cycles: ?
+
+  lda lanes_texts,x
+0xca2d: bd 33 c4         lda 0xc433,x                             cycles: ?
+
+  and.l #0xffff
+0xca30: 29 ff ff 00 00   and #0xffff                              cycles: ?
+
+  tax
+0xca35: aa               tax                                      cycles: ?
+
+  jsr print_text
+0xca36: 20 39 ce         jsr 0xce39                               cycles: ?
+
+  lda 1,s
+0xca39: a3 01            lda 0x01,s                               cycles: ?
+
+  tax
+0xca3b: aa               tax                                      cycles: ?
+
+  lda LANES,x
+0xca3c: b5 84            lda 0x84,x                               cycles: ?
+
+  ldx.l #4
+0xca3e: a2 04 00 00 00   ldx #0x0004                              cycles: ?
+
+  jsr print_number
+0xca43: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(clocks_text)0xca46: a2 a7 c3 00 00   ldx #0xc3a7                              cycles: ?
+
+0xca4b: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  ;; Speed x 100 = 100 x clocks of the first lane / clocks of this lane, rounded
+  lda LANES              ; x 100
+0xca4e: a5 84            lda 0x84                                 cycles: ?
+
+  asl
+0xca50: 0a               asl                                      cycles: ?
+
+  asl
+0xca51: 0a               asl                                      cycles: ?
+
+  sta NUM
+0xca52: 85 48            sta 0x48                                 cycles: ?
+
+  asl
+0xca54: 0a               asl                                      cycles: ?
+
+  asl
+0xca55: 0a               asl                                      cycles: ?
+
+  asl
+0xca56: 0a               asl                                      cycles: ?
+
+  sta BCD
+0xca57: 85 4c            sta 0x4c                                 cycles: ?
+
+  asl
+0xca59: 0a               asl                                      cycles: ?
+
+  clc
+0xca5a: 18               clc                                      cycles: ?
+
+  adc BCD
+0xca5b: 65 4c            adc 0x4c                                 cycles: ?
+
+  adc NUM
+0xca5d: 65 48            adc 0x48                                 cycles: ?
+
+  sta NUM
+0xca5f: 85 48            sta 0x48                                 cycles: ?
+
+  lda 1,s
+0xca61: a3 01            lda 0x01,s                               cycles: ?
+
+  tax
+0xca63: aa               tax                                      cycles: ?
+
+  lda LANES,x
+0xca64: b5 84            lda 0x84,x                               cycles: ?
+
+  jsr divide
+0xca66: 20 93 ca         jsr 0xca93                               cycles: ?
+
+  lda.l #2
+0xca69: a9 02 00 00 00   lda #0x0002                              cycles: ?
+
+  sta DOT
+0xca6e: 85 54            sta 0x54                                 cycles: ?
+
+  tya
+0xca70: 98               tya                                      cycles: ?
+
+  ldx.l #3
+0xca71: a2 03 00 00 00   ldx #0x0003                              cycles: ?
+
+  jsr print_number
+0xca76: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(times_text)0xca79: a2 b7 c3 00 00   ldx #0xc3b7                              cycles: ?
+
+0xca7e: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  plx
+0xca81: fa               plx                                      cycles: ?
+
+  inx
+0xca82: e8               inx                                      cycles: ?
+
+  inx
+0xca83: e8               inx                                      cycles: ?
+
+  inx
+0xca84: e8               inx                                      cycles: ?
+
+  inx
+0xca85: e8               inx                                      cycles: ?
+
+  cpx.l #12
+0xca86: e0 0c 00 00 00   cpx #0x000c                              cycles: ?
+
+  beq lanes_end
+0xca8b: f0 03            beq 0xca90 (offset=3)                    cycles: ?
+
+  jmp print_lane
+0xca8d: 4c 29 ca         jmp 0xca29                               cycles: ?
+
+lanes_end:
+  jmp prompt
+0xca90: 4c 45 cc         jmp 0xcc45                               cycles: ?
+
+
+;; Y = NUM / A, rounded
+divide:
+  sta BCD
+0xca93: 85 4c            sta 0x4c                                 cycles: ?
+
+  lsr
+0xca95: 4a               lsr                                      cycles: ?
+
+  clc
+0xca96: 18               clc                                      cycles: ?
+
+  adc NUM
+0xca97: 65 48            adc 0x48                                 cycles: ?
+
+  ldy.l #-1
+0xca99: a0 ff ff ff ff   ldy #0xffff                              cycles: ?
+
+divide_step:
+  iny
+0xca9e: c8               iny                                      cycles: ?
+
+  sec
+0xca9f: 38               sec                                      cycles: ?
+
+  sbc BCD
+0xcaa0: e5 4c            sbc 0x4c                                 cycles: ?
+
+  bcs divide_step
+0xcaa2: b0 fa            bcs 0xca9e (offset=-6)                   cycles: ?
+
+  rts
+0xcaa4: 60               rts                                      cycles: ?
+
+
+;; ---- The line ----
+
+;; A key. A has 8 bits, X and Y have 32.
+key:
+  ldx KEY
+0xcaa5: a6 1c            ldx 0x1c                                 cycles: ?
+
+  sta KEY
+0xcaa7: 85 1c            sta 0x1c                                 cycles: ?
+
+  cmp.b #13
+0xcaa9: c9 0d            cmp #0x000d                              cycles: ?
+
+  beq key_enter
+0xcaab: f0 0b            beq 0xcab8 (offset=11)                   cycles: ?
+
+  cmp.b #10
+0xcaad: c9 0a            cmp #0x000a                              cycles: ?
+
+  bne not_lf
+0xcaaf: d0 0f            bne 0xcac0 (offset=15)                   cycles: ?
+
+  cpx.l #13              ; CR LF is one ENTER
+0xcab1: e0 0d 00 00 00   cpx #0x000d                              cycles: ?
+
+  beq key_end
+0xcab6: f0 07            beq 0xcabf (offset=7)                    cycles: ?
+
+key_enter:
+  rep #0x20
+0xcab8: c2 20            rep #0x20                                cycles: ?
+
+  jsr enter
+0xcaba: 20 38 cb         jsr 0xcb38                               cycles: ?
+
+  sep #0x20
+0xcabd: e2 20            sep #0x20                                cycles: ?
+
+key_end:
+  rts
+0xcabf: 60               rts                                      cycles: ?
+
+not_lf:
+  cmp.b #8
+0xcac0: c9 08            cmp #0x0008                              cycles: ?
+
+  beq key_back
+0xcac2: f0 23            beq 0xcae7 (offset=35)                   cycles: ?
+
+  cmp.b #127
+0xcac4: c9 7f            cmp #0x007f                              cycles: ?
+
+  beq key_back
+0xcac6: f0 1f            beq 0xcae7 (offset=31)                   cycles: ?
+
+  bcs key_end
+0xcac8: b0 f5            bcs 0xcabf (offset=-11)                  cycles: ?
+
+  cmp.b #32
+0xcaca: c9 20            cmp #0x0020                              cycles: ?
+
+  bcc key_end
+0xcacc: 90 f1            bcc 0xcabf (offset=-15)                  cycles: ?
+
+add_letter:
+  ldx POS
+0xcace: a6 10            ldx 0x10                                 cycles: ?
+
+  cpx.l #TOP-MAXIMUM
+0xcad0: e0 08 06 00 00   cpx #0x0608                              cycles: ?
+
+  beq key_end            ; the line is full
+0xcad5: f0 e8            beq 0xcabf (offset=-24)                  cycles: ?
+
+  sta 0,x
+0xcad7: 95 00            sta 0x00,x                               cycles: ?
+
+  dex
+0xcad9: ca               dex                                      cycles: ?
+
+  stx POS
+0xcada: 86 10            stx 0x10                                 cycles: ?
+
+  jsr putc
+0xcadc: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  ldx.l #1
+0xcadf: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  stx DIRTY
+0xcae4: 86 14            stx 0x14                                 cycles: ?
+
+  rts
+0xcae6: 60               rts                                      cycles: ?
+
+
+key_back:
+  ldx POS
+0xcae7: a6 10            ldx 0x10                                 cycles: ?
+
+  cpx.l #TOP
+0xcae9: e0 bf 06 00 00   cpx #0x06bf                              cycles: ?
+
+  beq key_end
+0xcaee: f0 cf            beq 0xcabf (offset=-49)                  cycles: ?
+
+  inx
+0xcaf0: e8               inx                                      cycles: ?
+
+  stx POS
+0xcaf1: 86 10            stx 0x10                                 cycles: ?
+
+  ldy.l #1
+0xcaf3: a0 01 00 00 00   ldy #0x0001                              cycles: ?
+
+  sty DIRTY
+0xcaf8: 84 14            sty 0x14                                 cycles: ?
+
+  ;; The screen has 78 letters in a line, and BACKSPACE does not go to the line above. At its start
+  ;; write the line again.
+  cpx.l #TOP-78+PROMPT_SIZE
+0xcafa: e0 86 06 00 00   cpx #0x0686                              cycles: ?
+
+  beq write_again
+0xcaff: f0 16            beq 0xcb17 (offset=22)                   cycles: ?
+
+  cpx.l #TOP-156+PROMPT_SIZE
+0xcb01: e0 38 06 00 00   cpx #0x0638                              cycles: ?
+
+  beq write_again
+0xcb06: f0 0f            beq 0xcb17 (offset=15)                   cycles: ?
+
+  lda.b #8
+0xcb08: a9 08            lda #0x0108                              cycles: ?
+
+  jsr putc
+0xcb0a: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  lda.b #32
+0xcb0d: a9 20            lda #0x0120                              cycles: ?
+
+  jsr putc
+0xcb0f: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  lda.b #8
+0xcb12: a9 08            lda #0x0108                              cycles: ?
+
+  jmp putc
+0xcb14: 4c 19 ce         jmp 0xce19                               cycles: ?
+
+write_again:
+  rep #0x20
+0xcb17: c2 20            rep #0x20                                cycles: ?
+
+  jsr prompt
+0xcb19: 20 45 cc         jsr 0xcc45                               cycles: ?
+
+  jsr write_line
+0xcb1c: 20 22 cb         jsr 0xcb22                               cycles: ?
+
+  sep #0x20
+0xcb1f: e2 20            sep #0x20                                cycles: ?
+
+  rts
+0xcb21: 60               rts                                      cycles: ?
+
+
+;; Send the letters of the line. 32 bit A
+write_line:
+  ldx.l #TOP
+0xcb22: a2 bf 06 00 00   ldx #0x06bf                              cycles: ?
+
+write_letter:
+  cpx POS
+0xcb27: e4 10            cpx 0x10                                 cycles: ?
+
+  beq write_end
+0xcb29: f0 0c            beq 0xcb37 (offset=12)                   cycles: ?
+
+  sep #0x20
+0xcb2b: e2 20            sep #0x20                                cycles: ?
+
+  lda 0,x
+0xcb2d: b5 00            lda 0x00,x                               cycles: ?
+
+  jsr putc
+0xcb2f: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  rep #0x20
+0xcb32: c2 20            rep #0x20                                cycles: ?
+
+  dex
+0xcb34: ca               dex                                      cycles: ?
+
+  bra write_letter
+0xcb35: 80 f0            bra 0xcb27 (offset=-16)                  cycles: ?
+
+write_end:
+  rts
+0xcb37: 60               rts                                      cycles: ?
+
+
+;; ENTER: print the result. 32 bit A
+enter:
+  lda DIRTY
+0xcb38: a5 14            lda 0x14                                 cycles: ?
+
+  ora FRESH
+0xcb3a: 05 18            ora 0x18                                 cycles: ?
+
+  beq have_hash
+0xcb3c: f0 03            beq 0xcb41 (offset=3)                    cycles: ?
+
+  jsr update
+0xcb3e: 20 9f cc         jsr 0xcc9f                               cycles: ?
+
+have_hash:
+  PRINT(new_line)0xcb41: a2 46 c2 00 00   ldx #0xc246                              cycles: ?
+
+0xcb46: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  ldx.l #0
+0xcb49: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+print_word:
+  phx
+0xcb4e: da               phx                                      cycles: ?
+
+  lda HASH,x
+0xcb4f: bd 20 02         lda 0x0220,x                             cycles: ?
+
+  jsr print_hex
+0xcb52: 20 48 ce         jsr 0xce48                               cycles: ?
+
+  sep #0x20
+0xcb55: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #32
+0xcb57: a9 20            lda #0x0120                              cycles: ?
+
+  jsr putc
+0xcb59: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  rep #0x20
+0xcb5c: c2 20            rep #0x20                                cycles: ?
+
+  plx
+0xcb5e: fa               plx                                      cycles: ?
+
+  inx
+0xcb5f: e8               inx                                      cycles: ?
+
+  inx
+0xcb60: e8               inx                                      cycles: ?
+
+  inx
+0xcb61: e8               inx                                      cycles: ?
+
+  inx
+0xcb62: e8               inx                                      cycles: ?
+
+  cpx.l #32
+0xcb63: e0 20 00 00 00   cpx #0x0020                              cycles: ?
+
+  bne print_word
+0xcb68: d0 e4            bne 0xcb4e (offset=-28)                  cycles: ?
+
+  PRINT(length_text)0xcb6a: a2 49 c2 00 00   ldx #0xc249                              cycles: ?
+
+0xcb6f: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  lda LENGTH
+0xcb72: a5 30            lda 0x30                                 cycles: ?
+
+  ldx.l #1
+0xcb74: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  jsr print_number
+0xcb79: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(blocks_text)0xcb7c: a2 53 c2 00 00   ldx #0xc253                              cycles: ?
+
+0xcb81: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  lda BLOCKS
+0xcb84: a5 2c            lda 0x2c                                 cycles: ?
+
+  ldx.l #1
+0xcb86: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  jsr print_number
+0xcb8b: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(block_text)0xcb8e: a2 6a c2 00 00   ldx #0xc26a                              cycles: ?
+
+0xcb93: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  lda CLOCKS
+0xcb96: a5 44            lda 0x44                                 cycles: ?
+
+  ldx.l #1
+0xcb98: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  jsr print_number
+0xcb9d: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(time_text)0xcba0: a2 78 c2 00 00   ldx #0xc278                              cycles: ?
+
+0xcba5: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  lda CLOCKS             ; 270 clocks are 1/100 ms
+0xcba8: a5 44            lda 0x44                                 cycles: ?
+
+  sta NUM
+0xcbaa: 85 48            sta 0x48                                 cycles: ?
+
+  lda.l #270
+0xcbac: a9 0e 01 00 00   lda #0x010e                              cycles: ?
+
+  jsr divide
+0xcbb1: 20 93 ca         jsr 0xca93                               cycles: ?
+
+  lda.l #2
+0xcbb4: a9 02 00 00 00   lda #0x0002                              cycles: ?
+
+  sta DOT
+0xcbb9: 85 54            sta 0x54                                 cycles: ?
+
+  tya
+0xcbbb: 98               tya                                      cycles: ?
+
+  ldx.l #1
+0xcbbc: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  jsr print_number
+0xcbc1: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(ms_text)0xcbc4: a2 82 c2 00 00   ldx #0xc282                              cycles: ?
+
+0xcbc9: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  ldx.l #PRINTED
+0xcbcc: a2 60 02 00 00   ldx #0x0260                              cycles: ?
+
+  jsr compare
+0xcbd1: 20 0f c6         jsr 0xc60f                               cycles: ?
+
+  pha
+0xcbd4: 48               pha                                      cycles: ?
+
+  ldx.l #HASH
+0xcbd5: a2 20 02 00 00   ldx #0x0220                              cycles: ?
+
+  ldy.l #PRINTED
+0xcbda: a0 60 02 00 00   ldy #0x0260                              cycles: ?
+
+  jsr copy_32
+0xcbdf: 20 08 c6         jsr 0xc608                               cycles: ?
+
+  pla
+0xcbe2: 68               pla                                      cycles: ?
+
+  ldx TABLE              ; 2: this is the first result
+0xcbe3: a6 28            ldx 0x28                                 cycles: ?
+
+  cpx.l #2
+0xcbe5: e0 02 00 00 00   cpx #0x0002                              cycles: ?
+
+  bne print_changed
+0xcbea: d0 1e            bne 0xcc0a (offset=30)                   cycles: ?
+
+  ldx.l #abc_hash
+0xcbec: a2 23 c1 00 00   ldx #0xc123                              cycles: ?
+
+  jsr compare
+0xcbf1: 20 0f c6         jsr 0xc60f                               cycles: ?
+
+  bne abc_wrong
+0xcbf4: d0 0a            bne 0xcc00 (offset=10)                   cycles: ?
+
+  PRINT(abc_good_text)0xcbf6: a2 c4 c2 00 00   ldx #0xc2c4                              cycles: ?
+
+0xcbfb: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  bra changed_end
+0xcbfe: 80 1a            bra 0xcc1a (offset=26)                   cycles: ?
+
+abc_wrong:
+  PRINT(abc_wrong_text)0xcc00: a2 fa c2 00 00   ldx #0xc2fa                              cycles: ?
+
+0xcc05: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  bra changed_end
+0xcc08: 80 10            bra 0xcc1a (offset=16)                   cycles: ?
+
+print_changed:
+  ldx.l #1
+0xcc0a: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  jsr print_number
+0xcc0f: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(changed_text)0xcc12: a2 92 c2 00 00   ldx #0xc292                              cycles: ?
+
+0xcc17: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+changed_end:
+  stz TABLE
+0xcc1a: 64 28            stz 0x28                                 cycles: ?
+
+  lda POS
+0xcc1c: a5 10            lda 0x10                                 cycles: ?
+
+  cmp.l #TOP
+0xcc1e: c9 bf 06 00 00   cmp #0x06bf                              cycles: ?
+
+  beq no_copy            ; S1 uses the last line that is not empty
+0xcc23: f0 12            beq 0xcc37 (offset=18)                   cycles: ?
+
+  sta LAST
+0xcc25: 85 38            sta 0x38                                 cycles: ?
+
+  ldx.l #LINE
+0xcc27: a2 00 06 00 00   ldx #0x0600                              cycles: ?
+
+  ldy.l #COPY
+0xcc2c: a0 00 07 00 00   ldy #0x0700                              cycles: ?
+
+  lda.l #191
+0xcc31: a9 bf 00 00 00   lda #0x00bf                              cycles: ?
+
+  .db 0x54
+no_copy:
+  lda.l #TOP
+0xcc37: a9 bf 06 00 00   lda #0x06bf                              cycles: ?
+
+  sta POS
+0xcc3c: 85 10            sta 0x10                                 cycles: ?
+
+  lda.l #1
+0xcc3e: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta FRESH
+0xcc43: 85 18            sta 0x18                                 cycles: ?
+
+prompt:
+  PRINT(prompt_text)0xcc45: a2 36 c3 00 00   ldx #0xc336                              cycles: ?
+
+0xcc4a: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  rts
+0xcc4d: 60               rts                                      cycles: ?
+
+
+;; S1: the next letter in the last place. 32 bit A
+next_letter:
+  lda POS
+0xcc4e: a5 10            lda 0x10                                 cycles: ?
+
+  cmp.l #TOP
+0xcc50: c9 bf 06 00 00   cmp #0x06bf                              cycles: ?
+
+  bne change_open
+0xcc55: d0 1d            bne 0xcc74 (offset=29)                   cycles: ?
+
+  ldx.l #COPY            ; no line is open: do it with the last line, and print the result
+0xcc57: a2 00 07 00 00   ldx #0x0700                              cycles: ?
+
+  ldy.l #LINE
+0xcc5c: a0 00 06 00 00   ldy #0x0600                              cycles: ?
+
+  lda.l #191
+0xcc61: a9 bf 00 00 00   lda #0x00bf                              cycles: ?
+
+  .db 0x54
+  lda LAST
+0xcc67: a5 38            lda 0x38                                 cycles: ?
+
+  sta POS
+0xcc69: 85 10            sta 0x10                                 cycles: ?
+
+  jsr change_letter
+0xcc6b: 20 86 cc         jsr 0xcc86                               cycles: ?
+
+  jsr write_line
+0xcc6e: 20 22 cb         jsr 0xcb22                               cycles: ?
+
+  jmp enter
+0xcc71: 4c 38 cb         jmp 0xcb38                               cycles: ?
+
+change_open:
+  jsr change_letter
+0xcc74: 20 86 cc         jsr 0xcc86                               cycles: ?
+
+  sep #0x20
+0xcc77: e2 20            sep #0x20                                cycles: ?
+
+  pha
+0xcc79: 48               pha                                      cycles: ?
+
+  lda.b #8
+0xcc7a: a9 08            lda #0x0108                              cycles: ?
+
+  jsr putc
+0xcc7c: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  pla
+0xcc7f: 68               pla                                      cycles: ?
+
+  jsr putc
+0xcc80: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  rep #0x20
+0xcc83: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0xcc85: 60               rts                                      cycles: ?
+
+change_letter:
+  lda.l #1
+0xcc86: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta DIRTY
+0xcc8b: 85 14            sta 0x14                                 cycles: ?
+
+  ldx POS
+0xcc8d: a6 10            ldx 0x10                                 cycles: ?
+
+  sep #0x20
+0xcc8f: e2 20            sep #0x20                                cycles: ?
+
+  lda 1,x
+0xcc91: b5 01            lda 0x01,x                               cycles: ?
+
+  inc
+0xcc93: 1a               inc                                      cycles: ?
+
+  cmp.b #127
+0xcc94: c9 7f            cmp #0x007f                              cycles: ?
+
+  bcc letter_good
+0xcc96: 90 02            bcc 0xcc9a (offset=2)                    cycles: ?
+
+  lda.b #32
+0xcc98: a9 20            lda #0x0020                              cycles: ?
+
+letter_good:
+  sta 1,x
+0xcc9a: 95 01            sta 0x01,x                               cycles: ?
+
+  rep #0x20
+0xcc9c: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0xcc9e: 60               rts                                      cycles: ?
+
+
+;; ---- The two LCDs ----
+
+;; The hash of the line as it is now, and both LCDs. 32 bit A
+update:
+  ldx.l #HASH
+0xcc9f: a2 20 02 00 00   ldx #0x0220                              cycles: ?
+
+  ldy.l #BEFORE
+0xcca4: a0 40 02 00 00   ldy #0x0240                              cycles: ?
+
+  jsr copy_32
+0xcca9: 20 08 c6         jsr 0xc608                               cycles: ?
+
+  jsr hash_line
+0xccac: 20 9b c5         jsr 0xc59b                               cycles: ?
+
+  stz DIRTY
+0xccaf: 64 14            stz 0x14                                 cycles: ?
+
+  stz FRESH
+0xccb1: 64 18            stz 0x18                                 cycles: ?
+
+  ldx.l #BEFORE
+0xccb3: a2 40 02 00 00   ldx #0x0240                              cycles: ?
+
+  jsr compare
+0xccb8: 20 0f c6         jsr 0xc60f                               cycles: ?
+
+  sta CHANGED
+0xccbb: 85 34            sta 0x34                                 cycles: ?
+
+
+  lda.l #1
+0xccbd: a9 01 00 00 00   lda #0x0001                              cycles: ?
+
+  sta LCD
+0xccc2: 85 58            sta 0x58                                 cycles: ?
+
+  sep #0x20
+0xccc4: e2 20            sep #0x20                                cycles: ?
+
+  stz SPI_CS_1
+0xccc6: 9c 11 80         stz 0x8011                               cycles: ?
+
+  rep #0x20
+0xccc9: c2 20            rep #0x20                                cycles: ?
+
+  PRINT(lcd_1)0xcccb: a2 bd c3 00 00   ldx #0xc3bd                              cycles: ?
+
+0xccd0: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  lda LENGTH
+0xccd3: a5 30            lda 0x30                                 cycles: ?
+
+  ldx.l #3
+0xccd5: a2 03 00 00 00   ldx #0x0003                              cycles: ?
+
+  jsr print_number
+0xccda: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(lcd_2)0xccdd: a2 d9 c3 00 00   ldx #0xc3d9                              cycles: ?
+
+0xcce2: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  lda BLOCKS
+0xcce5: a5 2c            lda 0x2c                                 cycles: ?
+
+  ldx.l #1
+0xcce7: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  jsr print_number
+0xccec: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  PRINT(lcd_3)0xccef: a2 e3 c3 00 00   ldx #0xc3e3                              cycles: ?
+
+0xccf4: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  lda CHANGED
+0xccf7: a5 34            lda 0x34                                 cycles: ?
+
+  ldx.l #3
+0xccf9: a2 03 00 00 00   ldx #0x0003                              cycles: ?
+
+  jsr print_number
+0xccfe: 20 70 ce         jsr 0xce70                               cycles: ?
+
+  ldx.l #lcd_4
+0xcd01: a2 f1 c3 00 00   ldx #0xc3f1                              cycles: ?
+
+  lda LENGTH
+0xcd06: a5 30            lda 0x30                                 cycles: ?
+
+  cmp.l #MAXIMUM
+0xcd08: c9 b7 00 00 00   cmp #0x00b7                              cycles: ?
+
+  bne not_full
+0xcd0d: d0 05            bne 0xcd14 (offset=5)                    cycles: ?
+
+  ldx.l #lcd_full
+0xcd0f: a2 0a c4 00 00   ldx #0xc40a                              cycles: ?
+
+not_full:
+  jsr print_text
+0xcd14: 20 39 ce         jsr 0xce39                               cycles: ?
+
+  stz LCD
+0xcd17: 64 58            stz 0x58                                 cycles: ?
+
+  sep #0x20
+0xcd19: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #1
+0xcd1b: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_CS_1
+0xcd1d: 8d 11 80         sta 0x8011                               cycles: ?
+
+
+  ;; The picture. Left: the hash, 16 x 16 bits. Right, top: the hash before. Below: the changes.
+  ldx.l #0
+0xcd20: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_window:
+  lda lcd_window,x
+0xcd25: bd a8 c1         lda 0xc1a8,x                             cycles: ?
+
+  jsr lcd_command
+0xcd28: 20 ff cd         jsr 0xcdff                               cycles: ?
+
+  inx
+0xcd2b: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_window_end-lcd_window
+0xcd2c: e0 06 00 00 00   cpx #0x0006                              cycles: ?
+
+  bne send_window
+0xcd31: d0 f2            bne 0xcd25 (offset=-14)                  cycles: ?
+
+  lda.b #3               ; D/C = 1: pixels
+0xcd33: a9 03            lda #0x0003                              cycles: ?
+
+  sta PORT1
+0xcd35: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  rep #0x20
+0xcd38: c2 20            rep #0x20                                cycles: ?
+
+  stz LINE_Y
+0xcd3a: 64 68            stz 0x68                                 cycles: ?
+
+picture_line:
+  ;; A 32 bit store writes the pixel to 0x8001 and the start bit to 0x8003.
+  lda LINE_Y
+0xcd3c: a5 68            lda 0x68                                 cycles: ?
+
+  lsr
+0xcd3e: 4a               lsr                                      cycles: ?
+
+  lsr
+0xcd3f: 4a               lsr                                      cycles: ?
+
+  ldx.l #HASH
+0xcd40: a2 20 02 00 00   ldx #0x0220                              cycles: ?
+
+  jsr get_bits
+0xcd45: 20 d8 cd         jsr 0xcdd8                               cycles: ?
+
+  lda LINE_Y
+0xcd48: a5 68            lda 0x68                                 cycles: ?
+
+  and.l #3
+0xcd4a: 29 03 00 00 00   and #0x0003                              cycles: ?
+
+  cmp.l #3
+0xcd4f: c9 03 00 00 00   cmp #0x0003                              cycles: ?
+
+  bne left_bits
+0xcd54: d0 09            bne 0xcd5f (offset=9)                    cycles: ?
+
+  lda.l #COLOR_GAP       ; each 4th line is black
+0xcd56: a9 00 00 02 00   lda #0x0000                              cycles: ?
+
+  sta ON
+0xcd5b: 85 60            sta 0x60                                 cycles: ?
+
+  sta OFF
+0xcd5d: 85 64            sta 0x64                                 cycles: ?
+
+left_bits:
+  ldx.l #16
+0xcd5f: a2 10 00 00 00   ldx #0x0010                              cycles: ?
+
+left_bit:
+  asl BITS
+0xcd64: 06 5c            asl 0x5c                                 cycles: ?
+
+  lda OFF
+0xcd66: a5 64            lda 0x64                                 cycles: ?
+
+  bcc left_off
+0xcd68: 90 02            bcc 0xcd6c (offset=2)                    cycles: ?
+
+  lda ON
+0xcd6a: a5 60            lda 0x60                                 cycles: ?
+
+left_off:
+  sta SPI_TX_0
+0xcd6c: 8d 01 80         sta 0x8001                               cycles: ?
+
+  nop
+0xcd6f: ea               nop                                      cycles: ?
+
+  sta SPI_TX_0
+0xcd70: 8d 01 80         sta 0x8001                               cycles: ?
+
+  nop
+0xcd73: ea               nop                                      cycles: ?
+
+  sta SPI_TX_0
+0xcd74: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda.l #COLOR_GAP
+0xcd77: a9 00 00 02 00   lda #0x0000                              cycles: ?
+
+  sta SPI_TX_0
+0xcd7c: 8d 01 80         sta 0x8001                               cycles: ?
+
+  dex
+0xcd7f: ca               dex                                      cycles: ?
+
+  bne left_bit
+0xcd80: d0 e2            bne 0xcd64 (offset=-30)                  cycles: ?
+
+  lda LINE_Y
+0xcd82: a5 68            lda 0x68                                 cycles: ?
+
+  cmp.l #32
+0xcd84: c9 20 00 00 00   cmp #0x0020                              cycles: ?
+
+  bcs picture_changes
+0xcd89: b0 0b            bcs 0xcd96 (offset=11)                   cycles: ?
+
+  lsr
+0xcd8b: 4a               lsr                                      cycles: ?
+
+  ldx.l #BEFORE
+0xcd8c: a2 40 02 00 00   ldx #0x0240                              cycles: ?
+
+  jsr get_bits
+0xcd91: 20 d8 cd         jsr 0xcdd8                               cycles: ?
+
+  bra right_bits
+0xcd94: 80 1c            bra 0xcdb2 (offset=28)                   cycles: ?
+
+picture_changes:
+  sbc.l #32
+0xcd96: e9 20 00 00 00   sbc #0x0020                              cycles: ?
+
+  lsr
+0xcd9b: 4a               lsr                                      cycles: ?
+
+  ldx.l #DIFF
+0xcd9c: a2 80 02 00 00   ldx #0x0280                              cycles: ?
+
+  jsr get_bits
+0xcda1: 20 d8 cd         jsr 0xcdd8                               cycles: ?
+
+  lda.l #COLOR_NEW
+0xcda4: a9 ff 00 02 00   lda #0x00ff                              cycles: ?
+
+  sta ON
+0xcda9: 85 60            sta 0x60                                 cycles: ?
+
+  lda.l #COLOR_SAME
+0xcdab: a9 00 00 02 00   lda #0x0000                              cycles: ?
+
+  sta OFF
+0xcdb0: 85 64            sta 0x64                                 cycles: ?
+
+right_bits:
+  ldx.l #16
+0xcdb2: a2 10 00 00 00   ldx #0x0010                              cycles: ?
+
+right_bit:
+  asl BITS
+0xcdb7: 06 5c            asl 0x5c                                 cycles: ?
+
+  lda OFF
+0xcdb9: a5 64            lda 0x64                                 cycles: ?
+
+  bcc right_off
+0xcdbb: 90 02            bcc 0xcdbf (offset=2)                    cycles: ?
+
+  lda ON
+0xcdbd: a5 60            lda 0x60                                 cycles: ?
+
+right_off:
+  sta SPI_TX_0
+0xcdbf: 8d 01 80         sta 0x8001                               cycles: ?
+
+  nop
+0xcdc2: ea               nop                                      cycles: ?
+
+  sta SPI_TX_0
+0xcdc3: 8d 01 80         sta 0x8001                               cycles: ?
+
+  dex
+0xcdc6: ca               dex                                      cycles: ?
+
+  bne right_bit
+0xcdc7: d0 ee            bne 0xcdb7 (offset=-18)                  cycles: ?
+
+  inc LINE_Y
+0xcdc9: e6 68            inc 0x68                                 cycles: ?
+
+  lda LINE_Y
+0xcdcb: a5 68            lda 0x68                                 cycles: ?
+
+  cmp.l #64
+0xcdcd: c9 40 00 00 00   cmp #0x0040                              cycles: ?
+
+  beq picture_end
+0xcdd2: f0 03            beq 0xcdd7 (offset=3)                    cycles: ?
+
+  jmp picture_line
+0xcdd4: 4c 3c cd         jmp 0xcd3c                               cycles: ?
+
+picture_end:
+  rts
+0xcdd7: 60               rts                                      cycles: ?
+
+
+;; The 16 bits of line A (0 to 15) of the 8 words at X, to the top half of BITS. Also the colors.
+get_bits:
+  stx NUM
+0xcdd8: 86 48            stx 0x48                                 cycles: ?
+
+  sta BITS
+0xcdda: 85 5c            sta 0x5c                                 cycles: ?
+
+  lsr
+0xcddc: 4a               lsr                                      cycles: ?
+
+  asl
+0xcddd: 0a               asl                                      cycles: ?
+
+  asl
+0xcdde: 0a               asl                                      cycles: ?
+
+  tax                    ; 4 x number of the word
+0xcddf: aa               tax                                      cycles: ?
+
+  lda colors,x
+0xcde0: bd 63 c1         lda 0xc163,x                             cycles: ?
+
+  sta ON
+0xcde3: 85 60            sta 0x60                                 cycles: ?
+
+  lda.l #COLOR_OFF
+0xcde5: a9 25 00 02 00   lda #0x0025                              cycles: ?
+
+  sta OFF
+0xcdea: 85 64            sta 0x64                                 cycles: ?
+
+  txa
+0xcdec: 8a               txa                                      cycles: ?
+
+  clc
+0xcded: 18               clc                                      cycles: ?
+
+  adc NUM
+0xcdee: 65 48            adc 0x48                                 cycles: ?
+
+  tax
+0xcdf0: aa               tax                                      cycles: ?
+
+  lda BITS
+0xcdf1: a5 5c            lda 0x5c                                 cycles: ?
+
+  lsr
+0xcdf3: 4a               lsr                                      cycles: ?
+
+  lda 0,x
+0xcdf4: b5 00            lda 0x00,x                               cycles: ?
+
+  bcc get_end
+0xcdf6: 90 04            bcc 0xcdfc (offset=4)                    cycles: ?
+
+  dex                    ; the low half: a load that starts 2 bytes earlier moves it to the top
+0xcdf8: ca               dex                                      cycles: ?
+
+  dex
+0xcdf9: ca               dex                                      cycles: ?
+
+  lda 0,x
+0xcdfa: b5 00            lda 0x00,x                               cycles: ?
+
+get_end:
+  sta BITS
+0xcdfc: 85 5c            sta 0x5c                                 cycles: ?
+
+  rts
+0xcdfe: 60               rts                                      cycles: ?
+
+
+;; Send A (8 bits) as a command to the color LCD.
+lcd_command:
+  pha
+0xcdff: 48               pha                                      cycles: ?
+
+wait_pixel:              ; the last pixel of the picture before
+  lda SPI_CTL_0
+0xce00: ad 03 80         lda 0x8003                               cycles: ?
+
+  bne wait_pixel
+0xce03: d0 fb            bne 0xce00 (offset=-5)                   cycles: ?
+
+  lda.b #1               ; D/C = 0
+0xce05: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1
+0xce07: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  pla
+0xce0a: 68               pla                                      cycles: ?
+
+  sta SPI_TX_0
+0xce0b: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda.b #2
+0xce0e: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_0
+0xce10: 8d 03 80         sta 0x8003                               cycles: ?
+
+wait_command:
+  lda SPI_CTL_0
+0xce13: ad 03 80         lda 0x8003                               cycles: ?
+
+  bne wait_command
+0xce16: d0 fb            bne 0xce13 (offset=-5)                   cycles: ?
+
+  rts
+0xce18: 60               rts                                      cycles: ?
+
+
+;; ---- Text ----
+
+;; Send A (8 bits) to the serial port, or to the text LCD if LCD is 1. X and Y stay.
+putc:
+  pha
+0xce19: 48               pha                                      cycles: ?
+
+  lda LCD
+0xce1a: a5 58            lda 0x58                                 cycles: ?
+
+  bne putc_lcd
+0xce1c: d0 0c            bne 0xce2a (offset=12)                   cycles: ?
+
+putc_wait:
+  lda UART_CTL
+0xce1e: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #1
+0xce21: 29 01            and #0x0001                              cycles: ?
+
+  bne putc_wait
+0xce23: d0 f9            bne 0xce1e (offset=-7)                   cycles: ?
+
+  pla
+0xce25: 68               pla                                      cycles: ?
+
+  sta UART_TX
+0xce26: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  rts
+0xce29: 60               rts                                      cycles: ?
+
+putc_lcd:
+  pla
+0xce2a: 68               pla                                      cycles: ?
+
+  sta SPI_TX_1
+0xce2b: 8d 0e 80         sta 0x800e                               cycles: ?
+
+  lda.b #2
+0xce2e: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL_1
+0xce30: 8d 10 80         sta 0x8010                               cycles: ?
+
+putc_busy:
+  lda SPI_CTL_1
+0xce33: ad 10 80         lda 0x8010                               cycles: ?
+
+  bne putc_busy
+0xce36: d0 fb            bne 0xce33 (offset=-5)                   cycles: ?
+
+  rts
+0xce38: 60               rts                                      cycles: ?
+
+
+;; Send the text at X until its 0. A keeps its size of 32 bits.
+print_text:
+  sep #0x20
+0xce39: e2 20            sep #0x20                                cycles: ?
+
+print_next:
+  lda 0,x
+0xce3b: b5 00            lda 0x00,x                               cycles: ?
+
+  beq print_end
+0xce3d: f0 06            beq 0xce45 (offset=6)                    cycles: ?
+
+  jsr putc
+0xce3f: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  inx
+0xce42: e8               inx                                      cycles: ?
+
+  bra print_next
+0xce43: 80 f6            bra 0xce3b (offset=-10)                  cycles: ?
+
+print_end:
+  rep #0x20
+0xce45: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0xce47: 60               rts                                      cycles: ?
+
+
+;; Send A as 8 hex digits.
+print_hex:
+  sta BCD
+0xce48: 85 4c            sta 0x4c                                 cycles: ?
+
+  ldx.l #8
+0xce4a: a2 08 00 00 00   ldx #0x0008                              cycles: ?
+
+hex_digit:
+  sep #0x20
+0xce4f: e2 20            sep #0x20                                cycles: ?
+
+  lda BCD+3
+0xce51: a5 4f            lda 0x4f                                 cycles: ?
+
+  lsr
+0xce53: 4a               lsr                                      cycles: ?
+
+  lsr
+0xce54: 4a               lsr                                      cycles: ?
+
+  lsr
+0xce55: 4a               lsr                                      cycles: ?
+
+  lsr
+0xce56: 4a               lsr                                      cycles: ?
+
+  cmp.b #10
+0xce57: c9 0a            cmp #0x000a                              cycles: ?
+
+  bcc hex_small
+0xce59: 90 02            bcc 0xce5d (offset=2)                    cycles: ?
+
+  adc.b #0x26            ; carry is 1: + 0x27
+0xce5b: 69 26            adc #0x0026                              cycles: ?
+
+hex_small:
+  adc.b #0x30            ; carry is 0 in both cases
+0xce5d: 69 30            adc #0x0030                              cycles: ?
+
+  jsr putc
+0xce5f: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  rep #0x20
+0xce62: c2 20            rep #0x20                                cycles: ?
+
+  asl BCD
+0xce64: 06 4c            asl 0x4c                                 cycles: ?
+
+  asl BCD
+0xce66: 06 4c            asl 0x4c                                 cycles: ?
+
+  asl BCD
+0xce68: 06 4c            asl 0x4c                                 cycles: ?
+
+  asl BCD
+0xce6a: 06 4c            asl 0x4c                                 cycles: ?
+
+  dex
+0xce6c: ca               dex                                      cycles: ?
+
+  bne hex_digit
+0xce6d: d0 e0            bne 0xce4f (offset=-32)                  cycles: ?
+
+  rts
+0xce6f: 60               rts                                      cycles: ?
+
+
+;; Send A as a decimal number with at least X places. DOT digits are after the point.
+print_number:
+  sta NUM
+0xce70: 85 48            sta 0x48                                 cycles: ?
+
+  stx WIDTH
+0xce72: 86 50            stx 0x50                                 cycles: ?
+
+  stz BCD
+0xce74: 64 4c            stz 0x4c                                 cycles: ?
+
+  ldx.l #32
+0xce76: a2 20 00 00 00   ldx #0x0020                              cycles: ?
+
+  sed                    ; 8 decimal digits in one ADC
+0xce7b: f8               sed                                      cycles: ?
+
+number_bit:
+  asl NUM
+0xce7c: 06 48            asl 0x48                                 cycles: ?
+
+  lda BCD
+0xce7e: a5 4c            lda 0x4c                                 cycles: ?
+
+  adc BCD
+0xce80: 65 4c            adc 0x4c                                 cycles: ?
+
+  sta BCD
+0xce82: 85 4c            sta 0x4c                                 cycles: ?
+
+  dex
+0xce84: ca               dex                                      cycles: ?
+
+  bne number_bit
+0xce85: d0 f5            bne 0xce7c (offset=-11)                  cycles: ?
+
+  cld
+0xce87: d8               cld                                      cycles: ?
+
+  ldx.l #8
+0xce88: a2 08 00 00 00   ldx #0x0008                              cycles: ?
+
+  txy                    ; Y = 0 after the first digit
+0xce8d: 9b               txy                                      cycles: ?
+
+number_digit:
+  sep #0x20
+0xce8e: e2 20            sep #0x20                                cycles: ?
+
+  cpx DOT
+0xce90: e4 54            cpx 0x54                                 cycles: ?
+
+  bne no_dot
+0xce92: d0 0c            bne 0xcea0 (offset=12)                   cycles: ?
+
+  cpx.l #0
+0xce94: e0 00 00 00 00   cpx #0x0000                              cycles: ?
+
+  beq no_dot
+0xce99: f0 05            beq 0xcea0 (offset=5)                    cycles: ?
+
+  lda.b #0x2e            ; the point
+0xce9b: a9 2e            lda #0x002e                              cycles: ?
+
+  jsr putc
+0xce9d: 20 19 ce         jsr 0xce19                               cycles: ?
+
+no_dot:
+  lda BCD+3
+0xcea0: a5 4f            lda 0x4f                                 cycles: ?
+
+  lsr
+0xcea2: 4a               lsr                                      cycles: ?
+
+  lsr
+0xcea3: 4a               lsr                                      cycles: ?
+
+  lsr
+0xcea4: 4a               lsr                                      cycles: ?
+
+  lsr
+0xcea5: 4a               lsr                                      cycles: ?
+
+  bne show_digit
+0xcea6: d0 1f            bne 0xcec7 (offset=31)                   cycles: ?
+
+  cpy.l #0
+0xcea8: c0 00 00 00 00   cpy #0x0000                              cycles: ?
+
+  beq show_digit
+0xcead: f0 18            beq 0xcec7 (offset=24)                   cycles: ?
+
+  dex
+0xceaf: ca               dex                                      cycles: ?
+
+  cpx DOT                ; the digit before the point, and all after it, are always there
+0xceb0: e4 54            cpx 0x54                                 cycles: ?
+
+  beq show_zero
+0xceb2: f0 10            beq 0xcec4 (offset=16)                   cycles: ?
+
+  bcc show_zero
+0xceb4: 90 0e            bcc 0xcec4 (offset=14)                   cycles: ?
+
+  inx
+0xceb6: e8               inx                                      cycles: ?
+
+  cpx WIDTH
+0xceb7: e4 50            cpx 0x50                                 cycles: ?
+
+  beq show_space
+0xceb9: f0 02            beq 0xcebd (offset=2)                    cycles: ?
+
+  bcs next_digit
+0xcebb: b0 14            bcs 0xced1 (offset=20)                   cycles: ?
+
+show_space:
+  lda.b #32
+0xcebd: a9 20            lda #0x0020                              cycles: ?
+
+  jsr putc
+0xcebf: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  bra next_digit
+0xcec2: 80 0d            bra 0xced1 (offset=13)                   cycles: ?
+
+show_zero:
+  inx
+0xcec4: e8               inx                                      cycles: ?
+
+  lda.b #0
+0xcec5: a9 00            lda #0x0000                              cycles: ?
+
+show_digit:
+  ora.b #0x30
+0xcec7: 09 30            ora #0x0030                              cycles: ?
+
+  jsr putc
+0xcec9: 20 19 ce         jsr 0xce19                               cycles: ?
+
+  ldy.l #0
+0xcecc: a0 00 00 00 00   ldy #0x0000                              cycles: ?
+
+next_digit:
+  rep #0x20
+0xced1: c2 20            rep #0x20                                cycles: ?
+
+  asl BCD
+0xced3: 06 4c            asl 0x4c                                 cycles: ?
+
+  asl BCD
+0xced5: 06 4c            asl 0x4c                                 cycles: ?
+
+  asl BCD
+0xced7: 06 4c            asl 0x4c                                 cycles: ?
+
+  asl BCD
+0xced9: 06 4c            asl 0x4c                                 cycles: ?
+
+  dex
+0xcedb: ca               dex                                      cycles: ?
+
+  bne number_digit
+0xcedc: d0 b0            bne 0xce8e (offset=-80)                  cycles: ?
+
+  stz DOT
+0xcede: 64 54            stz 0x54                                 cycles: ?
+
+  rts
+0xcee0: 60               rts                                      cycles: ?
+
+
+;; ---- Start and main loop ----
+
+begin:                   ; 6502 emulation, A, X and Y have 8 bits
+  sei
+0xcee1: 78               sei                                      cycles: ?
+
+  clc
+0xcee2: 18               clc                                      cycles: ?
+
+  xce
+0xcee3: fb               xce                                      cycles: ?
+
+  sec
+0xcee4: 38               sec                                      cycles: ?
+
+  clv
+0xcee5: b8               clv                                      cycles: ?
+
+  XFE                    ; 65832 mode with E8 = 1
+  rep #0x30              ; A, X and Y have 32 bits
+0xcee8: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x01ff
+0xceea: a2 ff 01 00 00   ldx #0x01ff                              cycles: ?
+
+  txs
+0xceef: 9a               txs                                      cycles: ?
+
+  stz 0x00               ; clear the RAM: MVN copies the 0 to the next byte, again and again
+0xcef0: 64 00            stz 0x00                                 cycles: ?
+
+  lda.l #0xfb
+0xcef2: a9 fb 00 00 00   lda #0x00fb                              cycles: ?
+
+  ldx.l #0
+0xcef7: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #4
+0xcefc: a0 04 00 00 00   ldy #0x0004                              cycles: ?
+
+  .db 0x54
+  stz 0x0200
+0xcf02: 9c 00 02         stz 0x0200                               cycles: ?
+
+  lda.l #0x05fb
+0xcf05: a9 fb 05 00 00   lda #0x05fb                              cycles: ?
+
+  ldx.l #0x0200
+0xcf0a: a2 00 02 00 00   ldx #0x0200                              cycles: ?
+
+  ldy.l #0x0204
+0xcf0f: a0 04 02 00 00   ldy #0x0204                              cycles: ?
+
+  .db 0x54
+  cli
+0xcf15: 58               cli                                      cycles: ?
+
+
+  sep #0x20
+0xcf16: e2 20            sep #0x20                                cycles: ?
+
+  stz SPI_DIV_0          ; the fastest SPI clock
+0xcf18: 9c 05 80         stz 0x8005                               cycles: ?
+
+  stz SPI_DIV_1
+0xcf1b: 9c 12 80         stz 0x8012                               cycles: ?
+
+  lda.b #1
+0xcf1e: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_CS_1
+0xcf20: 8d 11 80         sta 0x8011                               cycles: ?
+
+  stz PORT1              ; reset of the color LCD
+0xcf23: 9c 0a 80         stz 0x800a                               cycles: ?
+
+  ldx.l #1000
+0xcf26: a2 e8 03 00 00   ldx #0x03e8                              cycles: ?
+
+reset_time:
+  dex
+0xcf2b: ca               dex                                      cycles: ?
+
+  bne reset_time
+0xcf2c: d0 fd            bne 0xcf2b (offset=-3)                   cycles: ?
+
+  lda.b #1
+0xcf2e: a9 01            lda #0x0001                              cycles: ?
+
+  sta PORT1
+0xcf30: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #1000
+0xcf33: a2 e8 03 00 00   ldx #0x03e8                              cycles: ?
+
+reset_end:
+  dex
+0xcf38: ca               dex                                      cycles: ?
+
+  bne reset_end
+0xcf39: d0 fd            bne 0xcf38 (offset=-3)                   cycles: ?
+
+  ldx.l #0
+0xcf3b: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+send_setup:
+  lda lcd_setup,x
+0xcf40: bd 83 c1         lda 0xc183,x                             cycles: ?
+
+  jsr lcd_command
+0xcf43: 20 ff cd         jsr 0xcdff                               cycles: ?
+
+  inx
+0xcf46: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_window-lcd_setup
+0xcf47: e0 25 00 00 00   cpx #0x0025                              cycles: ?
+
+  bne send_setup
+0xcf4c: d0 f2            bne 0xcf40 (offset=-14)                  cycles: ?
+
+  stz SPI_CS_1
+0xcf4e: 9c 11 80         stz 0x8011                               cycles: ?
+
+  ldx.l #1
+0xcf51: a2 01 00 00 00   ldx #0x0001                              cycles: ?
+
+  stx LCD
+0xcf56: 86 58            stx 0x58                                 cycles: ?
+
+  rep #0x20
+0xcf58: c2 20            rep #0x20                                cycles: ?
+
+  PRINT(lcd_clear)0xcf5a: a2 ba c3 00 00   ldx #0xc3ba                              cycles: ?
+
+0xcf5f: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  stz LCD
+0xcf62: 64 58            stz 0x58                                 cycles: ?
+
+  sep #0x20
+0xcf64: e2 20            sep #0x20                                cycles: ?
+
+  lda.b #1
+0xcf66: a9 01            lda #0x0001                              cycles: ?
+
+  sta SPI_CS_1
+0xcf68: 8d 11 80         sta 0x8011                               cycles: ?
+
+  rep #0x20
+0xcf6b: c2 20            rep #0x20                                cycles: ?
+
+
+  lda.l #TOP
+0xcf6d: a9 bf 06 00 00   lda #0x06bf                              cycles: ?
+
+  sta POS
+0xcf72: 85 10            sta 0x10                                 cycles: ?
+
+  PRINT(intro_text)0xcf74: a2 ae c1 00 00   ldx #0xc1ae                              cycles: ?
+
+0xcf79: 20 39 ce         jsr 0xce39                               cycles: ?
+
+
+  jsr measure_block      ; less than 0.4 seconds
+0xcf7c: 20 c5 c6         jsr 0xc6c5                               cycles: ?
+
+  jsr hash_line          ; the empty line: the first picture shows it as the hash before
+0xcf7f: 20 9b c5         jsr 0xc59b                               cycles: ?
+
+  lda.l #2
+0xcf82: a9 02 00 00 00   lda #0x0002                              cycles: ?
+
+  sta TABLE
+0xcf87: 85 28            sta 0x28                                 cycles: ?
+
+  jsr prompt
+0xcf89: 20 45 cc         jsr 0xcc45                               cycles: ?
+
+  sep #0x20
+0xcf8c: e2 20            sep #0x20                                cycles: ?
+
+  ldx.l #abc_text
+0xcf8e: a2 23 c4 00 00   ldx #0xc423                              cycles: ?
+
+type_abc:
+  lda 0,x
+0xcf93: b5 00            lda 0x00,x                               cycles: ?
+
+  beq abc_end
+0xcf95: f0 08            beq 0xcf9f (offset=8)                    cycles: ?
+
+  phx
+0xcf97: da               phx                                      cycles: ?
+
+  jsr add_letter
+0xcf98: 20 ce ca         jsr 0xcace                               cycles: ?
+
+  plx
+0xcf9b: fa               plx                                      cycles: ?
+
+  inx
+0xcf9c: e8               inx                                      cycles: ?
+
+  bra type_abc
+0xcf9d: 80 f4            bra 0xcf93 (offset=-12)                  cycles: ?
+
+abc_end:
+  rep #0x20
+0xcf9f: c2 20            rep #0x20                                cycles: ?
+
+  jsr enter
+0xcfa1: 20 38 cb         jsr 0xcb38                               cycles: ?
+
+
+main:
+  sep #0x20
+0xcfa4: e2 20            sep #0x20                                cycles: ?
+
+main_loop:
+  lda UART_CTL
+0xcfa6: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #2
+0xcfa9: 29 02            and #0x0002                              cycles: ?
+
+  beq no_key
+0xcfab: f0 08            beq 0xcfb5 (offset=8)                    cycles: ?
+
+  lda UART_RX
+0xcfad: ad 0c 80         lda 0x800c                               cycles: ?
+
+  jsr key
+0xcfb0: 20 a5 ca         jsr 0xcaa5                               cycles: ?
+
+  bra main_loop
+0xcfb3: 80 f1            bra 0xcfa6 (offset=-15)                  cycles: ?
+
+no_key:
+  lda DIRTY
+0xcfb5: a5 14            lda 0x14                                 cycles: ?
+
+  beq no_change
+0xcfb7: f0 16            beq 0xcfcf (offset=22)                   cycles: ?
+
+  ldx.l #120             ; keys can come fast (paste). Then draw only after the last one
+0xcfb9: a2 78 00 00 00   ldx #0x0078                              cycles: ?
+
+more_keys:
+  lda UART_CTL
+0xcfbe: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #2
+0xcfc1: 29 02            and #0x0002                              cycles: ?
+
+  bne main_loop
+0xcfc3: d0 e1            bne 0xcfa6 (offset=-31)                  cycles: ?
+
+  dex
+0xcfc5: ca               dex                                      cycles: ?
+
+  bne more_keys
+0xcfc6: d0 f6            bne 0xcfbe (offset=-10)                  cycles: ?
+
+  rep #0x20
+0xcfc8: c2 20            rep #0x20                                cycles: ?
+
+  jsr update
+0xcfca: 20 9f cc         jsr 0xcc9f                               cycles: ?
+
+main_updated:
+  bra main
+0xcfcd: 80 d5            bra 0xcfa4 (offset=-43)                  cycles: ?
+
+no_change:
+  lda PRESS1             ; the handler adds 1 to 8 or 32 bits. The low byte is always right
+0xcfcf: ad 00 02         lda 0x0200                               cycles: ?
+
+  cmp SEEN1
+0xcfd2: c5 20            cmp 0x20                                 cycles: ?
+
+  beq no_s1
+0xcfd4: f0 09            beq 0xcfdf (offset=9)                    cycles: ?
+
+  inc SEEN1
+0xcfd6: e6 20            inc 0x20                                 cycles: ?
+
+  rep #0x20
+0xcfd8: c2 20            rep #0x20                                cycles: ?
+
+  jsr next_letter
+0xcfda: 20 4e cc         jsr 0xcc4e                               cycles: ?
+
+  bra main
+0xcfdd: 80 c5            bra 0xcfa4 (offset=-59)                  cycles: ?
+
+no_s1:
+  lda PRESS2
+0xcfdf: ad 04 02         lda 0x0204                               cycles: ?
+
+  cmp SEEN2
+0xcfe2: c5 24            cmp 0x24                                 cycles: ?
+
+  beq main_loop
+0xcfe4: f0 c0            beq 0xcfa6 (offset=-64)                  cycles: ?
+
+  rep #0x20
+0xcfe6: c2 20            rep #0x20                                cycles: ?
+
+  ldx POS                ; S2 waits until the line is complete
+0xcfe8: a6 10            ldx 0x10                                 cycles: ?
+
+  cpx.l #TOP
+0xcfea: e0 bf 06 00 00   cpx #0x06bf                              cycles: ?
+
+  bne main
+0xcfef: d0 b3            bne 0xcfa4 (offset=-77)                  cycles: ?
+
+  sep #0x20
+0xcff1: e2 20            sep #0x20                                cycles: ?
+
+  sta SEEN2
+0xcff3: 85 24            sta 0x24                                 cycles: ?
+
+  rep #0x20
+0xcff5: c2 20            rep #0x20                                cycles: ?
+
+  lda TABLE              ; the table is there already
+0xcff7: a5 28            lda 0x28                                 cycles: ?
+
+  bne main
+0xcff9: d0 a9            bne 0xcfa4 (offset=-87)                  cycles: ?
+
+  jsr print_lanes
+0xcffb: 20 12 ca         jsr 0xca12                               cycles: ?
+
+  bra main
+0xcffe: 80 a4            bra 0xcfa4 (offset=-92)                  cycles: ?
+
+
+;; The handlers change no register. INC has the size of A of the program, and all sizes are right.
+;; D can have each value, so the address must have 16 bits.
+irq_handler:
+  inc.w PRESS1
+0xd000: ee 00 02         inc 0x0200                               cycles: ?
+
+  rti
+0xd003: 40               rti                                      cycles: ?
+
+nmi_handler:
+  inc.w PRESS2
+0xd004: ee 04 02         inc 0x0204                               cycles: ?
+
+none:
+  rti
+0xd007: 40               rti                                      cycles: ?
+
+
+.org 0xff00              ; for check.py
+  .dw one_block, one_block_end, main_loop, main_updated, compare_lanes, print_lane
+  .dw add_8, empty_8, add_16, empty_16, add_32, empty_32
+
+.org 0xffd4              ; 65832
+  .dw none, none, none, nmi_handler, none, irq_handler
+.org 0xffe4              ; 65816
+  .dw none, none, none, nmi_handler, none, irq_handler
+.org 0xfff4              ; 6502 emulation
+  .dw none, none, none, nmi_handler, begin, irq_handler
+data sections:
+c003: 98 2f 8a 42 91 44 37 71 cf fb c0 b5 a5 db b5 e9  ./.B.D7q........
+c013: 5b c2 56 39 f1 11 f1 59 a4 82 3f 92 d5 5e 1c ab  [.V9...Y..?..^..
+c023: 98 aa 07 d8 01 5b 83 12 be 85 31 24 c3 7d 0c 55  .....[....1$...U
+c033: 74 5d be 72 fe b1 de 80 a7 06 dc 9b 74 f1 9b c1  t].r........t...
+c043: c1 69 9b e4 86 47 be ef c6 9d c1 0f cc a1 0c 24  .i...G.........$
+c053: 6f 2c e9 2d aa 84 74 4a dc a9 b0 5c da 88 f9 76  o,.-..tJ...\...v
+c063: 52 51 3e 98 6d c6 31 a8 c8 27 03 b0 c7 7f 59 bf  RQ>.m.1..'....Y.
+c073: f3 0b e0 c6 47 91 a7 d5 51 63 ca 06 67 29 29 14  ....G...Qc..g)).
+c083: 85 0a b7 27 38 21 1b 2e fc 6d 2c 4d 13 0d 38 53  ...'8!...m,M..8S
+c093: 54 73 0a 65 bb 0a 6a 76 2e c9 c2 81 85 2c 72 92  Ts.e..jv.....,r.
+c0a3: a1 e8 bf a2 4b 66 1a a8 70 8b 4b c2 a3 51 6c c7  ....Kf..p.K..Ql.
+c0b3: 19 e8 92 d1 24 06 99 d6 85 35 0e f4 70 a0 6a 10  ....$....5..p.j.
+c0c3: 16 c1 a4 19 08 6c 37 1e 4c 77 48 27 b5 bc b0 34  .....l7.LwH'...4
+c0d3: b3 0c 1c 39 4a aa d8 4e 4f ca 9c 5b f3 6f 2e 68  ...9J..NO..[.o.h
+c0e3: ee 82 8f 74 6f 63 a5 78 14 78 c8 84 08 02 c7 8c  ...toc.x.x......
+c0f3: fa ff be 90 eb 6c 50 a4 f7 a3 f9 be f2 78 71 c6  .....lP......xq.
+c103: 67 e6 09 6a 85 ae 67 bb 72 f3 6e 3c 3a f5 4f a5  g..j..g.r.n<:.O.
+c113: 7f 52 0e 51 8c 68 05 9b ab d9 83 1f 19 cd e0 5b  .R.Q.h.........[
+c123: bf 16 78 ba ea cf 01 8f de 40 41 41 23 22 ae 5d  ..x......@AA#".]
+c133: a3 61 03 b0 9c 7a 17 96 61 ff 10 b4 ad 15 00 f2  .a......a.......
+c143: 19 cd e0 5b 2b 27 87 35 8c c9 85 1f 98 2f 8a 42  ...[+'.5...../.B
+c153: 80 63 62 61 3a f5 4f a5 7e b4 20 ce 67 e6 6f 3a  .cba:.O... .g.o:
+c163: e0 00 02 00 f0 00 02 00 fc 00 02 00 1c 00 02 00  ................
+c173: 1f 00 02 00 4b 00 02 00 8b 00 02 00 eb 00 02 00  ....K...........
+c183: ae a0 32 a1 00 a2 00 a4 a8 3f ad 8e b0 0b b1 31  ..2......?.....1
+c193: b3 f0 8a 64 8b 78 8c 64 bb 3a be 3e 87 06 81 91  ...d.x.d.:.>....
+c1a3: 82 50 83 7d af 15 00 5f 75 00 3f 0d 0a 53 48 41  .P....._u.?..SHA
+c1b3: 2d 32 35 36 3a 20 61 20 74 65 78 74 20 67 69 76  -256: a text giv
+c1c3: 65 73 20 32 35 36 20 62 69 74 73 2e 20 43 68 61  es 256 bits. Cha
+c1d3: 6e 67 65 20 6f 6e 65 20 6c 65 74 74 65 72 3a 20  nge one letter: 
+c1e3: 61 62 6f 75 74 20 68 61 6c 66 20 6f 66 20 74 68  about half of th
+c1f3: 65 6d 20 63 68 61 6e 67 65 2e 0d 0a 57 36 35 43  em change...W65C
+c203: 38 33 32 3a 20 61 20 36 35 30 32 20 77 69 74 68  832: a 6502 with
+c213: 20 33 32 20 62 69 74 20 72 65 67 69 73 74 65 72   32 bit register
+c223: 73 2e 20 45 61 63 68 20 77 6f 72 64 20 6f 66 20  s. Each word of 
+c233: 53 48 41 2d 32 35 36 20 66 69 74 73 20 69 6e 20  SHA-256 fits in 
+c243: 41 2e 00 0d 0a 00 0d 0a 4c 65 6e 67 74 68 20 00  A.......Length .
+c253: 2c 20 62 6c 6f 63 6b 73 20 6f 66 20 36 34 20 62  , blocks of 64 b
+c263: 79 74 65 73 3a 20 00 2e 20 4f 6e 65 20 62 6c 6f  .tes: .. One blo
+c273: 63 6b 3a 20 00 20 63 6c 6f 63 6b 73 2c 20 00 20  ck: . clocks, . 
+c283: 6d 73 20 61 74 20 32 37 20 4d 48 7a 0d 0a 00 20  ms at 27 MH.... 
+c293: 6f 66 20 32 35 36 20 62 69 74 73 20 61 72 65 20  of 256 bits are 
+c2a3: 64 69 66 66 65 72 65 6e 74 20 66 72 6f 6d 20 74  different from t
+c2b3: 68 65 20 72 65 73 75 6c 74 20 62 65 66 6f 72 65  he result before
+c2c3: 00 54 68 65 20 73 74 61 6e 64 61 72 64 2c 20 46  .The standard, F
+c2d3: 49 50 53 20 31 38 30 2d 34 2c 20 68 61 73 20 74  IPS 180-4, has t
+c2e3: 68 65 20 73 61 6d 65 20 72 65 73 75 6c 74 20 66  he same result f
+c2f3: 6f 72 20 61 62 63 00 57 52 4f 4e 47 3a 20 74 68  or abc.WRONG: th
+c303: 65 20 73 74 61 6e 64 61 72 64 2c 20 46 49 50 53  e standard, FIPS
+c313: 20 31 38 30 2d 34 2c 20 68 61 73 20 61 6e 6f 74   180-4, has anot
+c323: 68 65 72 20 72 65 73 75 6c 74 20 66 6f 72 20 61  her result for a
+c333: 62 63 00 0d 0a 54 79 70 65 20 61 20 6c 69 6e 65  bc...T.pe a line
+c343: 20 28 6b 65 79 20 54 29 3a 20 00 0d 54 68 65 20   (ke. T): ..The 
+c353: 37 20 61 64 64 69 74 69 6f 6e 73 20 6f 66 20 6f  7 additions of o
+c363: 6e 65 20 72 6f 75 6e 64 2c 20 77 69 74 68 20 33  ne round, with 3
+c373: 20 73 69 7a 65 73 20 6f 66 20 41 3a 00 0d 0a 20   si.es of A:... 
+c383: 38 20 62 69 74 20 41 3a 20 00 0d 0a 31 36 20 62  8 bit A: ...16 b
+c393: 69 74 20 41 3a 20 00 0d 0a 33 32 20 62 69 74 20  it A: ...32 bit 
+c3a3: 41 3a 20 00 20 63 6c 6f 63 6b 73 2c 20 73 70 65  A: . clocks, spe
+c3b3: 65 64 20 00 20 78 00 7c 2d 00 53 48 41 2d 32 35  ed . x..-.SHA-25
+c3c3: 36 20 6f 66 20 79 6f 75 72 20 6c 69 6e 65 4c 65  6 of .our lineLe
+c3d3: 6e 67 74 68 20 00 2c 20 62 6c 6f 63 6b 73 20 00  ngth ., blocks .
+c3e3: 42 69 74 73 20 63 68 61 6e 67 65 64 20 00 2f 32  Bits changed ./2
+c3f3: 35 36 53 31 20 6c 65 74 74 65 72 20 53 32 20 63  56S1 letter S2 c
+c403: 6f 6d 70 61 72 65 00 2f 32 35 36 4c 69 6e 65 20  ompare./256Line 
+c413: 69 73 20 66 75 6c 6c 2e 20 45 4e 54 45 52 20 00  is full. ENTER .
+c423: 61 62 63 00 72 c7 d0 c8 d5 c8 85 c9 8e c9 ad c9  abc.r...........
+c433: 80 c3 8d c3 9a c3                                ......
+c445: 54                                               T
+c455: 54                                               T
+c60d: 54                                               T
+c8d7: 42 fb                                            B.
+c971: 42 fb                                            B.
+c982: 42 fb                                            B.
+c987: 42 fb                                            B.
+c98b: 42 fb                                            B.
+cc36: 54                                               T
+cc66: 54                                               T
+cee6: 42 fb                                            B.
+cf01: 54                                               T
+cf14: 54                                               T
+ff00: 91 c5 9a c5 a6 cf cd cf ae c9 29 ca 72 c7 d0 c8  ..........).r...
+ff10: d5 c8 85 c9 8e c9 ad c9                          ........
+ffd4: 07 d0 07 d0 07 d0 04 d0 07 d0 00 d0              ............
+ffe4: 07 d0 07 d0 07 d0 04 d0 07 d0 00 d0              ............
+fff4: 07 d0 07 d0 07 d0 04 d0 e1 ce 00 d0              ............
+

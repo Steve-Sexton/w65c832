@@ -1,0 +1,546 @@
+;; Demo for the monitor design. It shows all CPU modes in an endless loop, with a few
+;; instructions for each thing to see. One pass has about 120 instructions: about 24
+;; seconds at 5 instructions each second.
+;;
+;; The memory window of the screen starts at D, here 0x0200:
+;;   0x0200  IRQ, 0x0204 NMI, 0x0208 BRK, 0x020C COP: how many since the FPGA was loaded
+;;   0x0210  results of the math
+;;   0x0220  target of the block moves
+;;   0x0230  passes of the loop
+;;
+;; The serial port gets one character for each pass, 115200 baud.
+;;
+;; IRQ (S1) and NMI (S2): the counter goes up, and the color LED shows blue (IRQ) or
+;; red (NMI) for about 1 second at 5 instructions each second. Then the LED gets its
+;; old color and the program goes on.
+
+.65832
+
+PORT1     equ 0x800a
+UART_TX   equ 0x800b
+UART_CTL  equ 0x800d
+LED_RED   equ 0x8014
+LED_GREEN equ 0x8015
+LED_BLUE  equ 0x8016
+
+;; Direct page addresses, D = 0x0200.
+RESULT equ 0x10
+PASS   equ 0x30
+
+.org 0x4000
+start:                   ; after reset: 6502 emulation, A, X and Y have 8 bits
+  bra begin
+0x4000: 80 0e            bra 0x4010 (offset=14)                   cycles: ?
+
+
+;; These are before their use. If not, naken_asm counts lda.l with a label 1 byte short.
+text:
+  .db "W65C832 "
+colors:                  ; red, green, blue, and the start of the next color
+  ;; cyan, white, white, yellow: blue and red are only for IRQ and NMI
+  .db 0x00, 0x10, 0x10, 0x10, 0x10, 0x00
+
+begin:
+  ldx.b #0xff
+0x4010: a2 ff            ldx #0x00ff                              cycles: ?
+
+  txs
+0x4012: 9a               txs                                      cycles: ?
+
+  pea 0x0200
+0x4013: f4 00 02         pea 0x0200                               cycles: ?
+
+  pld
+0x4016: 2b               pld                                      cycles: ?
+
+  cli
+0x4017: 58               cli                                      cycles: ?
+
+
+main:
+  ;; ---- 6502 emulation: count, overflow, carry, decimal ----
+  ldx.b #3
+0x4018: a2 03            ldx #0x0003                              cycles: ?
+
+  ldy.b #0xfe
+0x401a: a0 fe            ldy #0x00fe                              cycles: ?
+
+count:
+  iny                    ; FF, 00 (Z = 1), 01
+0x401c: c8               iny                                      cycles: ?
+
+  dex
+0x401d: ca               dex                                      cycles: ?
+
+  bne count
+0x401e: d0 fc            bne 0x401c (offset=-4)                   cycles: ?
+
+  lda.b #0x7f
+0x4020: a9 7f            lda #0x007f                              cycles: ?
+
+  clc
+0x4022: 18               clc                                      cycles: ?
+
+  adc.b #0x01            ; 80: N = 1, V = 1
+0x4023: 69 01            adc #0x0001                              cycles: ?
+
+  sta RESULT
+0x4025: 85 10            sta 0x10                                 cycles: ?
+
+  adc.b #0x80            ; 00: C = 1, V = 1, Z = 1
+0x4027: 69 80            adc #0x0080                              cycles: ?
+
+  sed
+0x4029: f8               sed                                      cycles: ?
+
+  lda.b #0x19
+0x402a: a9 19            lda #0x0019                              cycles: ?
+
+  clc
+0x402c: 18               clc                                      cycles: ?
+
+  adc.b #0x28            ; decimal 47
+0x402d: 69 28            adc #0x0028                              cycles: ?
+
+  sta RESULT + 1
+0x402f: 85 11            sta 0x11                                 cycles: ?
+
+  cld
+0x4031: d8               cld                                      cycles: ?
+
+
+  ;; ---- 65816: 16 bit registers, stack, D and DBR, block move ----
+  clc
+0x4032: 18               clc                                      cycles: ?
+
+  xce                    ; E8 = 0
+0x4033: fb               xce                                      cycles: ?
+
+  rep #0x30              ; M = 0, X = 0
+0x4034: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #0x1234
+0x4036: a9 34 12         lda #0x1234                              cycles: ?
+
+  pha
+0x4039: 48               pha                                      cycles: ?
+
+  lda.w #0x0000
+0x403a: a9 00 00         lda #0x0000                              cycles: ?
+
+  pla
+0x403d: 68               pla                                      cycles: ?
+
+  xba                    ; 3412
+0x403e: eb               xba                                      cycles: ?
+
+  sta RESULT + 4
+0x403f: 85 14            sta 0x14                                 cycles: ?
+
+  pea 0x0102             ; DBR = 2, then 1
+0x4041: f4 02 01         pea 0x0102                               cycles: ?
+
+  plb
+0x4044: ab               plb                                      cycles: ?
+
+  plb
+0x4045: ab               plb                                      cycles: ?
+
+  pea 0x4000             ; the memory window shows the program
+0x4046: f4 00 40         pea 0x4000                               cycles: ?
+
+  pld
+0x4049: 2b               pld                                      cycles: ?
+
+  pea 0x0200             ; and the RAM again
+0x404a: f4 00 02         pea 0x0200                               cycles: ?
+
+  pld
+0x404d: 2b               pld                                      cycles: ?
+
+  lda.w #3               ; 4 bytes
+0x404e: a9 03 00         lda #0x0003                              cycles: ?
+
+  ldx.w #text
+0x4051: a2 02 40         ldx #0x4002                              cycles: ?
+
+  ldy.w #0x0220
+0x4054: a0 20 02         ldy #0x0220                              cycles: ?
+
+  .db 0x54, 0x00, 0x00   ; mvn: DBR = 0
+
+  ;; ---- 65832 with E8 = 1: 32 bit A, X and Y ----
+  sec
+0x405a: 38               sec                                      cycles: ?
+
+  clv
+0x405b: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: E8 = 1, E16 = 0
+  rep #0x30
+0x405e: c2 30            rep #0x30                                cycles: ?
+
+  lda.l #0x0000ffff
+0x4060: a9 ff ff 00 00   lda #0xffff                              cycles: ?
+
+  inc                    ; 00010000: a carry from bit 15 to bit 16
+0x4065: 1a               inc                                      cycles: ?
+
+  sta RESULT + 8
+0x4066: 85 18            sta 0x18                                 cycles: ?
+
+  asl RESULT + 8         ; 00020000
+0x4068: 06 18            asl 0x18                                 cycles: ?
+
+  ldx.l #0x12345678
+0x406a: a2 78 56 34 12   ldx #0x5678                              cycles: ?
+
+  phx
+0x406f: da               phx                                      cycles: ?
+
+  ply
+0x4070: 7a               ply                                      cycles: ?
+
+  sep #0x10              ; X and Y have 8 bits: the upper digits are 0
+0x4071: e2 10            sep #0x10                                cycles: ?
+
+  rep #0x10
+0x4073: c2 10            rep #0x10                                cycles: ?
+
+  lda.l #3
+0x4075: a9 03 00 00 00   lda #0x0003                              cycles: ?
+
+  ldx.l #text + 4
+0x407a: a2 06 40 00 00   ldx #0x4006                              cycles: ?
+
+  ldy.l #0x0224
+0x407f: a0 24 02 00 00   ldy #0x0224                              cycles: ?
+
+  .db 0x54               ; mvn, 1 byte
+
+  ;; ---- 65832 with E8 = 0: 16 bit A, 32 bit X and Y ----
+  clc
+0x4085: 18               clc                                      cycles: ?
+
+  xce                    ; E8 = 0
+0x4086: fb               xce                                      cycles: ?
+
+  lda.w #0x8001
+0x4087: a9 01 80         lda #0x8001                              cycles: ?
+
+  asl                    ; 0002, C = 1
+0x408a: 0a               asl                                      cycles: ?
+
+  txa
+0x408b: 8a               txa                                      cycles: ?
+
+  dex
+0x408c: ca               dex                                      cycles: ?
+
+  jsr sub_near
+0x408d: 20 d4 40         jsr 0x40d4                               cycles: ?
+
+  jsl sub_far
+0x4090: 22 d6 40 00      jsr 0x0040d6                             cycles: ?
+
+  .db 0x00, 0x00         ; brk
+  .db 0x02, 0x00         ; cop
+
+  ;; ---- An IRQ waits in this part: I = 1 ----
+  sei
+0x4098: 78               sei                                      cycles: ?
+
+  ldx.l #4
+0x4099: a2 04 00 00 00   ldx #0x0004                              cycles: ?
+
+masked:
+  dex
+0x409e: ca               dex                                      cycles: ?
+
+  bne masked
+0x409f: d0 fd            bne 0x409e (offset=-3)                   cycles: ?
+
+  cli
+0x40a1: 58               cli                                      cycles: ?
+
+  nop
+0x40a2: ea               nop                                      cycles: ?
+
+
+  ;; ---- LEDs and serial port ----
+  sep #0x30              ; 8 bit A, X and Y: tax must not move the upper digits of A
+0x40a3: e2 30            sep #0x30                                cycles: ?
+
+  inc PASS
+0x40a5: e6 30            inc 0x30                                 cycles: ?
+
+  lda PASS
+0x40a7: a5 30            lda 0x30                                 cycles: ?
+
+  sta PORT1              ; LEDs 1 to 4
+0x40a9: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  and.b #0x03
+0x40ac: 29 03            and #0x0003                              cycles: ?
+
+  tax
+0x40ae: aa               tax                                      cycles: ?
+
+  lda.l colors, x
+0x40af: bf 0a 40 00      lda 0x00400a,x                           cycles: ?
+
+  sta LED_RED
+0x40b3: 8d 14 80         sta 0x8014                               cycles: ?
+
+  lda.l colors + 1, x
+0x40b6: bf 0b 40 00      lda 0x00400b,x                           cycles: ?
+
+  sta LED_GREEN
+0x40ba: 8d 15 80         sta 0x8015                               cycles: ?
+
+  lda.l colors + 2, x
+0x40bd: bf 0c 40 00      lda 0x00400c,x                           cycles: ?
+
+  sta LED_BLUE
+0x40c1: 8d 16 80         sta 0x8016                               cycles: ?
+
+  lda PASS
+0x40c4: a5 30            lda 0x30                                 cycles: ?
+
+  and.b #0x07
+0x40c6: 29 07            and #0x0007                              cycles: ?
+
+  ora.b #0x30            ; "0" to "7"
+0x40c8: 09 30            ora #0x0130                              cycles: ?
+
+  jsr putc
+0x40ca: 20 d8 40         jsr 0x40d8                               cycles: ?
+
+
+  ;; ---- Back to 6502 emulation ----
+  sep #0x41              ; V = 1, C = 1
+0x40cd: e2 41            sep #0x41                                cycles: ?
+
+  .db 0x42, 0xfb         ; xfe: E8 = 1, E16 = 1
+  jmp main
+0x40d1: 4c 18 40         jmp 0x4018                               cycles: ?
+
+
+sub_near:
+  inx
+0x40d4: e8               inx                                      cycles: ?
+
+  rts
+0x40d5: 60               rts                                      cycles: ?
+
+
+sub_far:
+  iny
+0x40d6: c8               iny                                      cycles: ?
+
+  rtl
+0x40d7: 6b               rtl                                      cycles: ?
+
+
+putc:                    ; 8 bit A
+  pha
+0x40d8: 48               pha                                      cycles: ?
+
+putc_wait:
+  lda UART_CTL
+0x40d9: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #0x01            ; busy
+0x40dc: 29 01            and #0x0001                              cycles: ?
+
+  bne putc_wait
+0x40de: d0 f9            bne 0x40d9 (offset=-7)                   cycles: ?
+
+  pla
+0x40e0: 68               pla                                      cycles: ?
+
+  sta UART_TX
+0x40e1: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  rts
+0x40e4: 60               rts                                      cycles: ?
+
+
+brk_handler:
+  inc 0x0208
+0x40e5: ee 08 02         inc 0x0208                               cycles: ?
+
+  rti
+0x40e8: 40               rti                                      cycles: ?
+
+cop_handler:
+  inc 0x020c
+0x40e9: ee 0c 02         inc 0x020c                               cycles: ?
+
+  rti
+0x40ec: 40               rti                                      cycles: ?
+
+
+;; IRQ and NMI can come in any mode. D and DBR can have any value. The handlers
+;; make A 8 bits wide: then the upper bits of A stay, and RTI gives M back. They
+;; do not use X and Y. In 6502 emulation, IRQ and BRK have one vector, and this
+;; program has no BRK in that mode.
+irq_handler:
+  sep #0x20
+0x40ed: e2 20            sep #0x20                                cycles: ?
+
+  pha
+0x40ef: 48               pha                                      cycles: ?
+
+  phb
+0x40f0: 8b               phb                                      cycles: ?
+
+  phk
+0x40f1: 4b               phk                                      cycles: ?
+
+  plb                    ; DBR = 0
+0x40f2: ab               plb                                      cycles: ?
+
+  inc 0x0200
+0x40f3: ee 00 02         inc 0x0200                               cycles: ?
+
+  lda LED_RED
+0x40f6: ad 14 80         lda 0x8014                               cycles: ?
+
+  pha
+0x40f9: 48               pha                                      cycles: ?
+
+  lda LED_GREEN
+0x40fa: ad 15 80         lda 0x8015                               cycles: ?
+
+  pha
+0x40fd: 48               pha                                      cycles: ?
+
+  lda LED_BLUE
+0x40fe: ad 16 80         lda 0x8016                               cycles: ?
+
+  pha
+0x4101: 48               pha                                      cycles: ?
+
+  stz LED_RED
+0x4102: 9c 14 80         stz 0x8014                               cycles: ?
+
+  stz LED_GREEN
+0x4105: 9c 15 80         stz 0x8015                               cycles: ?
+
+  lda.b #0x40
+0x4108: a9 40            lda #0x0040                              cycles: ?
+
+  sta LED_BLUE           ; blue
+0x410a: 8d 16 80         sta 0x8016                               cycles: ?
+
+  bra interrupt_end
+0x410d: 80 20            bra 0x412f (offset=32)                   cycles: ?
+
+nmi_handler:
+  sep #0x20
+0x410f: e2 20            sep #0x20                                cycles: ?
+
+  pha
+0x4111: 48               pha                                      cycles: ?
+
+  phb
+0x4112: 8b               phb                                      cycles: ?
+
+  phk
+0x4113: 4b               phk                                      cycles: ?
+
+  plb
+0x4114: ab               plb                                      cycles: ?
+
+  inc 0x0204
+0x4115: ee 04 02         inc 0x0204                               cycles: ?
+
+  lda LED_RED
+0x4118: ad 14 80         lda 0x8014                               cycles: ?
+
+  pha
+0x411b: 48               pha                                      cycles: ?
+
+  lda LED_GREEN
+0x411c: ad 15 80         lda 0x8015                               cycles: ?
+
+  pha
+0x411f: 48               pha                                      cycles: ?
+
+  lda LED_BLUE
+0x4120: ad 16 80         lda 0x8016                               cycles: ?
+
+  pha
+0x4123: 48               pha                                      cycles: ?
+
+  stz LED_GREEN
+0x4124: 9c 15 80         stz 0x8015                               cycles: ?
+
+  stz LED_BLUE
+0x4127: 9c 16 80         stz 0x8016                               cycles: ?
+
+  lda.b #0x40
+0x412a: a9 40            lda #0x0040                              cycles: ?
+
+  sta LED_RED            ; red
+0x412c: 8d 14 80         sta 0x8014                               cycles: ?
+
+interrupt_end:
+  nop                    ; time to see the color
+0x412f: ea               nop                                      cycles: ?
+
+  nop
+0x4130: ea               nop                                      cycles: ?
+
+  nop
+0x4131: ea               nop                                      cycles: ?
+
+  nop
+0x4132: ea               nop                                      cycles: ?
+
+  pla
+0x4133: 68               pla                                      cycles: ?
+
+  sta LED_BLUE
+0x4134: 8d 16 80         sta 0x8016                               cycles: ?
+
+  pla
+0x4137: 68               pla                                      cycles: ?
+
+  sta LED_GREEN
+0x4138: 8d 15 80         sta 0x8015                               cycles: ?
+
+  pla
+0x413b: 68               pla                                      cycles: ?
+
+  sta LED_RED
+0x413c: 8d 14 80         sta 0x8014                               cycles: ?
+
+  plb
+0x413f: ab               plb                                      cycles: ?
+
+  pla
+0x4140: 68               pla                                      cycles: ?
+
+  rti
+0x4141: 40               rti                                      cycles: ?
+
+
+.org 0xffd4              ; 65832
+  .dw cop_handler, brk_handler, 0, nmi_handler, 0, irq_handler
+.org 0xffe4              ; 65816
+  .dw cop_handler, brk_handler, 0, nmi_handler, 0, irq_handler
+.org 0xfff4              ; 6502 emulation
+  .dw cop_handler, 0, 0, nmi_handler, 0, irq_handler
+data sections:
+4002: 57 36 35 43 38 33 32 20 00 10 10 10 10 00        W65C832 ......
+4057: 54 00 00                                         T..
+405c: 42 fb                                            B.
+4084: 54                                               T
+4094: 00 00 02 00                                      ....
+40cf: 42 fb                                            B.
+ffd4: e9 40 e5 40 00 00 0f 41 00 00 ed 40              .@.@...A...@
+ffe4: e9 40 e5 40 00 00 0f 41 00 00 ed 40              .@.@...A...@
+fff4: e9 40 00 00 00 00 0f 41 00 00 ed 40              .@.....A...@
+

@@ -1,0 +1,81 @@
+;; Writes to the card area. The card is read only, so they change nothing. The code is in ROM.
+;; Each write goes to another sector, and a read of one sector comes between them.
+.65832
+.include "bench.inc"
+.org 0x4000
+  begin
+0x4000: 18               clc                                      cycles: ?
+
+0x4001: fb               xce                                      cycles: ?
+
+0x4002: e2 30            sep #0x30                                cycles: ?
+
+0x4004: a9 01            lda #0x0001                              cycles: ?
+
+0x4006: 8d 3f 80         sta 0x803f                               cycles: ?
+
+  rep #0x30
+0x4009: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #0
+0x400b: a9 00 00         lda #0x0000                              cycles: ?
+
+  ldx.w #0
+0x400e: a2 00 00         ldx #0x0000                              cycles: ?
+
+next:
+  sta 0x010200,x
+0x4011: 9f 00 02 01      sta 0x010200,x                           cycles: ?
+
+  clc
+0x4015: 18               clc                                      cycles: ?
+
+  adc 0x010000
+0x4016: 6f 00 00 01      adc 0x010000                             cycles: ?
+
+  pha
+0x401a: 48               pha                                      cycles: ?
+
+  txa
+0x401b: 8a               txa                                      cycles: ?
+
+  clc
+0x401c: 18               clc                                      cycles: ?
+
+  adc.w #0x200
+0x401d: 69 00 02         adc #0x0200                              cycles: ?
+
+  tax
+0x4020: aa               tax                                      cycles: ?
+
+  pla
+0x4021: 68               pla                                      cycles: ?
+
+  cpx.w #0x4000
+0x4022: e0 00 40         cpx #0x4000                              cycles: ?
+
+  bne next
+0x4025: d0 ea            bne 0x4011 (offset=-22)                  cycles: ?
+
+  result
+0x4027: e2 20            sep #0x20                                cycles: ?
+
+0x4029: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x402c: eb               xba                                      cycles: ?
+
+0x402d: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0x4030: c2 20            rep #0x20                                cycles: ?
+
+  finish
+0x4032: e2 20            sep #0x20                                cycles: ?
+
+0x4034: a9 02            lda #0x0002                              cycles: ?
+
+0x4036: 8d 3f 80         sta 0x803f                               cycles: ?
+
+0x4039: 4c 39 40         jmp 0x4039                               cycles: ?
+
+data sections:
+

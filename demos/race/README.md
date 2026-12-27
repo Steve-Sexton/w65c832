@@ -122,4 +122,5 @@ and 2.58, and three equal checksums. A person saw it and said that it looks good
 |---|---|
 | [`README.md`](README.md) | This page |
 | [`race.asm`](race.asm) | The program: the 3 lanes, the clock, the pictures and the text |
+| [`race.hex`](race.hex), [`race.lst`](race.lst) | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | [`check.py`](check.py) | The test. Exit code 0 only if all is right |

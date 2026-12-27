@@ -133,6 +133,7 @@ Some jobs use the opposite bytes. So a variable that is not set cannot be right 
 |---|---|
 | `README.md` | This page |
 | `mandelbrot.asm` | The program. Its first lines have the method and the memory map |
+| `mandelbrot.hex`, `mandelbrot.lst` | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | `tables.inc` | Tables of squares, colors and the list of pictures. Made by `make_tables.py` |
 | `make_tables.py` | Calculates `tables.inc`. Change the places, zooms and colors here. `python -B make_tables.py` writes the file |
 | `check.py` | The test. `python -B check.py loop` runs only the jobs with this word |

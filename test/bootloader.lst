@@ -1,0 +1,417 @@
+; XMODEM Bootloader for Michael Kohn's W65C832 FPGA Core
+; Written by Joe Davisson
+
+; Tested with:
+; - iceFUN iCE40 HX8K FPGA
+; - Adafruit USB to TTL serial cable
+; - Minicom 2.9 (9600 baud, 8N2, no handshaking)
+
+; cable connnections:
+;  - RED   - 5V (not connected)
+;  - BLACK - GND
+;  - WHITE - RX (goes to H3)
+;  - GREEN - TX (goes to G3)
+
+; packet format:
+;  - start of header (1 byte)
+;  - packet number (1 byte)
+;  - inverse packet_number (1 byte)
+;  - data (128 bytes)
+;  - checksum (1 byte)
+
+.65832
+
+.include "test/registers.inc"
+
+SOH equ 0x01  ; start of header
+EOT equ 0x04  ; end of transmission
+ACK equ 0x06  ; acknowledged
+NAK equ 0x15  ; not acknowledged
+
+address equ 0x10
+packet_count equ 0x14
+packet_data equ 0x18
+
+; program is loaded into RAM here
+ram_start equ 0x200
+
+; program loader
+.org 0x4000
+
+start:
+  ; take out of emulation mode
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce
+0x4001: fb               xce                                      cycles: ?
+
+
+  ; set flags so registers can be 8 or 32 bits with sep #0x30 or rep #0x30
+  sec
+0x4002: 38               sec                                      cycles: ?
+
+  clv
+0x4003: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; xfe
+
+  ; 8-bit mode
+  SET_M8_X8
+0x4006: e2 30            sep #0x30                                cycles: ?
+
+
+message:
+  ldx.b #0
+0x4008: a2 00            ldx #0x0100                              cycles: ?
+
+message_loop:
+  lda message_text,x
+0x400a: bd d2 40         lda 0x40d2,x                             cycles: ?
+
+  cmp.b #'\0'
+0x400d: c9 00            cmp #0x0000                              cycles: ?
+
+  beq button_press
+0x400f: f0 07            beq 0x4018 (offset=7)                    cycles: ?
+
+  jsr write_uart
+0x4011: 20 c5 40         jsr 0x40c5                               cycles: ?
+
+  inx
+0x4014: e8               inx                                      cycles: ?
+
+  jmp message_loop
+0x4015: 4c 0a 40         jmp 0x400a                               cycles: ?
+
+
+button_press:
+  lda.b #1
+0x4018: a9 01            lda #0x0001                              cycles: ?
+
+  bit BUTTON
+0x401a: 2c 00 80         bit 0x8000                               cycles: ?
+
+  beq button_press
+0x401d: f0 f9            beq 0x4018 (offset=-7)                   cycles: ?
+
+
+button_release:
+  lda.b #1
+0x401f: a9 01            lda #0x0001                              cycles: ?
+
+  bit BUTTON
+0x4021: 2c 00 80         bit 0x8000                               cycles: ?
+
+  bne button_release
+0x4024: d0 f9            bne 0x401f (offset=-7)                   cycles: ?
+
+
+begin_transfer:
+  lda.b #ram_start & 255
+0x4026: a9 00            lda #0x0000                              cycles: ?
+
+  sta address + 0
+0x4028: 85 10            sta 0x10                                 cycles: ?
+
+  lda.b #ram_start >> 8
+0x402a: a9 02            lda #0x0002                              cycles: ?
+
+  sta address + 1
+0x402c: 85 11            sta 0x11                                 cycles: ?
+
+
+  lda.b #1
+0x402e: a9 01            lda #0x0001                              cycles: ?
+
+  sta packet_count
+0x4030: 85 14            sta 0x14                                 cycles: ?
+
+
+  lda.b #NAK
+0x4032: a9 15            lda #0x0115                              cycles: ?
+
+  jsr write_uart
+0x4034: 20 c5 40         jsr 0x40c5                               cycles: ?
+
+
+get_next_packet:
+  jsr read_uart
+0x4037: 20 b8 40         jsr 0x40b8                               cycles: ?
+
+  cmp.b #SOH
+0x403a: c9 01            cmp #0x0001                              cycles: ?
+
+  beq get_packet_data
+0x403c: f0 0a            beq 0x4048 (offset=10)                   cycles: ?
+
+  cmp.b #EOT
+0x403e: c9 04            cmp #0x0004                              cycles: ?
+
+  bne get_next_packet_error
+0x4040: d0 03            bne 0x4045 (offset=3)                    cycles: ?
+
+  jmp done
+0x4042: 4c a7 40         jmp 0x40a7                               cycles: ?
+
+get_next_packet_error:
+  jmp error
+0x4045: 4c b0 40         jmp 0x40b0                               cycles: ?
+
+
+get_packet_data:
+  ldx.b #0
+0x4048: a2 00            ldx #0x0100                              cycles: ?
+
+get_packet_data_loop:
+  jsr read_uart
+0x404a: 20 b8 40         jsr 0x40b8                               cycles: ?
+
+  sta packet_data,x
+0x404d: 95 18            sta 0x18,x                               cycles: ?
+
+  inx
+0x404f: e8               inx                                      cycles: ?
+
+  cpx.b #131
+0x4050: e0 83            cpx #0x0083                              cycles: ?
+
+  bne get_packet_data_loop
+0x4052: d0 f6            bne 0x404a (offset=-10)                  cycles: ?
+
+
+check_packet_number:
+  lda packet_data + 0
+0x4054: a5 18            lda 0x18                                 cycles: ?
+
+  cmp packet_count
+0x4056: c5 14            cmp 0x14                                 cycles: ?
+
+  beq check_packet_number_inverse
+0x4058: f0 03            beq 0x405d (offset=3)                    cycles: ?
+
+  jmp error
+0x405a: 4c b0 40         jmp 0x40b0                               cycles: ?
+
+
+check_packet_number_inverse:
+  clc
+0x405d: 18               clc                                      cycles: ?
+
+  lda packet_data + 0
+0x405e: a5 18            lda 0x18                                 cycles: ?
+
+  adc packet_data + 1
+0x4060: 65 19            adc 0x19                                 cycles: ?
+
+  cmp.b #0xff
+0x4062: c9 ff            cmp #0x00ff                              cycles: ?
+
+  beq test_checksum
+0x4064: f0 03            beq 0x4069 (offset=3)                    cycles: ?
+
+  jmp error
+0x4066: 4c b0 40         jmp 0x40b0                               cycles: ?
+
+
+test_checksum:
+  lda.b #0
+0x4069: a9 00            lda #0x0000                              cycles: ?
+
+  pha
+0x406b: 48               pha                                      cycles: ?
+
+  pha
+0x406c: 48               pha                                      cycles: ?
+
+  ldx.b #127
+0x406d: a2 7f            ldx #0x007f                              cycles: ?
+
+  clc
+0x406f: 18               clc                                      cycles: ?
+
+test_checksum_loop:
+  pla
+0x4070: 68               pla                                      cycles: ?
+
+  adc.b packet_data + 2,x
+0x4071: 75 1a            adc 0x1a,x                               cycles: ?
+
+  tay
+0x4073: a8               tay                                      cycles: ?
+
+  pla
+0x4074: 68               pla                                      cycles: ?
+
+  adc.b #0
+0x4075: 69 00            adc #0x0000                              cycles: ?
+
+  pha
+0x4077: 48               pha                                      cycles: ?
+
+  phy
+0x4078: 5a               phy                                      cycles: ?
+
+  dex
+0x4079: ca               dex                                      cycles: ?
+
+  bpl test_checksum_loop
+0x407a: 10 f4            bpl 0x4070 (offset=-12)                  cycles: ?
+
+  pla
+0x407c: 68               pla                                      cycles: ?
+
+  ply
+0x407d: 7a               ply                                      cycles: ?
+
+  cmp packet_data + 130
+0x407e: c5 9a            cmp 0x9a                                 cycles: ?
+
+  beq store_packet
+0x4080: f0 03            beq 0x4085 (offset=3)                    cycles: ?
+
+  jmp error
+0x4082: 4c b0 40         jmp 0x40b0                               cycles: ?
+
+
+store_packet:
+  ldx.b #127
+0x4085: a2 7f            ldx #0x007f                              cycles: ?
+
+  txy
+0x4087: 9b               txy                                      cycles: ?
+
+store_packet_loop:
+  lda packet_data + 2,x
+0x4088: b5 1a            lda 0x1a,x                               cycles: ?
+
+  sta (address),y
+0x408a: 91 10            sta (0x10),y                             cycles: ?
+
+  dex
+0x408c: ca               dex                                      cycles: ?
+
+  dey
+0x408d: 88               dey                                      cycles: ?
+
+  bpl store_packet_loop
+0x408e: 10 f8            bpl 0x4088 (offset=-8)                   cycles: ?
+
+
+update_address:
+  clc
+0x4090: 18               clc                                      cycles: ?
+
+  lda address + 0
+0x4091: a5 10            lda 0x10                                 cycles: ?
+
+  adc.b #128
+0x4093: 69 80            adc #0x0080                              cycles: ?
+
+  sta address + 0
+0x4095: 85 10            sta 0x10                                 cycles: ?
+
+  lda address + 1
+0x4097: a5 11            lda 0x11                                 cycles: ?
+
+  adc.b #0
+0x4099: 69 00            adc #0x0000                              cycles: ?
+
+  sta address + 1
+0x409b: 85 11            sta 0x11                                 cycles: ?
+
+
+  inc packet_count
+0x409d: e6 14            inc 0x14                                 cycles: ?
+
+
+  lda.b #ACK
+0x409f: a9 06            lda #0x0106                              cycles: ?
+
+  jsr write_uart
+0x40a1: 20 c5 40         jsr 0x40c5                               cycles: ?
+
+
+  jmp get_next_packet
+0x40a4: 4c 37 40         jmp 0x4037                               cycles: ?
+
+
+done:
+  lda.b #ACK
+0x40a7: a9 06            lda #0x0106                              cycles: ?
+
+  jsr write_uart
+0x40a9: 20 c5 40         jsr 0x40c5                               cycles: ?
+
+
+  ; run user program
+  jml ram_start
+0x40ac: 5c 00 02 00      jmp 0x000200                             cycles: ?
+
+
+error:
+  lda.b #NAK
+0x40b0: a9 15            lda #0x0115                              cycles: ?
+
+  jsr write_uart
+0x40b2: 20 c5 40         jsr 0x40c5                               cycles: ?
+
+  jmp get_next_packet
+0x40b5: 4c 37 40         jmp 0x4037                               cycles: ?
+
+
+read_uart:
+  php
+0x40b8: 08               php                                      cycles: ?
+
+read_uart_wait:
+  lda 0x800d
+0x40b9: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_RX_READY
+0x40bc: 29 02            and #0x0002                              cycles: ?
+
+  beq read_uart_wait
+0x40be: f0 f9            beq 0x40b9 (offset=-7)                   cycles: ?
+
+  lda 0x800c
+0x40c0: ad 0c 80         lda 0x800c                               cycles: ?
+
+  plp
+0x40c3: 28               plp                                      cycles: ?
+
+  rts
+0x40c4: 60               rts                                      cycles: ?
+
+
+write_uart:
+  php
+0x40c5: 08               php                                      cycles: ?
+
+  sta 0x800b
+0x40c6: 8d 0b 80         sta 0x800b                               cycles: ?
+
+write_uart_wait:
+  lda 0x800d
+0x40c9: ad 0d 80         lda 0x800d                               cycles: ?
+
+  and.b #UART_TX_BUSY
+0x40cc: 29 01            and #0x0001                              cycles: ?
+
+  bne write_uart_wait
+0x40ce: d0 f9            bne 0x40c9 (offset=-7)                   cycles: ?
+
+  plp
+0x40d0: 28               plp                                      cycles: ?
+
+  rts
+0x40d1: 60               rts                                      cycles: ?
+
+
+message_text:
+  db "Ready.\r\n\0"
+
+data sections:
+4004: 42 fb                                            B.
+40d2: 52 65 61 64 79 2e 0d 0a 00                       Read.....
+

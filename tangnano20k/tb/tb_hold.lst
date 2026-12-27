@@ -1,0 +1,197 @@
+;; The program of tb_hold.v: all modes, stack, block moves, decimal, BRK, COP. It ends
+;; with STP. The handlers count in the direct page, D = 0.
+.65832
+CNT equ 0x40
+.org 0x4000
+start:
+  cld
+0x4000: d8               cld                                      cycles: ?
+
+  ldx.b #0xff
+0x4001: a2 ff            ldx #0x00ff                              cycles: ?
+
+  txs
+0x4003: 9a               txs                                      cycles: ?
+
+  cli
+0x4004: 58               cli                                      cycles: ?
+
+  lda.b #0x12
+0x4005: a9 12            lda #0x0012                              cycles: ?
+
+  pha
+0x4007: 48               pha                                      cycles: ?
+
+  sed
+0x4008: f8               sed                                      cycles: ?
+
+  adc.b #0x99
+0x4009: 69 99            adc #0x0099                              cycles: ?
+
+  cld
+0x400b: d8               cld                                      cycles: ?
+
+  sta 0x0300
+0x400c: 8d 00 03         sta 0x0300                               cycles: ?
+
+  jsr sub
+0x400f: 20 6e 40         jsr 0x406e                               cycles: ?
+
+  brk
+0x4012: 00               brk                                      cycles: ?
+
+  nop
+0x4013: ea               nop                                      cycles: ?
+
+  .db 0x02, 0x00         ; cop
+  clc
+0x4016: 18               clc                                      cycles: ?
+
+  xce                    ; 65816
+0x4017: fb               xce                                      cycles: ?
+
+  rep #0x30
+0x4018: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #0x0004
+0x401a: a9 04 00         lda #0x0004                              cycles: ?
+
+  ldx.w #0x4000
+0x401d: a2 00 40         ldx #0x4000                              cycles: ?
+
+  ldy.w #0x0310
+0x4020: a0 10 03         ldy #0x0310                              cycles: ?
+
+  .db 0x54, 0x00, 0x00   ; mvn, 3 bytes
+  sta 0x0320
+0x4026: 8d 20 03         sta 0x0320                               cycles: ?
+
+  pea 0x1234
+0x4029: f4 34 12         pea 0x1234                               cycles: ?
+
+  pla
+0x402c: 68               pla                                      cycles: ?
+
+  brk
+0x402d: 00               brk                                      cycles: ?
+
+  nop
+0x402e: ea               nop                                      cycles: ?
+
+  sep #0x20
+0x402f: e2 20            sep #0x20                                cycles: ?
+
+  sec
+0x4031: 38               sec                                      cycles: ?
+
+  clv
+0x4032: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb         ; 65832, 32 bit A
+  rep #0x30
+0x4035: c2 30            rep #0x30                                cycles: ?
+
+  .db 0xa9, 0x05, 0x00, 0x00, 0x00    ; lda #5
+  .db 0xa2, 0x00, 0x40, 0x00, 0x00    ; ldx #0x4000
+  .db 0xa0, 0x40, 0x03, 0x00, 0x00    ; ldy #0x340
+  .db 0x54               ; mvn, 1 byte
+  inc 0x0300
+0x4047: ee 00 03         inc 0x0300                               cycles: ?
+
+  .db 0xa2, 0x23, 0x40, 0x00, 0x00
+  .db 0xa0, 0x63, 0x03, 0x00, 0x00
+  .db 0xa9, 0x03, 0x00, 0x00, 0x00
+  .db 0x44               ; mvp, 1 byte
+  pha
+0x405a: 48               pha                                      cycles: ?
+
+  plx
+0x405b: fa               plx                                      cycles: ?
+
+  jsl long
+0x405c: 22 72 40 00      jsr 0x004072                             cycles: ?
+
+  sei
+0x4060: 78               sei                                      cycles: ?
+
+  nop
+0x4061: ea               nop                                      cycles: ?
+
+  nop
+0x4062: ea               nop                                      cycles: ?
+
+  cli
+0x4063: 58               cli                                      cycles: ?
+
+  nop
+0x4064: ea               nop                                      cycles: ?
+
+  .db 0x02, 0x00
+  stx 0x0330
+0x4067: 8e 30 03         stx 0x0330                               cycles: ?
+
+  sta 0x0334
+0x406a: 8d 34 03         sta 0x0334                               cycles: ?
+
+  stp
+0x406d: db               stp                                      cycles: ?
+
+sub:
+  inc 0x0301
+0x406e: ee 01 03         inc 0x0301                               cycles: ?
+
+  rts
+0x4071: 60               rts                                      cycles: ?
+
+long:
+  ror 0x0302
+0x4072: 6e 02 03         ror 0x0302                               cycles: ?
+
+  rtl
+0x4075: 6b               rtl                                      cycles: ?
+
+h_irq:
+  inc CNT
+0x4076: e6 40            inc 0x40                                 cycles: ?
+
+  rti
+0x4078: 40               rti                                      cycles: ?
+
+h_nmi:
+  inc CNT+8
+0x4079: e6 48            inc 0x48                                 cycles: ?
+
+  rti
+0x407b: 40               rti                                      cycles: ?
+
+h_brk:
+  inc CNT+16
+0x407c: e6 50            inc 0x50                                 cycles: ?
+
+  rti
+0x407e: 40               rti                                      cycles: ?
+
+h_cop:
+  inc CNT+24
+0x407f: e6 58            inc 0x58                                 cycles: ?
+
+  rti
+0x4081: 40               rti                                      cycles: ?
+
+.org 0xffd4
+  .dw h_cop, h_brk, 0, h_nmi, 0, h_irq
+.org 0xffe4
+  .dw h_cop, h_brk, 0, h_nmi, 0, h_irq
+.org 0xfff4
+  .dw h_cop, 0, 0, h_nmi, 0, h_irq
+data sections:
+4014: 02 00                                            ..
+4023: 54 00 00                                         T..
+4033: 42 fb                                            B.
+4037: a9 05 00 00 00 a2 00 40 00 00 a0 40 03 00 00 54  .......@...@...T
+404a: a2 23 40 00 00 a0 63 03 00 00 a9 03 00 00 00 44  .#@...c........D
+4065: 02 00                                            ..
+ffd4: 7f 40 7c 40 00 00 79 40 00 00 76 40              .@.@...@..v@
+ffe4: 7f 40 7c 40 00 00 79 40 00 00 76 40              .@.@...@..v@
+fff4: 7f 40 00 00 00 00 79 40 00 00 76 40              .@.....@..v@
+

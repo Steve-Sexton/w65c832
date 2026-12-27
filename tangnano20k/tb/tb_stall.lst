@@ -1,0 +1,63 @@
+;; Writes and reads on the SD card, for run_monitor_tb.py. The bench puts the first access in
+;; place of the word FIRST. Without a card the CPU waits there for ever. With a card each new
+;; page makes it wait for some time, and the wait ends while the painter works.
+
+.65832
+.org 0x4000
+  clc
+0x4000: 18               clc                                      cycles: ?
+
+  xce                    ; 65816
+0x4001: fb               xce                                      cycles: ?
+
+  rep #0x30
+0x4002: c2 30            rep #0x30                                cycles: ?
+
+  ldx.w #0x01ff
+0x4004: a2 ff 01         ldx #0x01ff                              cycles: ?
+
+  txs
+0x4007: 9a               txs                                      cycles: ?
+
+  lda.w #0x1234
+0x4008: a9 34 12         lda #0x1234                              cycles: ?
+
+  sta 0x0010
+0x400b: 85 10            sta 0x10                                 cycles: ?
+
+  sta.l 0x010000
+0x400d: 8f 00 00 01      sta 0x010000                             cycles: ?
+
+again:
+  sta.l 0x010200
+0x4011: 8f 00 02 01      sta 0x010200                             cycles: ?
+
+  inc 0x0010
+0x4015: e6 10            inc 0x10                                 cycles: ?
+
+  lda.l 0x010400
+0x4017: af 00 04 01      lda 0x010400                             cycles: ?
+
+  sta 0x0014
+0x401b: 85 14            sta 0x14                                 cycles: ?
+
+  sta.l 0x010401
+0x401d: 8f 01 04 01      sta 0x010401                             cycles: ?
+
+  lda.l 0x010000
+0x4021: af 00 00 01      lda 0x010000                             cycles: ?
+
+  pha
+0x4025: 48               pha                                      cycles: ?
+
+  pla
+0x4026: 68               pla                                      cycles: ?
+
+  inx
+0x4027: e8               inx                                      cycles: ?
+
+  jmp again
+0x4028: 4c 11 40         jmp 0x4011                               cycles: ?
+
+data sections:
+

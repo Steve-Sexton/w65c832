@@ -1,0 +1,87 @@
+;; WAI and the SD card for tb_control.v. The card has NOP, NOP, RTL at 0x014010.
+.65832
+CNT equ 0x40
+.org 0x4000
+start:
+  ldx.b #0xff
+0x4000: a2 ff            ldx #0x00ff                              cycles: ?
+
+  txs
+0x4002: 9a               txs                                      cycles: ?
+
+  sei
+0x4003: 78               sei                                      cycles: ?
+
+  wai                    ; an IRQ ends it, but does not come in: I = 1
+0x4004: cb               wai                                      cycles: ?
+
+  inc 0x0200
+0x4005: ee 00 02         inc 0x0200                               cycles: ?
+
+  cli
+0x4008: 58               cli                                      cycles: ?
+
+  nop
+0x4009: ea               nop                                      cycles: ?
+
+  nop
+0x400a: ea               nop                                      cycles: ?
+
+  jmp next
+0x400b: 4c 30 40         jmp 0x4030                               cycles: ?
+
+.org 0x4030
+next:
+  wai
+0x4030: cb               wai                                      cycles: ?
+
+  inc 0x0201
+0x4031: ee 01 02         inc 0x0201                               cycles: ?
+
+  jsl 0x004010
+0x4034: 22 10 40 00      jsr 0x004010                             cycles: ?
+
+  jsl 0x014010
+0x4038: 22 10 40 01      jsr 0x014010                             cycles: ?
+
+  lda.b #0x77
+0x403c: a9 77            lda #0x0077                              cycles: ?
+
+  sta.l 0x010202
+0x403e: 8f 02 02 01      sta 0x010202                             cycles: ?
+
+  sta 0x0202
+0x4042: 8d 02 02         sta 0x0202                               cycles: ?
+
+  stp
+0x4045: db               stp                                      cycles: ?
+
+.org 0x4010
+  nop
+0x4010: ea               nop                                      cycles: ?
+
+  nop
+0x4011: ea               nop                                      cycles: ?
+
+  rtl
+0x4012: 6b               rtl                                      cycles: ?
+
+h_irq:
+  inc CNT
+0x4013: e6 40            inc 0x40                                 cycles: ?
+
+  rti
+0x4015: 40               rti                                      cycles: ?
+
+h_nmi:
+  inc CNT+8
+0x4016: e6 48            inc 0x48                                 cycles: ?
+
+  rti
+0x4018: 40               rti                                      cycles: ?
+
+.org 0xfff4
+  .dw 0, 0, 0, h_nmi, 0, h_irq
+data sections:
+fff4: 00 00 00 00 00 00 16 40 00 00 13 40              .......@...@
+

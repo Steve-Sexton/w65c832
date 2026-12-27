@@ -1,0 +1,117 @@
+;; Code on the card in 3 sectors: a loop, a subroutine and a second one. BRK takes its vector
+;; from a fourth sector. RAM and ROM hold no code.
+.65832
+.include "bench.inc"
+.org 0x4000
+  begin
+0x4000: 18               clc                                      cycles: ?
+
+0x4001: fb               xce                                      cycles: ?
+
+0x4002: e2 30            sep #0x30                                cycles: ?
+
+0x4004: a9 01            lda #0x0001                              cycles: ?
+
+0x4006: 8d 3f 80         sta 0x803f                               cycles: ?
+
+  rep #0x30
+0x4009: c2 30            rep #0x30                                cycles: ?
+
+  lda.w #1
+0x400b: a9 01 00         lda #0x0001                              cycles: ?
+
+  ldx.w #100
+0x400e: a2 64 00         ldx #0x0064                              cycles: ?
+
+  jmp 0xc000
+0x4011: 4c 00 c0         jmp 0xc000                               cycles: ?
+
+
+.org 0xc000
+loop:
+  jsr step_1
+0xc000: 20 00 c3         jsr 0xc300                               cycles: ?
+
+  jsr step_2
+0xc003: 20 00 c5         jsr 0xc500                               cycles: ?
+
+  brk
+0xc006: 00               brk                                      cycles: ?
+
+  .db 0
+  dex
+0xc008: ca               dex                                      cycles: ?
+
+  bne loop
+0xc009: d0 f5            bne 0xc000 (offset=-11)                  cycles: ?
+
+  result
+0xc00b: e2 20            sep #0x20                                cycles: ?
+
+0xc00d: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0xc010: eb               xba                                      cycles: ?
+
+0xc011: 8d 3e 80         sta 0x803e                               cycles: ?
+
+0xc014: c2 20            rep #0x20                                cycles: ?
+
+  finish
+0xc016: e2 20            sep #0x20                                cycles: ?
+
+0xc018: a9 02            lda #0x0002                              cycles: ?
+
+0xc01a: 8d 3f 80         sta 0x803f                               cycles: ?
+
+0xc01d: 4c 1d c0         jmp 0xc01d                               cycles: ?
+
+
+.org 0xc300
+step_1:
+  asl
+0xc300: 0a               asl                                      cycles: ?
+
+  bcc no_carry
+0xc301: 90 03            bcc 0xc306 (offset=3)                    cycles: ?
+
+  eor.w #0x1021
+0xc303: 49 21 10         eor #0x1021                              cycles: ?
+
+no_carry:
+  rts
+0xc306: 60               rts                                      cycles: ?
+
+
+.org 0xc500
+step_2:
+  sta 0x10
+0xc500: 85 10            sta 0x10                                 cycles: ?
+
+  txa
+0xc502: 8a               txa                                      cycles: ?
+
+  clc
+0xc503: 18               clc                                      cycles: ?
+
+  adc 0x10
+0xc504: 65 10            adc 0x10                                 cycles: ?
+
+  rts
+0xc506: 60               rts                                      cycles: ?
+
+
+.org 0xc580
+break:
+  inc
+0xc580: 1a               inc                                      cycles: ?
+
+  rti
+0xc581: 40               rti                                      cycles: ?
+
+
+.org 0xffe6
+  .dw break
+data sections:
+c007: 00                                               .
+ffe6: 80 c5                                            ..
+

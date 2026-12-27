@@ -123,6 +123,7 @@ simulation, but on the board it worked. The program does not use interrupts. IRQ
 |---|---|
 | `README.md` | This page |
 | `prime.asm` | The program. `WIDTH equ 16` makes the one with 16 bit registers |
+| `prime.hex`, `prime.lst` | Output of naken_asm: the machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../../tangnano20k/tools/assemble.py) |
 | `check.py` | The test |
 | `sim_top.v` | The `system` design for the test, with the lines that the test looks at |
 | `sim_main.cpp` | Clock, buttons and serial port for the test |

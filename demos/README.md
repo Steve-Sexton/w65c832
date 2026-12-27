@@ -25,10 +25,21 @@ HDMI screen. The two LCDs are a part of that screen: you need no other parts. `p
 
 [`prime`](prime/README.md) has its own steps.
 
+## The output of naken_asm
+
+Each folder also has the machine code (`.hex`) and the listing (`.lst`) of its program. After a change of a program
+or of an `.inc` file, run [`assemble.py`](../tangnano20k/tools/assemble.py) in the folder `tangnano20k` and commit the
+new files with the change:
+
+    python tools/assemble.py ../demos
+
+The PC tool does not read these files. It assembles the `.asm` for each load, so the board always gets the present program.
+
 ## Test a demo
 
 Each folder has a `check.py`. It loads the demo into the simulated board and compares the result with a Python model. It also
-plants faults in a copy and must find them. It needs the tools of [the monitor tests](../docs/testing.md#hdmi-monitor).
+plants faults in a copy and must find them. The test starts with an old picture in the color LCD, as on a real board: a reset
+does not clear it, so each demo must do that. It needs the tools of [the monitor tests](../docs/testing.md#hdmi-monitor).
 
 | File | What it is |
 |---|---|

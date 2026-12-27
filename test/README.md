@@ -42,6 +42,7 @@ Assembly programs for the CPU, and 2 include files. They are examples more than 
 | [`simple.asm`](simple.asm) | Short instruction trial. Stops at the `brk` in line 25. No test |
 | [`read_winbond.asm`](read_winbond.asm) | Reads address 0xc000, then ends at a `brk`. No test |
 | [`winbond_data.asm`](winbond_data.asm) | Only data at 0xc000 and up, no code. No test |
+| `<name>.hex`, `<name>.lst` | For each `.asm` here: the output of naken_asm. The machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../tangnano20k/tools/assemble.py) |
 
 ## This folder
 

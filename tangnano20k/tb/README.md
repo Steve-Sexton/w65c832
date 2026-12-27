@@ -122,6 +122,7 @@ Subfolders: [bench](bench/README.md) (speed), [compare](compare/README.md) (old 
 | [`tb_stall.asm`](tb_stall.asm) | SD card accesses that stall the CPU, for `run_monitor_tb.py` |
 | [`tb_times.asm`](tb_times.asm) | Program of `tb_times.v` |
 | [`tb_two_pictures.asm`](tb_two_pictures.asm) | One full picture after the other on the color LCD, for `run_lcd_tb.py`. Example for the mode with two pictures |
+| `<name>.hex`, `<name>.lst` | For each `.asm` here: the output of naken_asm. The machine code (Intel HEX), and the listing with the address and the bytes of each instruction. Made by [`assemble.py`](../tools/assemble.py) |
 
 ## This folder
 

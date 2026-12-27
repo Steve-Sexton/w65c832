@@ -1,0 +1,2441 @@
+;; Conway's Game of Life on the color LCD of the monitor design: 96 x 64 cells.
+;;
+;; One row is three 32 bit words. The left cell is bit 31. The program never looks at one cell to
+;; find its next state. It adds the 8 neighbors of 32 cells at the same time, with AND, EOR and ORA:
+;; bit n of each word belongs to cell n.
+;;
+;; The field has no edge: the left side touches the right side, and the top touches the bottom.
+;;
+;; S1 (IRQ) or S2 (NMI): the next pattern. A new pattern also comes when the picture repeats itself,
+;; and after 3000 generations.
+;;
+;; The CPU stays in the 65832 mode with E8 = 1: A, X and Y have 32 bits.
+
+.65832
+
+SPI_TX    equ 0x8001       ; port 0: the color LCD
+SPI_CTL   equ 0x8003
+SPI_DIV   equ 0x8005
+LCD_PINS  equ 0x800a       ; bit 0: reset, active low. Bit 1: data, not command. Bit 2: chip select, active low
+UART_TX   equ 0x800b
+UART_CTL  equ 0x800d
+TEXT_LCD  equ 0x800e       ; port 1: the text LCD
+TEXT_CTL  equ 0x8010
+TEXT_CS   equ 0x8011
+TEXT_DIV  equ 0x8012
+
+;; One 32 bit store to 0x8000 writes 0x8000 to 0x8003: the color goes to SPI_TX, and the 2 to
+;; SPI_CTL starts the transfer. So one instruction sends one pixel. The transfer needs 19 clocks
+;; (src/spi.v) and the instruction 22, so the program does not have to wait.
+PIXEL     equ 0x8000
+BLACK     equ 0x02000000   ; colors: RRRGGGBB in bits 15:8
+NEW       equ 0x0200ff00   ; white
+ALIVE     equ 0x02005c00   ; green
+GHOST     equ 0x02000200   ; blue
+
+;; ---- Memory ----
+;; Each row of the field has a record of 80 bytes. D points to a record, so all rows use the same
+;; short direct page addresses. Records 1 to 64 are the field. Record 0 has the sums of row 64, and
+;; record 65 those of row 1.
+ONES      equ 0            ; 3 words: left + cell + right, bit 0 of the sum
+TWOS      equ 12           ; 3 words: bit 1 of the sum
+CELL      equ 24           ; 3 words: the cells
+TRAIL     equ 36           ; 3 words: the cells that were alive a moment ago
+SIDE1     equ 48           ; 3 words: left + right, bit 0 of the sum
+SIDE2     equ 60           ; 3 words: bit 1 of the sum
+TEMP      equ 72           ; 2 words
+RECORD    equ 80
+UP        equ 0            ; when D points to the row above
+MID       equ RECORD
+DOWN      equ 2 * RECORD
+
+FIELD     equ 0x0400       ; record 0
+ROW_1     equ FIELD + RECORD
+ROW_64    equ FIELD + 64 * RECORD
+FIELD_END equ FIELD + 65 * RECORD
+MEM_END   equ FIELD + 66 * RECORD
+
+;; These are above 0x00ff, so the assembler takes 16 bit addresses for them: D does not count.
+count     equ 0x0100       ; generation, 8 decimal digits
+next      equ 0x0104       ; not 0: a button wants a new pattern
+pattern   equ 0x0108       ; number of the pattern * 4
+random    equ 0x010c       ; the last random number
+fade      equ 0x0110       ; the cells that keep their trail
+sum       equ 0x0114       ; sum of all cells, to find out if the picture repeats itself
+until_sum equ 0x0118       ; generations until the next sum
+char      equ 0x011c       ; address of the next character for the serial port
+rows      equ 0x0120
+repeat    equ 0x0124
+copies    equ 0x0128
+place     equ 0x012c
+line      equ 0x0140       ; the text with the generation
+
+LIMIT     equ 0x3000       ; decimal
+
+.org 0x4000
+  jmp start
+0x4000: 4c 46 43         jmp 0x4346                               cycles: ?
+
+
+;; ---- Data ---- (before the code that reads it)
+
+lcd_commands:              ; as in test/winbond_lcd.asm, but with 1 byte for each pixel
+  .db 0xae, 0xa0, 0x32, 0xa1, 0x00, 0xa2, 0x00, 0xa4, 0xa8, 0x3f, 0xad, 0x8e, 0xb0, 0x0b
+  .db 0xb1, 0x31, 0xb3, 0xf0, 0x8a, 0x64, 0x8b, 0x78, 0x8c, 0x64, 0xbb, 0x3a, 0xbe, 0x3e
+  .db 0x87, 0x06, 0x81, 0x91, 0x82, 0x50, 0x83, 0x7d, 0x15, 0, 95, 0x75, 0, 63, 0xaf
+lcd_commands_end:
+
+title:                     ; 12 clears the text of page 2
+  .db 12
+  .db "GAME OF LIFE on the W65C832: 96 x 64 cells, each row is three 32 bit words", 10
+  .db "One 32 bit register holds 32 cells. AND, OR, EOR and shifts give the next", 10
+  .db "state of all 32 together. With 8 bit registers this needs 2.6 x the clocks.", 10
+  .db "White: a new cell.  Green: it lives on.  Blue: it was alive a moment ago.", 10
+  .db "S1 or S2: the next pattern", 10, 10, 0
+pattern_text:
+  .db "Pattern: ", 0
+new_line:
+  .db 10, 0
+line_text:
+  .db 13, "Generation "
+line_digits:               ; 8 digits and a 0
+DIGITS    equ line + (line_digits - line_text)
+
+lcd_title:
+  .db "|-    GAME OF LIFE    32 cells at one timePattern:            ", 0
+
+;; A pattern: a name with 20 characters and a 0. The address of the cells of its first row. Its number of
+;; rows. How many times each row comes. Then 3 words for each row. 0 rows: random cells.
+pattern_65832:
+  .db "65832               ", 0
+  .dc32 ROW_1 + 20 * RECORD + CELL, 7, 3
+  .dc32 0b00000011111111111111100111111111, 0b11111100111111111111111001111111, 0b11111111001111111111111110000000
+  .dc32 0b00000011100000000000000111000000, 0b00000000111000000000111000000000, 0b00000111000000000000001110000000
+  .dc32 0b00000011100000000000000111000000, 0b00000000111000000000111000000000, 0b00000111000000000000001110000000
+  .dc32 0b00000011111111111111100111111111, 0b11111100111111111111111000001111, 0b11111111001111111111111110000000
+  .dc32 0b00000011100000000011100000000000, 0b00011100111000000000111000000000, 0b00000111001110000000000000000000
+  .dc32 0b00000011100000000011100000000000, 0b00011100111000000000111000000000, 0b00000111001110000000000000000000
+  .dc32 0b00000011111111111111100111111111, 0b11111100111111111111111001111111, 0b11111111001111111111111110000000
+pattern_gun:
+  .db "Gosper glider gun   ", 0
+  .dc32 ROW_1 + 4 * RECORD + CELL, 9, 1
+  .dc32 0b00000000000000000000000000100000, 0b00000000000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000000000000000010100000, 0b00000000000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000000110000001100000000, 0b00001100000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000001000100001100000000, 0b00001100000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00110000000010000010001100000000, 0b00000000000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00110000000010001011000010100000, 0b00000000000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000010000010000000100000, 0b00000000000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000001000100000000000000, 0b00000000000000000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000000110000000000000000, 0b00000000000000000000000000000000, 0b00000000000000000000000000000000
+pattern_acorn:
+  .db "Acorn, 7 cells      ", 0
+  .dc32 ROW_1 + 30 * RECORD + CELL, 3, 1
+  .dc32 0b00000000000000000000000000000000, 0b00000000000001000000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000000000000000000000000, 0b00000000000000010000000000000000, 0b00000000000000000000000000000000
+  .dc32 0b00000000000000000000000000000000, 0b00000000000011001110000000000000, 0b00000000000000000000000000000000
+pattern_random:
+  .db "Random cells        ", 0
+  .dc32 0, 0, 0
+patterns:
+  .dc32 pattern_65832, pattern_gun, pattern_acorn, pattern_random
+patterns_end:
+
+;; ---- Start ----
+
+start:
+  sec
+0x4346: 38               sec                                      cycles: ?
+
+  clv
+0x4347: b8               clv                                      cycles: ?
+
+  .db 0x42, 0xfb           ; xfe: 65832 mode, E8 = 1
+  rep #0x30                ; A, X and Y have 32 bits
+0x434a: c2 30            rep #0x30                                cycles: ?
+
+  ldx.l #0x1fff
+0x434c: a2 ff 1f 00 00   ldx #0x1fff                              cycles: ?
+
+  txs
+0x4351: 9a               txs                                      cycles: ?
+
+  lda.l #0
+0x4352: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  tcd
+0x4357: 5b               tcd                                      cycles: ?
+
+  stz next
+0x4358: 9c 04 01         stz 0x0104                               cycles: ?
+
+  stz pattern
+0x435b: 9c 08 01         stz 0x0108                               cycles: ?
+
+  stz count                ; a reset does not clear the RAM, and count changes the random cells
+0x435e: 9c 00 01         stz 0x0100                               cycles: ?
+
+  lda.l #0x65832
+0x4361: a9 32 58 06 00   lda #0x5832                              cycles: ?
+
+  sta random
+0x4366: 8d 0c 01         sta 0x010c                               cycles: ?
+
+  lda.l #0xfffefffe        ; one cell of 16 loses its trail
+0x4369: a9 fe ff fe ff   lda #0xfffe                              cycles: ?
+
+  sta fade
+0x436e: 8d 10 01         sta 0x0110                               cycles: ?
+
+  jsr lcd_start
+0x4371: 20 31 4a         jsr 0x4a31                               cycles: ?
+
+  cli
+0x4374: 58               cli                                      cycles: ?
+
+
+new_pattern:
+  stz next
+0x4375: 9c 04 01         stz 0x0104                               cycles: ?
+
+  lda random               ; the time of the button makes the random cells different
+0x4378: ad 0c 01         lda 0x010c                               cycles: ?
+
+  eor count
+0x437b: 4d 00 01         eor 0x0100                               cycles: ?
+
+  bne new_random
+0x437e: d0 01            bne 0x4381 (offset=1)                    cycles: ?
+
+  inc
+0x4380: 1a               inc                                      cycles: ?
+
+new_random:
+  sta random
+0x4381: 8d 0c 01         sta 0x010c                               cycles: ?
+
+  stz count
+0x4384: 9c 00 01         stz 0x0100                               cycles: ?
+
+  stz sum
+0x4387: 9c 14 01         stz 0x0114                               cycles: ?
+
+  lda.l #6
+0x438a: a9 06 00 00 00   lda #0x0006                              cycles: ?
+
+  sta until_sum
+0x438f: 8d 18 01         sta 0x0118                               cycles: ?
+
+  jsr load_pattern
+0x4392: 20 77 4a         jsr 0x4a77                               cycles: ?
+
+  jsr show_text
+0x4395: 20 ca 49         jsr 0x49ca                               cycles: ?
+
+  jsr picture
+0x4398: 20 85 48         jsr 0x4885                               cycles: ?
+
+
+  ;; Show the start for about 1 second.
+  ldx.l #800000
+0x439b: a2 00 35 0c 00   ldx #0x3500                              cycles: ?
+
+pause:
+  lda next
+0x43a0: ad 04 01         lda 0x0104                               cycles: ?
+
+  bne pause_end
+0x43a3: d0 03            bne 0x43a8 (offset=3)                    cycles: ?
+
+  dex
+0x43a5: ca               dex                                      cycles: ?
+
+  bne pause
+0x43a6: d0 f8            bne 0x43a0 (offset=-8)                   cycles: ?
+
+pause_end:
+
+generation:
+  lda next
+0x43a8: ad 04 01         lda 0x0104                               cycles: ?
+
+  bne choose
+0x43ab: d0 39            bne 0x43e6 (offset=57)                   cycles: ?
+
+  jsr add_sides
+0x43ad: 20 05 44         jsr 0x4405                               cycles: ?
+
+  jsr new_cells
+0x43b0: 20 9e 44         jsr 0x449e                               cycles: ?
+
+calculated:
+  sed                      ; 8 decimal digits with one addition
+0x43b3: f8               sed                                      cycles: ?
+
+  lda count
+0x43b4: ad 00 01         lda 0x0100                               cycles: ?
+
+  clc
+0x43b7: 18               clc                                      cycles: ?
+
+  adc.l #1
+0x43b8: 69 01 00 00 00   adc #0x0001                              cycles: ?
+
+  sta count
+0x43bd: 8d 00 01         sta 0x0100                               cycles: ?
+
+  cld
+0x43c0: d8               cld                                      cycles: ?
+
+  jsr picture
+0x43c1: 20 85 48         jsr 0x4885                               cycles: ?
+
+generation_end:
+  lda count
+0x43c4: ad 00 01         lda 0x0100                               cycles: ?
+
+  cmp.l #LIMIT
+0x43c7: c9 00 30 00 00   cmp #0x3000                              cycles: ?
+
+  beq choose               ; for a pattern that never repeats itself
+0x43cc: f0 18            beq 0x43e6 (offset=24)                   cycles: ?
+
+
+  ;; Each 6 generations: a sum of all cells. The same sum again: nothing new comes. This finds
+  ;; pictures that repeat after 1, 2, 3 or 6 generations.
+  dec until_sum
+0x43ce: ce 18 01         dec 0x0118                               cycles: ?
+
+  bne generation
+0x43d1: d0 d5            bne 0x43a8 (offset=-43)                  cycles: ?
+
+  lda.l #6
+0x43d3: a9 06 00 00 00   lda #0x0006                              cycles: ?
+
+  sta until_sum
+0x43d8: 8d 18 01         sta 0x0118                               cycles: ?
+
+  jsr add_cells
+0x43db: 20 54 4b         jsr 0x4b54                               cycles: ?
+
+  cmp sum
+0x43de: cd 14 01         cmp 0x0114                               cycles: ?
+
+  sta sum
+0x43e1: 8d 14 01         sta 0x0114                               cycles: ?
+
+  bne generation
+0x43e4: d0 c2            bne 0x43a8 (offset=-62)                  cycles: ?
+
+
+choose:
+  lda pattern
+0x43e6: ad 08 01         lda 0x0108                               cycles: ?
+
+  clc
+0x43e9: 18               clc                                      cycles: ?
+
+  adc.l #4
+0x43ea: 69 04 00 00 00   adc #0x0004                              cycles: ?
+
+  cmp.l #patterns_end - patterns
+0x43ef: c9 10 00 00 00   cmp #0x0010                              cycles: ?
+
+  bne choose_end
+0x43f4: d0 05            bne 0x43fb (offset=5)                    cycles: ?
+
+  lda.l #0
+0x43f6: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+choose_end:
+  sta pattern
+0x43fb: 8d 08 01         sta 0x0108                               cycles: ?
+
+  jmp new_pattern
+0x43fe: 4c 75 43         jmp 0x4375                               cycles: ?
+
+
+;; IRQ and NMI. They come at any time: A can have 8 or 32 bits, and D can point to a row. So the
+;; handler uses no register, and the address of next has 16 bits. RTI gives the flags back.
+button:
+  inc next
+0x4401: ee 04 01         inc 0x0104                               cycles: ?
+
+  rti
+0x4404: 40               rti                                      cycles: ?
+
+
+;; ---- The next generation ----
+
+.macro next_row(end)
+  tdc
+  clc
+  adc.l #RECORD
+  tcd
+  cmp.l #end
+.endm
+
+;; East is the cell on the right side: all 32 cells move one place to the left. The bit that is
+;; missing comes with the carry from the word on the right side.
+.macro add_word(word)
+  lda CELL + word
+  rol                      ; the 32 cells on the right side
+  tax
+  and SIDE1 + word         ; and those on the left side
+  sta SIDE2 + word
+  txa
+  eor SIDE1 + word
+  sta SIDE1 + word
+  tax
+  eor CELL + word
+  sta ONES + word
+  txa
+  and CELL + word
+  ora SIDE2 + word
+  sta TWOS + word
+.endm
+
+;; For each row: SIDE = left + right, and ONES, TWOS = left + cell + right.
+add_sides:
+  lda.l #ROW_1
+0x4405: a9 50 04 00 00   lda #0x0450                              cycles: ?
+
+  tcd
+0x440a: 5b               tcd                                      cycles: ?
+
+add_row:
+  lda CELL + 8
+0x440b: a5 20            lda 0x20                                 cycles: ?
+
+  lsr                      ; C = the last cell of the row: it is on the left of the first one
+0x440d: 4a               lsr                                      cycles: ?
+
+  lda CELL
+0x440e: a5 18            lda 0x18                                 cycles: ?
+
+  ror
+0x4410: 6a               ror                                      cycles: ?
+
+  sta SIDE1
+0x4411: 85 30            sta 0x30                                 cycles: ?
+
+  lda CELL + 4
+0x4413: a5 1c            lda 0x1c                                 cycles: ?
+
+  ror
+0x4415: 6a               ror                                      cycles: ?
+
+  sta SIDE1 + 4
+0x4416: 85 34            sta 0x34                                 cycles: ?
+
+  lda CELL + 8
+0x4418: a5 20            lda 0x20                                 cycles: ?
+
+  ror
+0x441a: 6a               ror                                      cycles: ?
+
+  sta SIDE1 + 8
+0x441b: 85 38            sta 0x38                                 cycles: ?
+
+  lda CELL
+0x441d: a5 18            lda 0x18                                 cycles: ?
+
+  asl                      ; C = the first cell of the row
+0x441f: 0a               asl                                      cycles: ?
+
+  add_word(8)0x4420: a5 20            lda 0x20                                 cycles: ?
+
+0x4422: 2a               rol                                      cycles: ?
+
+0x4423: aa               tax                                      cycles: ?
+
+0x4424: 25 38            and 0x38                                 cycles: ?
+
+0x4426: 85 44            sta 0x44                                 cycles: ?
+
+0x4428: 8a               txa                                      cycles: ?
+
+0x4429: 45 38            eor 0x38                                 cycles: ?
+
+0x442b: 85 38            sta 0x38                                 cycles: ?
+
+0x442d: aa               tax                                      cycles: ?
+
+0x442e: 45 20            eor 0x20                                 cycles: ?
+
+0x4430: 85 08            sta 0x08                                 cycles: ?
+
+0x4432: 8a               txa                                      cycles: ?
+
+0x4433: 25 20            and 0x20                                 cycles: ?
+
+0x4435: 05 44            ora 0x44                                 cycles: ?
+
+0x4437: 85 14            sta 0x14                                 cycles: ?
+
+
+  add_word(4)0x4439: a5 1c            lda 0x1c                                 cycles: ?
+
+0x443b: 2a               rol                                      cycles: ?
+
+0x443c: aa               tax                                      cycles: ?
+
+0x443d: 25 34            and 0x34                                 cycles: ?
+
+0x443f: 85 40            sta 0x40                                 cycles: ?
+
+0x4441: 8a               txa                                      cycles: ?
+
+0x4442: 45 34            eor 0x34                                 cycles: ?
+
+0x4444: 85 34            sta 0x34                                 cycles: ?
+
+0x4446: aa               tax                                      cycles: ?
+
+0x4447: 45 1c            eor 0x1c                                 cycles: ?
+
+0x4449: 85 04            sta 0x04                                 cycles: ?
+
+0x444b: 8a               txa                                      cycles: ?
+
+0x444c: 25 1c            and 0x1c                                 cycles: ?
+
+0x444e: 05 40            ora 0x40                                 cycles: ?
+
+0x4450: 85 10            sta 0x10                                 cycles: ?
+
+
+  add_word(0)0x4452: a5 18            lda 0x18                                 cycles: ?
+
+0x4454: 2a               rol                                      cycles: ?
+
+0x4455: aa               tax                                      cycles: ?
+
+0x4456: 25 30            and 0x30                                 cycles: ?
+
+0x4458: 85 3c            sta 0x3c                                 cycles: ?
+
+0x445a: 8a               txa                                      cycles: ?
+
+0x445b: 45 30            eor 0x30                                 cycles: ?
+
+0x445d: 85 30            sta 0x30                                 cycles: ?
+
+0x445f: aa               tax                                      cycles: ?
+
+0x4460: 45 18            eor 0x18                                 cycles: ?
+
+0x4462: 85 00            sta 0x00                                 cycles: ?
+
+0x4464: 8a               txa                                      cycles: ?
+
+0x4465: 25 18            and 0x18                                 cycles: ?
+
+0x4467: 05 3c            ora 0x3c                                 cycles: ?
+
+0x4469: 85 0c            sta 0x0c                                 cycles: ?
+
+
+  next_row(FIELD_END)0x446b: 7b               tdc                                      cycles: ?
+
+0x446c: 18               clc                                      cycles: ?
+
+0x446d: 69 50 00 00 00   adc #0x0050                              cycles: ?
+
+0x4472: 5b               tcd                                      cycles: ?
+
+0x4473: c9 50 18 00 00   cmp #0x1850                              cycles: ?
+
+
+  beq add_edges
+0x4478: f0 03            beq 0x447d (offset=3)                    cycles: ?
+
+  jmp add_row
+0x447a: 4c 0b 44         jmp 0x440b                               cycles: ?
+
+add_edges:                 ; row 64 is above row 1, and row 1 is below row 64
+  lda.l #23
+0x447d: a9 17 00 00 00   lda #0x0017                              cycles: ?
+
+  ldx.l #ROW_64
+0x4482: a2 00 18 00 00   ldx #0x1800                              cycles: ?
+
+  ldy.l #FIELD
+0x4487: a0 00 04 00 00   ldy #0x0400                              cycles: ?
+
+  .db 0x54                 ; mvn, 32 bit form
+  lda.l #23
+0x448d: a9 17 00 00 00   lda #0x0017                              cycles: ?
+
+  ldx.l #ROW_1
+0x4492: a2 50 04 00 00   ldx #0x0450                              cycles: ?
+
+  ldy.l #FIELD_END
+0x4497: a0 50 18 00 00   ldy #0x1850                              cycles: ?
+
+  .db 0x54
+  rts
+0x449d: 60               rts                                      cycles: ?
+
+
+;; 32 new cells. The neighbors are the row above (0 to 3), the two sides (0 to 2) and the row below
+;; (0 to 3). ONES and SIDE1 count 1, TWOS and SIDE2 count 2.
+;; A cell is alive if it has 3 neighbors, or if it has 2 and is alive now.
+.macro new_word(word)
+  lda UP + ONES + word
+  eor DOWN + ONES + word
+  tax
+  eor MID + SIDE1 + word
+  sta MID + TEMP           ; the number of neighbors is odd
+  txa
+  and MID + SIDE1 + word
+  sta MID + TEMP + 4
+  lda UP + ONES + word
+  and DOWN + ONES + word
+  ora MID + TEMP + 4
+  tay                      ; the carry: it counts 2
+  ;; Now 4 bits count 2 each. For 2 or 3 neighbors, exactly one of them must be 1.
+  and MID + SIDE2 + word
+  sta MID + TEMP + 4
+  lda UP + TWOS + word
+  and DOWN + TWOS + word
+  ora MID + TEMP + 4
+  eor.l #0xffffffff
+  sta MID + TEMP + 4       ; no pair has two 1 bits
+  tya
+  eor MID + SIDE2 + word
+  eor UP + TWOS + word
+  eor DOWN + TWOS + word   ; one or three of them are 1
+  and MID + TEMP + 4
+  sta MID + TEMP + 4       ; 2 or 3 neighbors
+  lda MID + TEMP
+  ora MID + CELL + word
+  and MID + TEMP + 4
+  sta MID + CELL + word
+.endm
+
+new_cells:
+  lda.l #FIELD
+0x449e: a9 00 04 00 00   lda #0x0400                              cycles: ?
+
+  tcd
+0x44a3: 5b               tcd                                      cycles: ?
+
+new_row:
+  new_word(0)0x44a4: a5 00            lda 0x00                                 cycles: ?
+
+0x44a6: 45 a0            eor 0xa0                                 cycles: ?
+
+0x44a8: aa               tax                                      cycles: ?
+
+0x44a9: 45 80            eor 0x80                                 cycles: ?
+
+0x44ab: 85 98            sta 0x98                                 cycles: ?
+
+0x44ad: 8a               txa                                      cycles: ?
+
+0x44ae: 25 80            and 0x80                                 cycles: ?
+
+0x44b0: 85 9c            sta 0x9c                                 cycles: ?
+
+0x44b2: a5 00            lda 0x00                                 cycles: ?
+
+0x44b4: 25 a0            and 0xa0                                 cycles: ?
+
+0x44b6: 05 9c            ora 0x9c                                 cycles: ?
+
+0x44b8: a8               tay                                      cycles: ?
+
+0x44b9: 25 8c            and 0x8c                                 cycles: ?
+
+0x44bb: 85 9c            sta 0x9c                                 cycles: ?
+
+0x44bd: a5 0c            lda 0x0c                                 cycles: ?
+
+0x44bf: 25 ac            and 0xac                                 cycles: ?
+
+0x44c1: 05 9c            ora 0x9c                                 cycles: ?
+
+0x44c3: 49 ff ff ff ff   eor #0xffff                              cycles: ?
+
+0x44c8: 85 9c            sta 0x9c                                 cycles: ?
+
+0x44ca: 98               tya                                      cycles: ?
+
+0x44cb: 45 8c            eor 0x8c                                 cycles: ?
+
+0x44cd: 45 0c            eor 0x0c                                 cycles: ?
+
+0x44cf: 45 ac            eor 0xac                                 cycles: ?
+
+0x44d1: 25 9c            and 0x9c                                 cycles: ?
+
+0x44d3: 85 9c            sta 0x9c                                 cycles: ?
+
+0x44d5: a5 98            lda 0x98                                 cycles: ?
+
+0x44d7: 05 68            ora 0x68                                 cycles: ?
+
+0x44d9: 25 9c            and 0x9c                                 cycles: ?
+
+0x44db: 85 68            sta 0x68                                 cycles: ?
+
+
+  new_word(4)0x44dd: a5 04            lda 0x04                                 cycles: ?
+
+0x44df: 45 a4            eor 0xa4                                 cycles: ?
+
+0x44e1: aa               tax                                      cycles: ?
+
+0x44e2: 45 84            eor 0x84                                 cycles: ?
+
+0x44e4: 85 98            sta 0x98                                 cycles: ?
+
+0x44e6: 8a               txa                                      cycles: ?
+
+0x44e7: 25 84            and 0x84                                 cycles: ?
+
+0x44e9: 85 9c            sta 0x9c                                 cycles: ?
+
+0x44eb: a5 04            lda 0x04                                 cycles: ?
+
+0x44ed: 25 a4            and 0xa4                                 cycles: ?
+
+0x44ef: 05 9c            ora 0x9c                                 cycles: ?
+
+0x44f1: a8               tay                                      cycles: ?
+
+0x44f2: 25 90            and 0x90                                 cycles: ?
+
+0x44f4: 85 9c            sta 0x9c                                 cycles: ?
+
+0x44f6: a5 10            lda 0x10                                 cycles: ?
+
+0x44f8: 25 b0            and 0xb0                                 cycles: ?
+
+0x44fa: 05 9c            ora 0x9c                                 cycles: ?
+
+0x44fc: 49 ff ff ff ff   eor #0xffff                              cycles: ?
+
+0x4501: 85 9c            sta 0x9c                                 cycles: ?
+
+0x4503: 98               tya                                      cycles: ?
+
+0x4504: 45 90            eor 0x90                                 cycles: ?
+
+0x4506: 45 10            eor 0x10                                 cycles: ?
+
+0x4508: 45 b0            eor 0xb0                                 cycles: ?
+
+0x450a: 25 9c            and 0x9c                                 cycles: ?
+
+0x450c: 85 9c            sta 0x9c                                 cycles: ?
+
+0x450e: a5 98            lda 0x98                                 cycles: ?
+
+0x4510: 05 6c            ora 0x6c                                 cycles: ?
+
+0x4512: 25 9c            and 0x9c                                 cycles: ?
+
+0x4514: 85 6c            sta 0x6c                                 cycles: ?
+
+
+  new_word(8)0x4516: a5 08            lda 0x08                                 cycles: ?
+
+0x4518: 45 a8            eor 0xa8                                 cycles: ?
+
+0x451a: aa               tax                                      cycles: ?
+
+0x451b: 45 88            eor 0x88                                 cycles: ?
+
+0x451d: 85 98            sta 0x98                                 cycles: ?
+
+0x451f: 8a               txa                                      cycles: ?
+
+0x4520: 25 88            and 0x88                                 cycles: ?
+
+0x4522: 85 9c            sta 0x9c                                 cycles: ?
+
+0x4524: a5 08            lda 0x08                                 cycles: ?
+
+0x4526: 25 a8            and 0xa8                                 cycles: ?
+
+0x4528: 05 9c            ora 0x9c                                 cycles: ?
+
+0x452a: a8               tay                                      cycles: ?
+
+0x452b: 25 94            and 0x94                                 cycles: ?
+
+0x452d: 85 9c            sta 0x9c                                 cycles: ?
+
+0x452f: a5 14            lda 0x14                                 cycles: ?
+
+0x4531: 25 b4            and 0xb4                                 cycles: ?
+
+0x4533: 05 9c            ora 0x9c                                 cycles: ?
+
+0x4535: 49 ff ff ff ff   eor #0xffff                              cycles: ?
+
+0x453a: 85 9c            sta 0x9c                                 cycles: ?
+
+0x453c: 98               tya                                      cycles: ?
+
+0x453d: 45 94            eor 0x94                                 cycles: ?
+
+0x453f: 45 14            eor 0x14                                 cycles: ?
+
+0x4541: 45 b4            eor 0xb4                                 cycles: ?
+
+0x4543: 25 9c            and 0x9c                                 cycles: ?
+
+0x4545: 85 9c            sta 0x9c                                 cycles: ?
+
+0x4547: a5 98            lda 0x98                                 cycles: ?
+
+0x4549: 05 70            ora 0x70                                 cycles: ?
+
+0x454b: 25 9c            and 0x9c                                 cycles: ?
+
+0x454d: 85 70            sta 0x70                                 cycles: ?
+
+
+  next_row(ROW_64)0x454f: 7b               tdc                                      cycles: ?
+
+0x4550: 18               clc                                      cycles: ?
+
+0x4551: 69 50 00 00 00   adc #0x0050                              cycles: ?
+
+0x4556: 5b               tcd                                      cycles: ?
+
+0x4557: c9 00 18 00 00   cmp #0x1800                              cycles: ?
+
+
+  beq new_cells_end
+0x455c: f0 03            beq 0x4561 (offset=3)                    cycles: ?
+
+  jmp new_row
+0x455e: 4c a4 44         jmp 0x44a4                               cycles: ?
+
+new_cells_end:
+  rts
+0x4561: 60               rts                                      cycles: ?
+
+
+;; ---- The picture ----
+
+.macro asl_4
+  asl
+  asl
+  asl
+  asl
+.endm
+
+;; 16 pixels. A: 16 cells in bits 31:16, and their trails in bits 15:0.
+.macro draw_cell
+.scope
+  asl                      ; C = the cell. Its trail goes to bit 16
+  bcs lives
+  bit.l #0x00010000
+  bne ghost
+  sty PIXEL
+  bra done
+lives:
+  ldx.l #ALIVE
+  bit.l #0x00010000
+  bne send
+  ldx.l #NEW
+  bra send
+ghost:
+  ldx.l #GHOST
+send:
+  stx PIXEL
+done:
+.ends
+.endm
+
+.macro black_8
+  sty PIXEL
+  sty PIXEL
+  sty PIXEL
+  sty PIXEL
+  sty PIXEL
+  sty PIXEL
+  sty PIXEL
+  sty PIXEL
+.endm
+
+.macro draw_4
+  draw_cell
+  draw_cell
+  draw_cell
+  draw_cell
+.endm
+
+draw_16:
+  cmp.l #0
+0x4562: c9 00 00 00 00   cmp #0x0000                              cycles: ?
+
+  bne draw_cells           ; most groups are empty: only black
+0x4567: d0 31            bne 0x459a (offset=49)                   cycles: ?
+
+  black_8
+0x4569: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x456c: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x456f: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4572: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4575: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4578: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x457b: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x457e: 8c 00 80         sty 0x8000                               cycles: ?
+
+  black_8
+0x4581: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4584: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4587: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x458a: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x458d: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4590: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4593: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4596: 8c 00 80         sty 0x8000                               cycles: ?
+
+  rts
+0x4599: 60               rts                                      cycles: ?
+
+draw_cells:
+  bit.l #0xff00ff00        ; the left 8 cells and their trails
+0x459a: 89 00 ff 00 ff   bit #0xff00                              cycles: ?
+
+  bne draw_left
+0x459f: d0 23            bne 0x45c4 (offset=35)                   cycles: ?
+
+  black_8
+0x45a1: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45a4: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45a7: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45aa: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45ad: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45b0: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45b3: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45b6: 8c 00 80         sty 0x8000                               cycles: ?
+
+  asl_4
+0x45b9: 0a               asl                                      cycles: ?
+
+0x45ba: 0a               asl                                      cycles: ?
+
+0x45bb: 0a               asl                                      cycles: ?
+
+0x45bc: 0a               asl                                      cycles: ?
+
+  asl_4
+0x45bd: 0a               asl                                      cycles: ?
+
+0x45be: 0a               asl                                      cycles: ?
+
+0x45bf: 0a               asl                                      cycles: ?
+
+0x45c0: 0a               asl                                      cycles: ?
+
+  jmp draw_right
+0x45c1: 4c 14 47         jmp 0x4714                               cycles: ?
+
+draw_left:
+  draw_4
+0x45c4: 0a               asl                                      cycles: ?
+
+0x45c5: b0 0c            bcs 0x45d3 (offset=12)                   cycles: ?
+
+0x45c7: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x45cc: d0 18            bne 0x45e6 (offset=24)                   cycles: ?
+
+0x45ce: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45d1: 80 1b            bra 0x45ee (offset=27)                   cycles: ?
+
+0x45d3: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x45d8: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x45dd: d0 0c            bne 0x45eb (offset=12)                   cycles: ?
+
+0x45df: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x45e4: 80 05            bra 0x45eb (offset=5)                    cycles: ?
+
+0x45e6: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x45eb: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x45ee: 0a               asl                                      cycles: ?
+
+0x45ef: b0 0c            bcs 0x45fd (offset=12)                   cycles: ?
+
+0x45f1: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x45f6: d0 18            bne 0x4610 (offset=24)                   cycles: ?
+
+0x45f8: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x45fb: 80 1b            bra 0x4618 (offset=27)                   cycles: ?
+
+0x45fd: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x4602: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4607: d0 0c            bne 0x4615 (offset=12)                   cycles: ?
+
+0x4609: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x460e: 80 05            bra 0x4615 (offset=5)                    cycles: ?
+
+0x4610: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4615: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x4618: 0a               asl                                      cycles: ?
+
+0x4619: b0 0c            bcs 0x4627 (offset=12)                   cycles: ?
+
+0x461b: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4620: d0 18            bne 0x463a (offset=24)                   cycles: ?
+
+0x4622: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4625: 80 1b            bra 0x4642 (offset=27)                   cycles: ?
+
+0x4627: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x462c: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4631: d0 0c            bne 0x463f (offset=12)                   cycles: ?
+
+0x4633: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x4638: 80 05            bra 0x463f (offset=5)                    cycles: ?
+
+0x463a: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x463f: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x4642: 0a               asl                                      cycles: ?
+
+0x4643: b0 0c            bcs 0x4651 (offset=12)                   cycles: ?
+
+0x4645: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x464a: d0 18            bne 0x4664 (offset=24)                   cycles: ?
+
+0x464c: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x464f: 80 1b            bra 0x466c (offset=27)                   cycles: ?
+
+0x4651: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x4656: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x465b: d0 0c            bne 0x4669 (offset=12)                   cycles: ?
+
+0x465d: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x4662: 80 05            bra 0x4669 (offset=5)                    cycles: ?
+
+0x4664: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4669: 8e 00 80         stx 0x8000                               cycles: ?
+
+  draw_4
+0x466c: 0a               asl                                      cycles: ?
+
+0x466d: b0 0c            bcs 0x467b (offset=12)                   cycles: ?
+
+0x466f: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4674: d0 18            bne 0x468e (offset=24)                   cycles: ?
+
+0x4676: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4679: 80 1b            bra 0x4696 (offset=27)                   cycles: ?
+
+0x467b: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x4680: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4685: d0 0c            bne 0x4693 (offset=12)                   cycles: ?
+
+0x4687: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x468c: 80 05            bra 0x4693 (offset=5)                    cycles: ?
+
+0x468e: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4693: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x4696: 0a               asl                                      cycles: ?
+
+0x4697: b0 0c            bcs 0x46a5 (offset=12)                   cycles: ?
+
+0x4699: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x469e: d0 18            bne 0x46b8 (offset=24)                   cycles: ?
+
+0x46a0: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x46a3: 80 1b            bra 0x46c0 (offset=27)                   cycles: ?
+
+0x46a5: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x46aa: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x46af: d0 0c            bne 0x46bd (offset=12)                   cycles: ?
+
+0x46b1: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x46b6: 80 05            bra 0x46bd (offset=5)                    cycles: ?
+
+0x46b8: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x46bd: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x46c0: 0a               asl                                      cycles: ?
+
+0x46c1: b0 0c            bcs 0x46cf (offset=12)                   cycles: ?
+
+0x46c3: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x46c8: d0 18            bne 0x46e2 (offset=24)                   cycles: ?
+
+0x46ca: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x46cd: 80 1b            bra 0x46ea (offset=27)                   cycles: ?
+
+0x46cf: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x46d4: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x46d9: d0 0c            bne 0x46e7 (offset=12)                   cycles: ?
+
+0x46db: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x46e0: 80 05            bra 0x46e7 (offset=5)                    cycles: ?
+
+0x46e2: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x46e7: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x46ea: 0a               asl                                      cycles: ?
+
+0x46eb: b0 0c            bcs 0x46f9 (offset=12)                   cycles: ?
+
+0x46ed: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x46f2: d0 18            bne 0x470c (offset=24)                   cycles: ?
+
+0x46f4: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x46f7: 80 1b            bra 0x4714 (offset=27)                   cycles: ?
+
+0x46f9: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x46fe: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4703: d0 0c            bne 0x4711 (offset=12)                   cycles: ?
+
+0x4705: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x470a: 80 05            bra 0x4711 (offset=5)                    cycles: ?
+
+0x470c: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4711: 8e 00 80         stx 0x8000                               cycles: ?
+
+draw_right:                ; the right 8 cells are now at the place of the left ones
+  bit.l #0xff00ff00
+0x4714: 89 00 ff 00 ff   bit #0xff00                              cycles: ?
+
+  bne draw_last
+0x4719: d0 19            bne 0x4734 (offset=25)                   cycles: ?
+
+  black_8
+0x471b: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x471e: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4721: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4724: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4727: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x472a: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x472d: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4730: 8c 00 80         sty 0x8000                               cycles: ?
+
+  rts
+0x4733: 60               rts                                      cycles: ?
+
+draw_last:
+  draw_4
+0x4734: 0a               asl                                      cycles: ?
+
+0x4735: b0 0c            bcs 0x4743 (offset=12)                   cycles: ?
+
+0x4737: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x473c: d0 18            bne 0x4756 (offset=24)                   cycles: ?
+
+0x473e: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4741: 80 1b            bra 0x475e (offset=27)                   cycles: ?
+
+0x4743: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x4748: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x474d: d0 0c            bne 0x475b (offset=12)                   cycles: ?
+
+0x474f: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x4754: 80 05            bra 0x475b (offset=5)                    cycles: ?
+
+0x4756: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x475b: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x475e: 0a               asl                                      cycles: ?
+
+0x475f: b0 0c            bcs 0x476d (offset=12)                   cycles: ?
+
+0x4761: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4766: d0 18            bne 0x4780 (offset=24)                   cycles: ?
+
+0x4768: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x476b: 80 1b            bra 0x4788 (offset=27)                   cycles: ?
+
+0x476d: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x4772: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4777: d0 0c            bne 0x4785 (offset=12)                   cycles: ?
+
+0x4779: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x477e: 80 05            bra 0x4785 (offset=5)                    cycles: ?
+
+0x4780: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4785: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x4788: 0a               asl                                      cycles: ?
+
+0x4789: b0 0c            bcs 0x4797 (offset=12)                   cycles: ?
+
+0x478b: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4790: d0 18            bne 0x47aa (offset=24)                   cycles: ?
+
+0x4792: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4795: 80 1b            bra 0x47b2 (offset=27)                   cycles: ?
+
+0x4797: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x479c: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x47a1: d0 0c            bne 0x47af (offset=12)                   cycles: ?
+
+0x47a3: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x47a8: 80 05            bra 0x47af (offset=5)                    cycles: ?
+
+0x47aa: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x47af: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x47b2: 0a               asl                                      cycles: ?
+
+0x47b3: b0 0c            bcs 0x47c1 (offset=12)                   cycles: ?
+
+0x47b5: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x47ba: d0 18            bne 0x47d4 (offset=24)                   cycles: ?
+
+0x47bc: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x47bf: 80 1b            bra 0x47dc (offset=27)                   cycles: ?
+
+0x47c1: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x47c6: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x47cb: d0 0c            bne 0x47d9 (offset=12)                   cycles: ?
+
+0x47cd: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x47d2: 80 05            bra 0x47d9 (offset=5)                    cycles: ?
+
+0x47d4: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x47d9: 8e 00 80         stx 0x8000                               cycles: ?
+
+  draw_4
+0x47dc: 0a               asl                                      cycles: ?
+
+0x47dd: b0 0c            bcs 0x47eb (offset=12)                   cycles: ?
+
+0x47df: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x47e4: d0 18            bne 0x47fe (offset=24)                   cycles: ?
+
+0x47e6: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x47e9: 80 1b            bra 0x4806 (offset=27)                   cycles: ?
+
+0x47eb: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x47f0: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x47f5: d0 0c            bne 0x4803 (offset=12)                   cycles: ?
+
+0x47f7: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x47fc: 80 05            bra 0x4803 (offset=5)                    cycles: ?
+
+0x47fe: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4803: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x4806: 0a               asl                                      cycles: ?
+
+0x4807: b0 0c            bcs 0x4815 (offset=12)                   cycles: ?
+
+0x4809: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x480e: d0 18            bne 0x4828 (offset=24)                   cycles: ?
+
+0x4810: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4813: 80 1b            bra 0x4830 (offset=27)                   cycles: ?
+
+0x4815: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x481a: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x481f: d0 0c            bne 0x482d (offset=12)                   cycles: ?
+
+0x4821: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x4826: 80 05            bra 0x482d (offset=5)                    cycles: ?
+
+0x4828: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x482d: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x4830: 0a               asl                                      cycles: ?
+
+0x4831: b0 0c            bcs 0x483f (offset=12)                   cycles: ?
+
+0x4833: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4838: d0 18            bne 0x4852 (offset=24)                   cycles: ?
+
+0x483a: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x483d: 80 1b            bra 0x485a (offset=27)                   cycles: ?
+
+0x483f: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x4844: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4849: d0 0c            bne 0x4857 (offset=12)                   cycles: ?
+
+0x484b: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x4850: 80 05            bra 0x4857 (offset=5)                    cycles: ?
+
+0x4852: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4857: 8e 00 80         stx 0x8000                               cycles: ?
+
+0x485a: 0a               asl                                      cycles: ?
+
+0x485b: b0 0c            bcs 0x4869 (offset=12)                   cycles: ?
+
+0x485d: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4862: d0 18            bne 0x487c (offset=24)                   cycles: ?
+
+0x4864: 8c 00 80         sty 0x8000                               cycles: ?
+
+0x4867: 80 1b            bra 0x4884 (offset=27)                   cycles: ?
+
+0x4869: a2 00 5c 00 02   ldx #0x5c00                              cycles: ?
+
+0x486e: 89 00 00 01 00   bit #0x0000                              cycles: ?
+
+0x4873: d0 0c            bne 0x4881 (offset=12)                   cycles: ?
+
+0x4875: a2 00 ff 00 02   ldx #0xff00                              cycles: ?
+
+0x487a: 80 05            bra 0x4881 (offset=5)                    cycles: ?
+
+0x487c: a2 00 02 00 02   ldx #0x0200                              cycles: ?
+
+0x4881: 8e 00 80         stx 0x8000                               cycles: ?
+
+  rts
+0x4884: 60               rts                                      cycles: ?
+
+
+.macro draw_word(word)
+  lda CELL + word
+  sta TEMP + 4
+  lda TRAIL + word
+  sta TEMP + 2
+  lda TEMP + 4             ; the upper halves of the two words
+  jsr draw_16
+  lda TRAIL + word
+  sta TEMP
+  lda CELL + word
+  sta TEMP + 2
+  lda TEMP                 ; the lower halves
+  jsr draw_16
+  lda TRAIL + word
+  and fade
+  ora CELL + word
+  sta TRAIL + word
+.endm
+
+;; Send all 6144 pixels. The LCD goes back to the first pixel after the last one.
+picture:
+  ldx char                 ; a new text only if the old one is complete
+0x4885: ae 1c 01         ldx 0x011c                               cycles: ?
+
+  lda 0, x
+0x4888: b5 00            lda 0x00,x                               cycles: ?
+
+  and.l #0xff
+0x488a: 29 ff 00 00 00   and #0x00ff                              cycles: ?
+
+  bne picture_start
+0x488f: d0 03            bne 0x4894 (offset=3)                    cycles: ?
+
+  jsr make_line
+0x4891: 20 5f 49         jsr 0x495f                               cycles: ?
+
+picture_start:
+  lda.l #ROW_1
+0x4894: a9 50 04 00 00   lda #0x0450                              cycles: ?
+
+  tcd
+0x4899: 5b               tcd                                      cycles: ?
+
+  ldy.l #BLACK
+0x489a: a0 00 00 00 02   ldy #0x0000                              cycles: ?
+
+picture_row:
+  draw_word(0)0x489f: a5 18            lda 0x18                                 cycles: ?
+
+0x48a1: 85 4c            sta 0x4c                                 cycles: ?
+
+0x48a3: a5 24            lda 0x24                                 cycles: ?
+
+0x48a5: 85 4a            sta 0x4a                                 cycles: ?
+
+0x48a7: a5 4c            lda 0x4c                                 cycles: ?
+
+0x48a9: 20 62 45         jsr 0x4562                               cycles: ?
+
+0x48ac: a5 24            lda 0x24                                 cycles: ?
+
+0x48ae: 85 48            sta 0x48                                 cycles: ?
+
+0x48b0: a5 18            lda 0x18                                 cycles: ?
+
+0x48b2: 85 4a            sta 0x4a                                 cycles: ?
+
+0x48b4: a5 48            lda 0x48                                 cycles: ?
+
+0x48b6: 20 62 45         jsr 0x4562                               cycles: ?
+
+0x48b9: a5 24            lda 0x24                                 cycles: ?
+
+0x48bb: 2d 10 01         and 0x0110                               cycles: ?
+
+0x48be: 05 18            ora 0x18                                 cycles: ?
+
+0x48c0: 85 24            sta 0x24                                 cycles: ?
+
+
+  draw_word(4)0x48c2: a5 1c            lda 0x1c                                 cycles: ?
+
+0x48c4: 85 4c            sta 0x4c                                 cycles: ?
+
+0x48c6: a5 28            lda 0x28                                 cycles: ?
+
+0x48c8: 85 4a            sta 0x4a                                 cycles: ?
+
+0x48ca: a5 4c            lda 0x4c                                 cycles: ?
+
+0x48cc: 20 62 45         jsr 0x4562                               cycles: ?
+
+0x48cf: a5 28            lda 0x28                                 cycles: ?
+
+0x48d1: 85 48            sta 0x48                                 cycles: ?
+
+0x48d3: a5 1c            lda 0x1c                                 cycles: ?
+
+0x48d5: 85 4a            sta 0x4a                                 cycles: ?
+
+0x48d7: a5 48            lda 0x48                                 cycles: ?
+
+0x48d9: 20 62 45         jsr 0x4562                               cycles: ?
+
+0x48dc: a5 28            lda 0x28                                 cycles: ?
+
+0x48de: 2d 10 01         and 0x0110                               cycles: ?
+
+0x48e1: 05 1c            ora 0x1c                                 cycles: ?
+
+0x48e3: 85 28            sta 0x28                                 cycles: ?
+
+
+  draw_word(8)0x48e5: a5 20            lda 0x20                                 cycles: ?
+
+0x48e7: 85 4c            sta 0x4c                                 cycles: ?
+
+0x48e9: a5 2c            lda 0x2c                                 cycles: ?
+
+0x48eb: 85 4a            sta 0x4a                                 cycles: ?
+
+0x48ed: a5 4c            lda 0x4c                                 cycles: ?
+
+0x48ef: 20 62 45         jsr 0x4562                               cycles: ?
+
+0x48f2: a5 2c            lda 0x2c                                 cycles: ?
+
+0x48f4: 85 48            sta 0x48                                 cycles: ?
+
+0x48f6: a5 20            lda 0x20                                 cycles: ?
+
+0x48f8: 85 4a            sta 0x4a                                 cycles: ?
+
+0x48fa: a5 48            lda 0x48                                 cycles: ?
+
+0x48fc: 20 62 45         jsr 0x4562                               cycles: ?
+
+0x48ff: a5 2c            lda 0x2c                                 cycles: ?
+
+0x4901: 2d 10 01         and 0x0110                               cycles: ?
+
+0x4904: 05 20            ora 0x20                                 cycles: ?
+
+0x4906: 85 2c            sta 0x2c                                 cycles: ?
+
+
+  lda fade                 ; the next row fades at another place
+0x4908: ad 10 01         lda 0x0110                               cycles: ?
+
+  asl
+0x490b: 0a               asl                                      cycles: ?
+
+  adc.l #0
+0x490c: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  asl
+0x4911: 0a               asl                                      cycles: ?
+
+  adc.l #0
+0x4912: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  asl
+0x4917: 0a               asl                                      cycles: ?
+
+  adc.l #0
+0x4918: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  sta fade
+0x491d: 8d 10 01         sta 0x0110                               cycles: ?
+
+  ;; One character of the text for each row, if the serial port is free. So the program never
+  ;; waits for the port.
+picture_text:
+  sep #0x20
+0x4920: e2 20            sep #0x20                                cycles: ?
+
+  lda UART_CTL
+0x4922: ad 0d 80         lda 0x800d                               cycles: ?
+
+  lsr
+0x4925: 4a               lsr                                      cycles: ?
+
+  bcs picture_next
+0x4926: b0 10            bcs 0x4938 (offset=16)                   cycles: ?
+
+  ldx char
+0x4928: ae 1c 01         ldx 0x011c                               cycles: ?
+
+  lda.l 0, x
+0x492b: bf 00 00 00      lda 0x000000,x                           cycles: ?
+
+  beq picture_next
+0x492f: f0 07            beq 0x4938 (offset=7)                    cycles: ?
+
+  sta UART_TX
+0x4931: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  inx
+0x4934: e8               inx                                      cycles: ?
+
+  stx char
+0x4935: 8e 1c 01         stx 0x011c                               cycles: ?
+
+picture_next:
+  rep #0x20
+0x4938: c2 20            rep #0x20                                cycles: ?
+
+  next_row(FIELD_END)0x493a: 7b               tdc                                      cycles: ?
+
+0x493b: 18               clc                                      cycles: ?
+
+0x493c: 69 50 00 00 00   adc #0x0050                              cycles: ?
+
+0x4941: 5b               tcd                                      cycles: ?
+
+0x4942: c9 50 18 00 00   cmp #0x1850                              cycles: ?
+
+
+  beq picture_end
+0x4947: f0 03            beq 0x494c (offset=3)                    cycles: ?
+
+  jmp picture_row
+0x4949: 4c 9f 48         jmp 0x489f                               cycles: ?
+
+picture_end:
+  lda fade
+0x494c: ad 10 01         lda 0x0110                               cycles: ?
+
+  asl
+0x494f: 0a               asl                                      cycles: ?
+
+  adc.l #0
+0x4950: 69 00 00 00 00   adc #0x0000                              cycles: ?
+
+  sta fade
+0x4955: 8d 10 01         sta 0x0110                               cycles: ?
+
+  lda.l #0
+0x4958: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  tcd
+0x495d: 5b               tcd                                      cycles: ?
+
+  rts
+0x495e: 60               rts                                      cycles: ?
+
+
+;; ---- Text ----
+
+;; The digits of count, with spaces in place of the first zeros.
+make_line:
+  lda.l #line_digits - line_text - 1
+0x495f: a9 0b 00 00 00   lda #0x000b                              cycles: ?
+
+  ldx.l #line_text
+0x4964: a2 83 41 00 00   ldx #0x4183                              cycles: ?
+
+  ldy.l #line
+0x4969: a0 40 01 00 00   ldy #0x0140                              cycles: ?
+
+  .db 0x54                 ; mvn, 32 bit form
+  lda count
+0x496f: ad 00 01         lda 0x0100                               cycles: ?
+
+  sta rows
+0x4972: 8d 20 01         sta 0x0120                               cycles: ?
+
+  ldx.l #0
+0x4975: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+  ldy.l #0x20              ; a space, until the first digit that is not 0
+0x497a: a0 20 00 00 00   ldy #0x0020                              cycles: ?
+
+make_digit:
+  lda.l #0                 ; the upper digit of rows goes to A
+0x497f: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  asl rows
+0x4984: 0e 20 01         asl 0x0120                               cycles: ?
+
+  rol
+0x4987: 2a               rol                                      cycles: ?
+
+  asl rows
+0x4988: 0e 20 01         asl 0x0120                               cycles: ?
+
+  rol
+0x498b: 2a               rol                                      cycles: ?
+
+  asl rows
+0x498c: 0e 20 01         asl 0x0120                               cycles: ?
+
+  rol
+0x498f: 2a               rol                                      cycles: ?
+
+  asl rows
+0x4990: 0e 20 01         asl 0x0120                               cycles: ?
+
+  rol
+0x4993: 2a               rol                                      cycles: ?
+
+  cmp.l #0
+0x4994: c9 00 00 00 00   cmp #0x0000                              cycles: ?
+
+  bne make_zero
+0x4999: d0 0a            bne 0x49a5 (offset=10)                   cycles: ?
+
+  cpx.l #7
+0x499b: e0 07 00 00 00   cpx #0x0007                              cycles: ?
+
+  beq make_zero
+0x49a0: f0 03            beq 0x49a5 (offset=3)                    cycles: ?
+
+  tya
+0x49a2: 98               tya                                      cycles: ?
+
+  bra make_store
+0x49a3: 80 0a            bra 0x49af (offset=10)                   cycles: ?
+
+make_zero:
+  ldy.l #0x30
+0x49a5: a0 30 00 00 00   ldy #0x0030                              cycles: ?
+
+  ora.l #0x30
+0x49aa: 09 30 00 00 00   ora #0x0030                              cycles: ?
+
+make_store:
+  sep #0x20
+0x49af: e2 20            sep #0x20                                cycles: ?
+
+  sta DIGITS, x
+0x49b1: 9d 4c 01         sta 0x014c,x                             cycles: ?
+
+  rep #0x20
+0x49b4: c2 20            rep #0x20                                cycles: ?
+
+  inx
+0x49b6: e8               inx                                      cycles: ?
+
+  cpx.l #8
+0x49b7: e0 08 00 00 00   cpx #0x0008                              cycles: ?
+
+  bne make_digit
+0x49bc: d0 c1            bne 0x497f (offset=-63)                  cycles: ?
+
+  stz DIGITS + 8
+0x49be: 9c 54 01         stz 0x0154                               cycles: ?
+
+  lda.l #line
+0x49c1: a9 40 01 00 00   lda #0x0140                              cycles: ?
+
+  sta char
+0x49c6: 8d 1c 01         sta 0x011c                               cycles: ?
+
+  rts
+0x49c9: 60               rts                                      cycles: ?
+
+
+;; Clear the text, and write the title and the name of the pattern on page 2 and on the text LCD.
+show_text:
+  ldx.l #title
+0x49ca: a2 2e 40 00 00   ldx #0x402e                              cycles: ?
+
+  jsr print
+0x49cf: 20 01 4a         jsr 0x4a01                               cycles: ?
+
+  ldx.l #pattern_text
+0x49d2: a2 77 41 00 00   ldx #0x4177                              cycles: ?
+
+  jsr print
+0x49d7: 20 01 4a         jsr 0x4a01                               cycles: ?
+
+  ldx pattern
+0x49da: ae 08 01         ldx 0x0108                               cycles: ?
+
+  lda patterns, x
+0x49dd: bd 36 43         lda 0x4336,x                             cycles: ?
+
+  tax
+0x49e0: aa               tax                                      cycles: ?
+
+  jsr print
+0x49e1: 20 01 4a         jsr 0x4a01                               cycles: ?
+
+  ldx.l #new_line
+0x49e4: a2 81 41 00 00   ldx #0x4181                              cycles: ?
+
+  jsr print
+0x49e9: 20 01 4a         jsr 0x4a01                               cycles: ?
+
+  stx char                 ; X points to the 0 at the end: no text waits
+0x49ec: 8e 1c 01         stx 0x011c                               cycles: ?
+
+  ldx.l #lcd_title
+0x49ef: a2 8f 41 00 00   ldx #0x418f                              cycles: ?
+
+  jsr print_lcd
+0x49f4: 20 16 4a         jsr 0x4a16                               cycles: ?
+
+  ldx pattern
+0x49f7: ae 08 01         ldx 0x0108                               cycles: ?
+
+  lda patterns, x
+0x49fa: bd 36 43         lda 0x4336,x                             cycles: ?
+
+  tax
+0x49fd: aa               tax                                      cycles: ?
+
+  jmp print_lcd
+0x49fe: 4c 16 4a         jmp 0x4a16                               cycles: ?
+
+
+;; Send the text at X to the serial port. X stops at the 0.
+print:
+  sep #0x20
+0x4a01: e2 20            sep #0x20                                cycles: ?
+
+print_wait:
+  lda UART_CTL
+0x4a03: ad 0d 80         lda 0x800d                               cycles: ?
+
+  lsr
+0x4a06: 4a               lsr                                      cycles: ?
+
+  bcs print_wait
+0x4a07: b0 fa            bcs 0x4a03 (offset=-6)                   cycles: ?
+
+  lda 0, x
+0x4a09: b5 00            lda 0x00,x                               cycles: ?
+
+  beq print_end
+0x4a0b: f0 06            beq 0x4a13 (offset=6)                    cycles: ?
+
+  sta UART_TX
+0x4a0d: 8d 0b 80         sta 0x800b                               cycles: ?
+
+  inx
+0x4a10: e8               inx                                      cycles: ?
+
+  bra print_wait
+0x4a11: 80 f0            bra 0x4a03 (offset=-16)                  cycles: ?
+
+print_end:
+  rep #0x20
+0x4a13: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x4a15: 60               rts                                      cycles: ?
+
+
+;; Send the text at X to the text LCD. Again one store: the character, and the 2 that starts it.
+print_lcd:
+  lda 0, x
+0x4a16: b5 00            lda 0x00,x                               cycles: ?
+
+  and.l #0xff
+0x4a18: 29 ff 00 00 00   and #0x00ff                              cycles: ?
+
+  beq print_lcd_end
+0x4a1d: f0 11            beq 0x4a30 (offset=17)                   cycles: ?
+
+  ora.l #0x00020000
+0x4a1f: 09 00 00 02 00   ora #0x0000                              cycles: ?
+
+  sta TEXT_LCD
+0x4a24: 8d 0e 80         sta 0x800e                               cycles: ?
+
+print_lcd_wait:
+  lda TEXT_CTL
+0x4a27: ad 10 80         lda 0x8010                               cycles: ?
+
+  lsr
+0x4a2a: 4a               lsr                                      cycles: ?
+
+  bcs print_lcd_wait
+0x4a2b: b0 fa            bcs 0x4a27 (offset=-6)                   cycles: ?
+
+  inx
+0x4a2d: e8               inx                                      cycles: ?
+
+  bra print_lcd
+0x4a2e: 80 e6            bra 0x4a16 (offset=-26)                  cycles: ?
+
+print_lcd_end:
+  rts
+0x4a30: 60               rts                                      cycles: ?
+
+
+lcd_start:
+  sep #0x20
+0x4a31: e2 20            sep #0x20                                cycles: ?
+
+  stz SPI_DIV              ; the fastest clock: 2 clocks of the CPU for each bit
+0x4a33: 9c 05 80         stz 0x8005                               cycles: ?
+
+  stz TEXT_DIV
+0x4a36: 9c 12 80         stz 0x8012                               cycles: ?
+
+  lda.b #1
+0x4a39: a9 01            lda #0x0001                              cycles: ?
+
+  sta TEXT_CS
+0x4a3b: 8d 11 80         sta 0x8011                               cycles: ?
+
+  stz TEXT_CS              ; the text LCD is selected all the time
+0x4a3e: 9c 11 80         stz 0x8011                               cycles: ?
+
+  stz LCD_PINS             ; reset of the color LCD
+0x4a41: 9c 0a 80         stz 0x800a                               cycles: ?
+
+  ldx.l #1000
+0x4a44: a2 e8 03 00 00   ldx #0x03e8                              cycles: ?
+
+lcd_reset:
+  dex
+0x4a49: ca               dex                                      cycles: ?
+
+  bne lcd_reset
+0x4a4a: d0 fd            bne 0x4a49 (offset=-3)                   cycles: ?
+
+  lda.b #1
+0x4a4c: a9 01            lda #0x0001                              cycles: ?
+
+  sta LCD_PINS             ; end of the reset, commands, the LCD is selected all the time
+0x4a4e: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  ldx.l #0
+0x4a51: a2 00 00 00 00   ldx #0x0000                              cycles: ?
+
+lcd_command:
+  lda lcd_commands, x
+0x4a56: bd 03 40         lda 0x4003,x                             cycles: ?
+
+  sta SPI_TX
+0x4a59: 8d 01 80         sta 0x8001                               cycles: ?
+
+  lda.b #2
+0x4a5c: a9 02            lda #0x0002                              cycles: ?
+
+  sta SPI_CTL
+0x4a5e: 8d 03 80         sta 0x8003                               cycles: ?
+
+lcd_wait:
+  lda SPI_CTL
+0x4a61: ad 03 80         lda 0x8003                               cycles: ?
+
+  lsr
+0x4a64: 4a               lsr                                      cycles: ?
+
+  bcs lcd_wait
+0x4a65: b0 fa            bcs 0x4a61 (offset=-6)                   cycles: ?
+
+  inx
+0x4a67: e8               inx                                      cycles: ?
+
+  cpx.l #lcd_commands_end - lcd_commands
+0x4a68: e0 2b 00 00 00   cpx #0x002b                              cycles: ?
+
+  bne lcd_command
+0x4a6d: d0 e7            bne 0x4a56 (offset=-25)                  cycles: ?
+
+  lda.b #3
+0x4a6f: a9 03            lda #0x0003                              cycles: ?
+
+  sta LCD_PINS             ; from here on all bytes are pixels
+0x4a71: 8d 0a 80         sta 0x800a                               cycles: ?
+
+  rep #0x20
+0x4a74: c2 20            rep #0x20                                cycles: ?
+
+  rts
+0x4a76: 60               rts                                      cycles: ?
+
+
+;; ---- Patterns ----
+
+load_pattern:
+  ldx.l #MEM_END - FIELD - 4
+0x4a77: a2 9c 14 00 00   ldx #0x149c                              cycles: ?
+
+load_clear:
+  stz FIELD, x
+0x4a7c: 9e 00 04         stz 0x0400,x                             cycles: ?
+
+  dex
+0x4a7f: ca               dex                                      cycles: ?
+
+  dex
+0x4a80: ca               dex                                      cycles: ?
+
+  dex
+0x4a81: ca               dex                                      cycles: ?
+
+  dex
+0x4a82: ca               dex                                      cycles: ?
+
+  bpl load_clear
+0x4a83: 10 f7            bpl 0x4a7c (offset=-9)                   cycles: ?
+
+  ldx pattern
+0x4a85: ae 08 01         ldx 0x0108                               cycles: ?
+
+  lda patterns, x
+0x4a88: bd 36 43         lda 0x4336,x                             cycles: ?
+
+  tax
+0x4a8b: aa               tax                                      cycles: ?
+
+  lda 21, x                ; D = 0, so this is the word at X + 21
+0x4a8c: b5 15            lda 0x15,x                               cycles: ?
+
+  sta place
+0x4a8e: 8d 2c 01         sta 0x012c                               cycles: ?
+
+  lda 29, x
+0x4a91: b5 1d            lda 0x1d,x                               cycles: ?
+
+  sta copies
+0x4a93: 8d 28 01         sta 0x0128                               cycles: ?
+
+  lda 25, x
+0x4a96: b5 19            lda 0x19,x                               cycles: ?
+
+  beq random_cells
+0x4a98: f0 36            beq 0x4ad0 (offset=54)                   cycles: ?
+
+  sta rows
+0x4a9a: 8d 20 01         sta 0x0120                               cycles: ?
+
+  txa
+0x4a9d: 8a               txa                                      cycles: ?
+
+  clc
+0x4a9e: 18               clc                                      cycles: ?
+
+  adc.l #33
+0x4a9f: 69 21 00 00 00   adc #0x0021                              cycles: ?
+
+  tax
+0x4aa4: aa               tax                                      cycles: ?
+
+load_row:
+  lda copies
+0x4aa5: ad 28 01         lda 0x0128                               cycles: ?
+
+  sta repeat
+0x4aa8: 8d 24 01         sta 0x0124                               cycles: ?
+
+load_copy:
+  phx
+0x4aab: da               phx                                      cycles: ?
+
+  lda.l #11                ; 12 bytes
+0x4aac: a9 0b 00 00 00   lda #0x000b                              cycles: ?
+
+  ldy place
+0x4ab1: ac 2c 01         ldy 0x012c                               cycles: ?
+
+  .db 0x54                 ; mvn, 32 bit form
+  lda place
+0x4ab5: ad 2c 01         lda 0x012c                               cycles: ?
+
+  clc
+0x4ab8: 18               clc                                      cycles: ?
+
+  adc.l #RECORD
+0x4ab9: 69 50 00 00 00   adc #0x0050                              cycles: ?
+
+  sta place
+0x4abe: 8d 2c 01         sta 0x012c                               cycles: ?
+
+  txy
+0x4ac1: 9b               txy                                      cycles: ?
+
+  plx
+0x4ac2: fa               plx                                      cycles: ?
+
+  dec repeat
+0x4ac3: ce 24 01         dec 0x0124                               cycles: ?
+
+  bne load_copy
+0x4ac6: d0 e3            bne 0x4aab (offset=-29)                  cycles: ?
+
+  tyx
+0x4ac8: bb               tyx                                      cycles: ?
+
+  dec rows
+0x4ac9: ce 20 01         dec 0x0120                               cycles: ?
+
+  bne load_row
+0x4acc: d0 d7            bne 0x4aa5 (offset=-41)                  cycles: ?
+
+  bra load_trail
+0x4ace: 80 23            bra 0x4af3 (offset=35)                   cycles: ?
+
+
+random_cells:
+  ldx.l #ROW_1
+0x4ad0: a2 50 04 00 00   ldx #0x0450                              cycles: ?
+
+random_row:
+  jsr random_word
+0x4ad5: 20 1b 4b         jsr 0x4b1b                               cycles: ?
+
+  sta CELL, x
+0x4ad8: 95 18            sta 0x18,x                               cycles: ?
+
+  jsr random_word
+0x4ada: 20 1b 4b         jsr 0x4b1b                               cycles: ?
+
+  sta CELL + 4, x
+0x4add: 95 1c            sta 0x1c,x                               cycles: ?
+
+  jsr random_word
+0x4adf: 20 1b 4b         jsr 0x4b1b                               cycles: ?
+
+  sta CELL + 8, x
+0x4ae2: 95 20            sta 0x20,x                               cycles: ?
+
+  txa
+0x4ae4: 8a               txa                                      cycles: ?
+
+  clc
+0x4ae5: 18               clc                                      cycles: ?
+
+  adc.l #RECORD
+0x4ae6: 69 50 00 00 00   adc #0x0050                              cycles: ?
+
+  tax
+0x4aeb: aa               tax                                      cycles: ?
+
+  cpx.l #FIELD_END
+0x4aec: e0 50 18 00 00   cpx #0x1850                              cycles: ?
+
+  bne random_row
+0x4af1: d0 e2            bne 0x4ad5 (offset=-30)                  cycles: ?
+
+
+load_trail:                ; at the start no cell is new
+  lda.l #ROW_1
+0x4af3: a9 50 04 00 00   lda #0x0450                              cycles: ?
+
+  tcd
+0x4af8: 5b               tcd                                      cycles: ?
+
+load_trail_row:
+  lda CELL
+0x4af9: a5 18            lda 0x18                                 cycles: ?
+
+  sta TRAIL
+0x4afb: 85 24            sta 0x24                                 cycles: ?
+
+  lda CELL + 4
+0x4afd: a5 1c            lda 0x1c                                 cycles: ?
+
+  sta TRAIL + 4
+0x4aff: 85 28            sta 0x28                                 cycles: ?
+
+  lda CELL + 8
+0x4b01: a5 20            lda 0x20                                 cycles: ?
+
+  sta TRAIL + 8
+0x4b03: 85 2c            sta 0x2c                                 cycles: ?
+
+  next_row(FIELD_END)0x4b05: 7b               tdc                                      cycles: ?
+
+0x4b06: 18               clc                                      cycles: ?
+
+0x4b07: 69 50 00 00 00   adc #0x0050                              cycles: ?
+
+0x4b0c: 5b               tcd                                      cycles: ?
+
+0x4b0d: c9 50 18 00 00   cmp #0x1850                              cycles: ?
+
+
+  bne load_trail_row
+0x4b12: d0 e5            bne 0x4af9 (offset=-27)                  cycles: ?
+
+  lda.l #0
+0x4b14: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+  tcd
+0x4b19: 5b               tcd                                      cycles: ?
+
+  rts
+0x4b1a: 60               rts                                      cycles: ?
+
+
+.macro lsr_4
+  lsr
+  lsr
+  lsr
+  lsr
+.endm
+
+;; The next random number, 32 bits: "xorshift" with 13, 17 and 5.
+random_word:
+  lda random
+0x4b1b: ad 0c 01         lda 0x010c                               cycles: ?
+
+  asl_4
+0x4b1e: 0a               asl                                      cycles: ?
+
+0x4b1f: 0a               asl                                      cycles: ?
+
+0x4b20: 0a               asl                                      cycles: ?
+
+0x4b21: 0a               asl                                      cycles: ?
+
+  asl_4
+0x4b22: 0a               asl                                      cycles: ?
+
+0x4b23: 0a               asl                                      cycles: ?
+
+0x4b24: 0a               asl                                      cycles: ?
+
+0x4b25: 0a               asl                                      cycles: ?
+
+  asl_4
+0x4b26: 0a               asl                                      cycles: ?
+
+0x4b27: 0a               asl                                      cycles: ?
+
+0x4b28: 0a               asl                                      cycles: ?
+
+0x4b29: 0a               asl                                      cycles: ?
+
+  asl
+0x4b2a: 0a               asl                                      cycles: ?
+
+  eor random
+0x4b2b: 4d 0c 01         eor 0x010c                               cycles: ?
+
+  sta random
+0x4b2e: 8d 0c 01         sta 0x010c                               cycles: ?
+
+  lsr_4
+0x4b31: 4a               lsr                                      cycles: ?
+
+0x4b32: 4a               lsr                                      cycles: ?
+
+0x4b33: 4a               lsr                                      cycles: ?
+
+0x4b34: 4a               lsr                                      cycles: ?
+
+  lsr_4
+0x4b35: 4a               lsr                                      cycles: ?
+
+0x4b36: 4a               lsr                                      cycles: ?
+
+0x4b37: 4a               lsr                                      cycles: ?
+
+0x4b38: 4a               lsr                                      cycles: ?
+
+  lsr_4
+0x4b39: 4a               lsr                                      cycles: ?
+
+0x4b3a: 4a               lsr                                      cycles: ?
+
+0x4b3b: 4a               lsr                                      cycles: ?
+
+0x4b3c: 4a               lsr                                      cycles: ?
+
+  lsr_4
+0x4b3d: 4a               lsr                                      cycles: ?
+
+0x4b3e: 4a               lsr                                      cycles: ?
+
+0x4b3f: 4a               lsr                                      cycles: ?
+
+0x4b40: 4a               lsr                                      cycles: ?
+
+  lsr
+0x4b41: 4a               lsr                                      cycles: ?
+
+  eor random
+0x4b42: 4d 0c 01         eor 0x010c                               cycles: ?
+
+  sta random
+0x4b45: 8d 0c 01         sta 0x010c                               cycles: ?
+
+  asl_4
+0x4b48: 0a               asl                                      cycles: ?
+
+0x4b49: 0a               asl                                      cycles: ?
+
+0x4b4a: 0a               asl                                      cycles: ?
+
+0x4b4b: 0a               asl                                      cycles: ?
+
+  asl
+0x4b4c: 0a               asl                                      cycles: ?
+
+  eor random
+0x4b4d: 4d 0c 01         eor 0x010c                               cycles: ?
+
+  sta random
+0x4b50: 8d 0c 01         sta 0x010c                               cycles: ?
+
+  rts
+0x4b53: 60               rts                                      cycles: ?
+
+
+;; A sum of all words of the field. ROL makes the row count too.
+add_cells:
+  ldx.l #ROW_1
+0x4b54: a2 50 04 00 00   ldx #0x0450                              cycles: ?
+
+  lda.l #0
+0x4b59: a9 00 00 00 00   lda #0x0000                              cycles: ?
+
+add_cells_row:
+  asl
+0x4b5e: 0a               asl                                      cycles: ?
+
+  adc CELL, x
+0x4b5f: 75 18            adc 0x18,x                               cycles: ?
+
+  adc CELL + 4, x
+0x4b61: 75 1c            adc 0x1c,x                               cycles: ?
+
+  adc CELL + 8, x
+0x4b63: 75 20            adc 0x20,x                               cycles: ?
+
+  tay
+0x4b65: a8               tay                                      cycles: ?
+
+  txa
+0x4b66: 8a               txa                                      cycles: ?
+
+  clc
+0x4b67: 18               clc                                      cycles: ?
+
+  adc.l #RECORD
+0x4b68: 69 50 00 00 00   adc #0x0050                              cycles: ?
+
+  tax
+0x4b6d: aa               tax                                      cycles: ?
+
+  tya
+0x4b6e: 98               tya                                      cycles: ?
+
+  cpx.l #FIELD_END
+0x4b6f: e0 50 18 00 00   cpx #0x1850                              cycles: ?
+
+  bne add_cells_row
+0x4b74: d0 e8            bne 0x4b5e (offset=-24)                  cycles: ?
+
+  cmp.l #0
+0x4b76: c9 00 00 00 00   cmp #0x0000                              cycles: ?
+
+  rts
+0x4b7b: 60               rts                                      cycles: ?
+
+
+;; The vectors of the 65832 mode.
+.org 0xffda
+  .dw button               ; NMI
+.org 0xffde
+  .dw button               ; IRQ
+;; After a reset the CPU is in the 6502 mode until XFE. S2 can come there too.
+.org 0xfffa
+  .dw button               ; NMI
+data sections:
+4003: ae a0 32 a1 00 a2 00 a4 a8 3f ad 8e b0 0b b1 31  ..2......?.....1
+4013: b3 f0 8a 64 8b 78 8c 64 bb 3a be 3e 87 06 81 91  ...d.x.d.:.>....
+4023: 82 50 83 7d 15 00 5f 75 00 3f af 0c 47 41 4d 45  .P...._u.?..GAME
+4033: 20 4f 46 20 4c 49 46 45 20 6f 6e 20 74 68 65 20   OF LIFE on the 
+4043: 57 36 35 43 38 33 32 3a 20 39 36 20 78 20 36 34  W65C832: 96 x 64
+4053: 20 63 65 6c 6c 73 2c 20 65 61 63 68 20 72 6f 77   cells, each row
+4063: 20 69 73 20 74 68 72 65 65 20 33 32 20 62 69 74   is three 32 bit
+4073: 20 77 6f 72 64 73 0a 4f 6e 65 20 33 32 20 62 69   words.One 32 bi
+4083: 74 20 72 65 67 69 73 74 65 72 20 68 6f 6c 64 73  t register holds
+4093: 20 33 32 20 63 65 6c 6c 73 2e 20 41 4e 44 2c 20   32 cells. AND, 
+40a3: 4f 52 2c 20 45 4f 52 20 61 6e 64 20 73 68 69 66  OR, EOR and shif
+40b3: 74 73 20 67 69 76 65 20 74 68 65 20 6e 65 78 74  ts give the next
+40c3: 0a 73 74 61 74 65 20 6f 66 20 61 6c 6c 20 33 32  .state of all 32
+40d3: 20 74 6f 67 65 74 68 65 72 2e 20 57 69 74 68 20   together. With 
+40e3: 38 20 62 69 74 20 72 65 67 69 73 74 65 72 73 20  8 bit registers 
+40f3: 74 68 69 73 20 6e 65 65 64 73 20 32 2e 36 20 78  this needs 2.6 x
+4103: 20 74 68 65 20 63 6c 6f 63 6b 73 2e 0a 57 68 69   the clocks..Whi
+4113: 74 65 3a 20 61 20 6e 65 77 20 63 65 6c 6c 2e 20  te: a new cell. 
+4123: 20 47 72 65 65 6e 3a 20 69 74 20 6c 69 76 65 73   Green: it lives
+4133: 20 6f 6e 2e 20 20 42 6c 75 65 3a 20 69 74 20 77   on.  Blue: it w
+4143: 61 73 20 61 6c 69 76 65 20 61 20 6d 6f 6d 65 6e  as alive a momen
+4153: 74 20 61 67 6f 2e 0a 53 31 20 6f 72 20 53 32 3a  t ago..S1 or S2:
+4163: 20 74 68 65 20 6e 65 78 74 20 70 61 74 74 65 72   the next patter
+4173: 6e 0a 0a 00 50 61 74 74 65 72 6e 3a 20 00 0a 00  n...Pattern: ...
+4183: 0d 47 65 6e 65 72 61 74 69 6f 6e 20 7c 2d 20 20  .Generation .-  
+4193: 20 20 47 41 4d 45 20 4f 46 20 4c 49 46 45 20 20    GAME OF LIFE  
+41a3: 20 20 33 32 20 63 65 6c 6c 73 20 61 74 20 6f 6e    32 cells at on
+41b3: 65 20 74 69 6d 65 50 61 74 74 65 72 6e 3a 20 20  e timePattern:  
+41c3: 20 20 20 20 20 20 20 20 20 20 00 36 35 38 33 32            .65832
+41d3: 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 00                 .
+41e3: a8 0a 00 00 07 00 00 00 03 00 00 00 ff f9 ff 03  ................
+41f3: 7f fe ff fc 80 ff 3f ff c0 01 80 03 00 0e e0 00  ......?.........
+4203: 80 03 00 07 c0 01 80 03 00 0e e0 00 80 03 00 07  ................
+4213: ff f9 ff 03 0f fe ff fc 80 ff 3f ff 00 38 80 03  ..........?..8..
+4223: 00 0e e0 1c 00 00 38 07 00 38 80 03 00 0e e0 1c  ......8..8......
+4233: 00 00 38 07 ff f9 ff 03 7f fe ff fc 80 ff 3f ff  ..8...........?.
+4243: 47 6f 73 70 65 72 20 67 6c 69 64 65 72 20 67 75  Gosper glider gu
+4253: 6e 20 20 20 00 a8 05 00 00 09 00 00 00 01 00 00  n   ............
+4263: 00 20 00 00 00 00 00 00 00 00 00 00 00 a0 00 00  . ..............
+4273: 00 00 00 00 00 00 00 00 00 00 03 03 00 00 00 00  ................
+4283: 0c 00 00 00 00 00 43 04 00 00 00 00 0c 00 00 00  ......C.........
+4293: 00 00 23 08 30 00 00 00 00 00 00 00 00 a0 b0 08  ..#.0...........
+42a3: 30 00 00 00 00 00 00 00 00 20 20 08 00 00 00 00  0........  .....
+42b3: 00 00 00 00 00 00 40 04 00 00 00 00 00 00 00 00  ......@.........
+42c3: 00 00 00 03 00 00 00 00 00 00 00 00 00 41 63 6f  .............Aco
+42d3: 72 6e 2c 20 37 20 63 65 6c 6c 73 20 20 20 20 20  rn, 7 cells     
+42e3: 20 00 c8 0d 00 00 03 00 00 00 01 00 00 00 00 00   ...............
+42f3: 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00  ................
+4303: 01 00 00 00 00 00 00 00 00 00 00 e0 0c 00 00 00  ................
+4313: 00 00 52 61 6e 64 6f 6d 20 63 65 6c 6c 73 20 20  ..Random cells  
+4323: 20 20 20 20 20 20 00 00 00 00 00 00 00 00 00 00        ..........
+4333: 00 00 00 ce 41 00 00 43 42 00 00 d0 42 00 00 15  ....A..CB...B...
+4343: 43 00 00                                         C..
+4348: 42 fb                                            B.
+448c: 54                                               T
+449c: 54                                               T
+496e: 54                                               T
+4ab4: 54                                               T
+ffda: 01 44                                            .D
+ffde: 01 44                                            .D
+fffa: 01 44                                            .D
+
