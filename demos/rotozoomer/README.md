@@ -3,8 +3,9 @@
 A picture turns and zooms on the color LCD of page 2 (96 x 64 pixels). It shows the text `W65C832` on a
 blue board. It never stops. The LCD shows 30.36 pictures each second, and no screen has parts of two pictures.
 
-**State:** Not seen on the board yet. This version passed in simulation. The version before it ran on the real
-board on 2026-12-26. It had only one picture in the LCD (remap 0x32), and the picture tore.
+**State:** the demo passed in simulation. On 2026-12-26 it ran on the real board (Tang Nano 20K v3923) with
+30.3 pictures each second, and a person saw it there: it looks good. The version before it had only one
+picture in the LCD (remap 0x32), and the picture tore.
 
 ## Start it
 
@@ -120,7 +121,7 @@ not set.
 
 **Not tested:**
 
-- The real board, and how the picture looks there.
+- On the board: each pixel. There was only a look and a measurement of the speed.
 - A real SSD1331 LCD. It does not have the mode with two pictures.
 - The wait for the last byte of a frame (`last_pixel`). The program needs it only as a rule: it calculates the
   next steps first, and that takes much longer than a byte. So a version without this wait does the same, and
