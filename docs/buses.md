@@ -127,13 +127,15 @@ These signals go to header pins, S2 or USB in `system`. Here they stay in the FP
 |---|---|---|
 | Serial port of the program | 1 out, 1 in | PC link. It puts the text and the commands on one USB line |
 | SPI port 0: clock, data out | 2 | Color LCD |
+| SPI port 0: data in | 1 in | Color LCD. 0 = a complete picture waits for the screen, see [pictures without tearing](hdmi-monitor.md#pictures-without-tearing) |
 | `ioport[1]`, `ioport[2]`, `ioport[3]` | 3 | Color LCD: reset, data or command, select. Also LEDs 1 to 3 |
 | SPI port 1: clock, data out, select | 3 | Text LCD |
 | `button_0` | 1 in | Buttons. Only after key U: S2 is then the button of the program |
 
 - **The two LCDs are not real parts.** They are models in the FPGA. You see them on page 2 of the HDMI
   screen.
-- The data inputs of both SPI ports are always 1. The LCDs send nothing back.
+- The data input of SPI port 0 has only the wait signal of the color LCD. The data input of SPI port 1 is
+  always 1.
 - The tone has no pin in this design.
 
 ### From the monitor and the CPU to the board

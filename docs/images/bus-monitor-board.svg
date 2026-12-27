@@ -99,6 +99,8 @@
 <path d="M242 636L251.2 630.5L251.2 641.5z" fill="#c2410c"/>
 <path d="M240 678L428.1 678" fill="none" stroke="#c2410c" stroke-width="4"/>
 <path d="M438 678L427.6 684.5L427.6 671.5z" fill="#c2410c"/>
+<path d="M440 706L250.7 706" fill="none" stroke="#c2410c" stroke-width="2"/>
+<path d="M242 706L251.2 700.5L251.2 711.5z" fill="#c2410c"/>
 <path d="M240 734L428.7 734" fill="none" stroke="#c2410c" stroke-width="3"/>
 <path d="M438 734L428.2 740L428.2 728z" fill="#c2410c"/>
 <rect x="812" y="110" width="172" height="64" rx="8" fill="#f8fafc" stroke="#475569" stroke-width="2"/>
@@ -225,6 +227,8 @@
 <text x="345.4" y="640.5" text-anchor="middle" font-size="13">program text in 1 bit</text>
 <rect x="269.7" y="668" width="128.6" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
 <text x="334.1" y="682.5" text-anchor="middle" font-size="13">SPI 0 + 3 ports: 5 bit</text>
+<rect x="289.1" y="696" width="112.5" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="345.4" y="710.5" text-anchor="middle" font-size="13">SPI 0 data in 1 bit</text>
 <rect x="298.2" y="724" width="72.4" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
 <text x="334.4" y="738.5" text-anchor="middle" font-size="13">SPI 1: 3 bit</text>
 <rect x="304.5" y="788" width="71.0" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>

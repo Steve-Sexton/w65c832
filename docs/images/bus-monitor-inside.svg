@@ -201,8 +201,8 @@
 <text x="150" y="552.5" text-anchor="middle" font-size="13" font-weight="700">1 pair</text>
 <rect x="606.4" y="614.6" width="77.2" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
 <text x="645" y="629.1" text-anchor="middle" font-size="13">color 16 bit</text>
-<rect x="427.5" y="663" width="93.1" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
-<text x="474.1" y="677.5" text-anchor="middle" font-size="13">5 lines of 1 bit</text>
+<rect x="427.9" y="663" width="92.2" height="20" rx="5" fill="#ffffff" stroke="#c2410c" stroke-width="1.5"/>
+<text x="474.1" y="677.5" text-anchor="middle" font-size="13">5 lines, 1 back</text>
 <rect x="245.0" y="781" width="44.8" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
 <text x="267.4" y="795.5" text-anchor="middle" font-size="13">16 bit</text>
 <rect x="245.0" y="817" width="44.8" height="20" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="1.5"/>
