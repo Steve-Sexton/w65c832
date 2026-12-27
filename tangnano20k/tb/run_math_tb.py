@@ -545,7 +545,8 @@ DEFECTS = [
     ("ID waits", "address[3:2] == 1 || address == ID", "address[3:2] == 1"),
     ("a wait ends one clock too early for PROGRAM", "busy_last <= { busy_last[0], busy };", "busy_last <= { 1'b0, busy };"),
     ("register for halt: it stays 0", "can_wait <= enable && !never_waits;", "can_wait <= 0;"),
-    ("register for halt: STATUS and ID wait", "can_wait <= enable && !never_waits;", "can_wait <= enable;"),
+    # Not a defect: can_wait <= enable. STATUS and ID have their effect in the first clock, so taken holds halt at 0 after it.
+    ("register for halt: only STATUS and ID wait", "can_wait <= enable && !never_waits;", "can_wait <= enable && never_waits;"),
     ("the wait does not hold a write", "wire act = enable && !taken && (never_waits || idle);", "wire act = enable && !taken;"),
     ("a CPU write reaches the library page", "auto_page && !write_enable", "auto_page"),
     ("PROGRAM always reads the user page", "auto_page && !write_enable", "1'b0"),
