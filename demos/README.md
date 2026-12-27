@@ -7,6 +7,7 @@ HDMI screen. The two LCDs are a part of that screen: you need no other parts. `p
 
 | Demo | What you see | What it shows |
 |---|---|---|
+| [`cube`](cube/README.md) | A wire cube turns around 3 axes, 60 pictures each second. S2 changes it to a ring of 512 points, 42.6 pictures each second with the math unit and 30.2 with the CPU alone. S1 changes between them. No tearing | What the math unit brings for 3D math, against a CPU without a multiplier |
 | [`fibonacci`](fibonacci/README.md) | A decimal number grows from 1 digit to 576 digits | One 32 bit addition in decimal mode adds 8 digits. No multiplier, no conversion |
 | [`life`](life/README.md) | The number 65832 breaks up and starts to live: Conway's Game of Life, about 60 generations each second | One 32 bit register holds 32 cells, and the program calculates all 32 together |
 | [`mandelbrot`](mandelbrot/README.md) | A zoom into the Mandelbrot set, two times side by side. With 16 bits the picture becomes blocks, with 32 bits it stays sharp up to zoom 16384 | 32 bit numbers have enough steps for a deep zoom. No multiplier is used |
