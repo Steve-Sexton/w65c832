@@ -122,7 +122,7 @@ class Demo:
         self.link.write(0x0000, OLD_RAM)
         monitor.load(self.link, monitor.assemble(source, [HERE]))   # with a reset at its end
         self.link.page(1)
-        for _ in range(20):             # until page 2 is there, with a black LCD
+        for _ in range(20):             # until page 2 is there, with the old picture
             if not run_lcd_tb.window_errors(self.port.frame(), run_lcd_tb.OLD_COLORS):
                 break
         else:

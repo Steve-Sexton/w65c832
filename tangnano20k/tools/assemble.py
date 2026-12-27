@@ -105,10 +105,11 @@ def main():
     if not naken:
         sys.exit("naken_asm not found. Put it on the PATH or set NAKEN_ASM.")
     sources = find(options.places or [PROJECT])
-    failed = old = 0
+    failed = old = skipped = 0
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for source, (files, error) in zip(sources, pool.map(lambda source: assemble(naken, source), sources)):
             if "'lcd/" in error and not os.environ.get("NAKEN_INCLUDE"):
+                skipped += 1
                 print("SKIP %s: set NAKEN_INCLUDE to the folder include of naken_asm" % name_of(source))
                 continue
             if error:
@@ -124,7 +125,8 @@ def main():
                 if not options.check:
                     with open(path, "wb") as fp:
                         fp.write(data)
-    print("%d programs, %d errors, %d files %s" % (len(sources), failed, old, "missing or old" if options.check else "written"))
+    print("%d programs%s, %d errors, %d files %s" % (len(sources) - skipped, ", %d skipped" % skipped if skipped else "", failed, old,
+                                                   "missing or old" if options.check else "written"))
     if old and options.check:
         print("Run python tools/assemble.py in the folder tangnano20k.")
     return 1 if failed or old and options.check else 0

@@ -39,7 +39,7 @@ The PC tool does not read these files. It assembles the `.asm` for each load, so
 
 Each folder has a `check.py`. It loads the demo into the simulated board and compares the result with a Python model. It also
 plants faults in a copy and must find them. The test starts with an old picture in the color LCD, as on a real board: a reset
-does not clear it, so each demo must do that. It needs the tools of [the monitor tests](../docs/testing.md#hdmi-monitor).
+does not clear it, so each demo must do that (not `prime`: it has no color LCD). It needs the tools of [the monitor tests](../docs/testing.md#hdmi-monitor).
 
 | File | What it is |
 |---|---|
