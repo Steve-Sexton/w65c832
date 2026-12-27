@@ -5,7 +5,7 @@
   python run_lcd_tb.py <text>      only jobs with this text in their line
 
   lcd        the two LCDs on the pins of the real peripherals.v and spi.v, against the Python
-             models in lcd_models.py. All 8 clock dividers. Both color sizes
+             models in lcd_models.py. All 8 clock dividers. Both color sizes.
              With the mode of two pictures: vertical blanks at each time, random operations
   text       the text of the program (monitor_text.v) against its Python model
   page       tb_monitor.v with tb_page2.asm, page 2 and page 1 in turn. Each character of
@@ -80,6 +80,7 @@ class Stimulus:
         """A vertical blank."""
         self.op(16)
         self.ssd.vblank()
+        self.line("the change comes at the start of the vertical blank", "1")
 
     def received(self, name, value=0):
         """What a program receives for a byte with CS = 1. All ones: no picture waits."""
@@ -384,6 +385,21 @@ def two_pictures_stimulus(s):
             else:
                 s.reset()
         s.check("random %d" % n)
+
+    # A picture waits, and the change comes at each clock around one more pixel. That pixel must
+    # not go into the picture that comes on the screen. This part is the last one: the model
+    # does not know if the pixel came before the change (lost) or after it (the next picture).
+    s.command(0xA0, 0xF2, 0x15, 0, 0, 0x75, 0, 0)
+    for clocks in range(1, 40):
+        value = rnd.randrange(256)
+        s.data(value)
+        s.op(18, clocks)
+        s.op(1, value ^ 0xFF)
+        s.op(20)
+        s.ssd.vblank()
+        s.line("the change comes %d clocks after the start of one more pixel" % clocks, "%04x" % wide(value))
+        s.op(16)
+        s.line("no picture waits after one more vertical blank", "1")
 
 
 def text_stimulus():
@@ -738,6 +754,10 @@ DEFECTS = [
     ("two pictures: the end of a row completes the picture", lcd, (SSD, "&& col_last && row_last) waiting", "&& col_last) waiting")),
     ("two pictures: a picture that ends at the start of the blank is lost", lcd,
      (SSD, "  if (restart || new_remap) waiting", "  if (restart || new_remap || frame) waiting")),
+    ("two pictures: a pixel at the clock of the change is written", lcd,
+     (SSD, "wire draw = pixel_done && !waiting;", "wire draw = pixel_done && !(waiting && !frame);")),
+    ("two pictures: the change comes at the end of the blank", lcd,
+     (SSD, "wire frame = vblank_sync[1] && !vblank_sync[2];", "wire frame = !vblank_sync[1] && vblank_sync[2];")),
     ("two pictures: also with the remap value 01", lcd, (SSD, "&& remap[7:6] == 3;", "&& remap[6];")),
     ("text LCD: CS not used", lcd, (LCD, "rise && !spi_cs && count", "rise && count",
                                         "if (reset || spi_cs) count <= 0;", "if (reset) count <= 0;")),

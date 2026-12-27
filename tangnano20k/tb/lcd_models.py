@@ -100,6 +100,11 @@ class Ssd1331:
         else:
             self.halves[0][place], self.halves[1][place] = color >> 8, color & 255
 
+    @property
+    def ram(self):
+        """The colors on the screen, 96 x 64 places. The tests of the demos read this."""
+        return [self.color(x, y) for y in range(64) for x in range(96)]
+
     def color(self, x, y):
         """What the screen shows at a place."""
         if x > 95:

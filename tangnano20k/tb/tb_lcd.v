@@ -119,11 +119,12 @@ task peek;
   end
 endtask
 
-// The start of a vertical blank, and its end.
-task blank;
+// The start of a vertical blank, and its end. look = 1: ready must change at the start.
+task blank(input look);
   begin
     @(negedge pix_clk) vblank = 1;
     repeat (6) @(negedge clk);
+    if (look) $fdisplay(out, "%b", ready16);
     @(negedge pix_clk) vblank = 0;
     repeat (6) @(negedge clk);
   end
@@ -208,7 +209,7 @@ initial begin
         wait_spi(6'h10);
         put(6'h11, 1);
       end
-      8'h10: blank;
+      8'h10: blank(1);
       8'h11: begin                             // CS high: what does the program receive?
         pin_cs = 1; pins;
         send0(op[7:0]);
@@ -227,12 +228,18 @@ initial begin
           send0(ops[i][7:0]);
           begin
             repeat (op[7:0]) @(negedge clk);
-            blank;
+            blank(0);
           end
         join
         pin_cs = 1; pins;
       end
       8'h13: peek;
+      8'h14: begin                             // only the color of the place 0, 0
+        repeat (4) @(negedge clk);
+        { y, x } = 0;
+        repeat (4) @(negedge pix_clk);
+        $fdisplay(out, "%04x", color16);
+      end
       default: begin $display("FAIL bad operation %h", op); $finish; end
     endcase
     i = i + 1;

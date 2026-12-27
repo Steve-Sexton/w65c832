@@ -272,13 +272,18 @@ What a program must do:
 1. Send A0 and 0xF2 one time, at the start.
 2. Send **all** pixels of the picture. The last pixel of the window (last column and last row)
    completes it.
-3. Set CS to 1. Now the LCD takes no bytes.
-4. Send a byte (its value has no effect) and read the receive register 0x8004. Do this again until
+3. Wait until bit 0 of 0x8003 is 0. **Do not leave this out.** If CS goes to 1 before that, the
+   last pixel is lost. Then the picture is never complete, and the screen can stay black.
+4. Set CS to 1. Now the LCD takes no bytes.
+5. Send a byte (its value has no effect) and read the receive register 0x8004. Do this again until
    it is 0xFF. Then the new picture is on the screen.
-5. Set CS to 0 and D/C to 1, and send the next picture.
+6. If you send window commands (15 and 75) for each picture, send them now: CS = 0 and D/C = 0.
+   Do not send A0 again.
+7. Set CS to 0 and D/C to 1, and send the next picture.
 
-This code waits for the screen. It is from `tb/tb_two_pictures.asm`, a complete small program. A
-has 8 bits. `send` sends A on SPI port 0 and waits for the end of the byte.
+This code does steps 4 and 5. It is from `tb/tb_two_pictures.asm`, a complete small program. A
+has 8 bits. `send` sends A on SPI port 0 and waits for the end of the byte. So step 3 is already
+done here. A program that sends its last pixel without this wait must do step 3 itself.
 
 ```
 show:
@@ -298,6 +303,7 @@ show_wait:
 | The program draws only parts of the picture | Do not use this mode: the parts flicker, because each of the two pictures gets only some of them. Use 0x32 or 0x72 |
 | The program does not wait | Nothing hangs. While a picture waits, new pixels move the pointer, but they are lost. So the next picture can have old lines |
 | Reset, LCD reset, or a new A0 command | A picture that waits is lost. The picture on the screen stays |
+| This mode after another one | The old picture has wrong colors until the first new picture is complete. If this matters, clear the picture to black before A0 0xF2 |
 | Another mode after this one | From its first pixel on, places without a new pixel have wrong colors. Clear the whole picture first |
 | Red and blue exchanged (bit 2) | Red gets only the 2 bits of blue, and blue the upper 2 bits of red |
 | `COLOR_BITS` = 8 in `lcd_ssd1331.v` | There is only one picture: 11 is the same as 00 |
