@@ -44,7 +44,8 @@ The buttons do not clear the text. The window of the PC tool shows a dot where p
 
 ## What is special about the 65832 here
 
-- **Decimal mode with 32 bits.** After SED, one ADC adds 8 decimal digits. A 6502 adds 2.
+- **Decimal mode with 32 bits.** After SED, one ADC adds 8 decimal digits. A 6502 adds 2. See
+  [The ADC, step by step](#the-adc-step-by-step).
 - **No conversion.** The number in the RAM has decimal digits. The program only adds 0x30 to each digit to get the
   character. There is no multiplier and no division, and the program does not need them.
 - **The carry stays.** INX and DEY do not change the carry. So one short loop of 72 steps adds the complete number:
@@ -66,6 +67,69 @@ The buttons do not clear the text. The window of the PC tool shows a dot where p
 **The rule for the 32 bit decimal ADC is a choice of this project.** The data sheet of the W65C832 does not speak
 about it. This core uses the rule of the 65816 for 8 digits. See R7 in
 [the CPU rules](../../docs/w65c832-rules.md#r7-decimal-mode).
+
+## The ADC, step by step
+
+**ADC = "add with carry".** It does this: `A = A + number in memory + carry`. The carry is one bit in the CPU. After the
+addition it is 1 if the result was too large for A.
+
+### Decimal mode: SED and CLD
+
+SED switches the CPU to decimal mode, CLD switches it off. In decimal mode, each group of 4 bits is one digit, 0 to 9:
+
+| 8 + 5 | Result in A |
+|---|---|
+| Binary mode | 0D (this is 13 in hexadecimal) |
+| Decimal mode | **13** (the digits 1 and 3) |
+
+So the number in the RAM already has the digits that go to the screen.
+
+### One ADC with 32 bits
+
+A has 32 bits = 8 digits. This is the step from F(24) and F(25) to F(26):
+
+      A          00046368
+    + memory     00075025
+    + carry             0
+      --------------------
+      A          00121393      carry = 0
+
+### Two ADC in turn: the carry goes on
+
+F(41) + F(42) has 9 digits, so it needs two steps. The low 8 digits come first:
+
+| Step | A | + memory | + carry | = A | New carry |
+|---|---|---|---|---|---|
+| 1, low digits | 65580141 | 67914296 | 0 | 33494437 | **1** |
+| 2, high digits | 00000001 | 00000002 | **1** | 00000004 | 0 |
+
+Read together: 4 and 33494437 = 433494437 = F(43). The loop does the same 72 times for 576 digits. **CLC** sets the carry to
+0 one time, before the first step.
+
+### The same ADC with 8, 16 and 32 bits
+
+The instruction is the same in all three loops, also its machine code: `7D 00 04` = `ADC 0x0400,x` (see
+[`fibonacci.lst`](fibonacci.lst)). Only the size of A is different. The mode of the CPU sets it.
+
+| Loop | Size of A | Digits for one ADC | ADC for 576 digits | Clocks for one step of the loop, about |
+|---|---|---|---|---|
+| `add_8` | 8 bits | 2 | 288 | 54 |
+| `add_16` | 16 bits | 4 | 144 | 66 |
+| `add_32` | **32 bits** | **8** | **72** | 90 |
+
+One step is the complete loop: LDA, ADC, STA, 1, 2 or 4 times INX, DEY and BNE. A step with 32 bits is slower, because it moves 4 bytes and
+not 1. But it does 4 times as many digits.
+
+### All ADC of the program
+
+| Where in `fibonacci.asm` | Mode | What it adds |
+|---|---|---|
+| `add_32`, `add_16`, `add_8`, two loops each | Decimal | **The Fibonacci addition.** One loop does A = A + B, the other one B = B + A. So the program never copies a number |
+| `next_number` | Decimal | 1 to the index n of F(n). So the index is ready for the screen too |
+| `lane_ready` | Binary | 4 to the number of the bar: next bar |
+| `unpack` | Binary | 287 to the start of the number: its last byte has the first two digits |
+| `add_set` | Binary | The size of one set of colors: finds the set for S2 |
+| `line_of_cells` | Binary | 32 to the first digit of a line: the end of the line on the color LCD |
 
 ## Measured numbers
 
