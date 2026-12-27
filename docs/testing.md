@@ -376,7 +376,7 @@ python tools/math_asm.py
 python tb/test_math.py
 ```
 
-**Needs:** naken_asm and yosys. **Time:** 10 seconds. `run_all.py` does not start this test yet.
+**Needs:** naken_asm and yosys. **Time:** 10 seconds.
 
 The math unit is not built yet. This test checks its programs and its reference model:
 

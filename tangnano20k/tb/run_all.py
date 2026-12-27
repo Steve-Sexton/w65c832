@@ -51,6 +51,7 @@ def commands(vectors, archive):
         "buttons-top": [["tb/check_buttons_top.py"]],
         "netlist": [["tb/test_netlist.py"]],
         "hex-files": [["tools/assemble.py", "--check"]],
+        "math": [["tb/test_math.py"], ["tools/math_asm.py", "--check"]],
     }
 
 
